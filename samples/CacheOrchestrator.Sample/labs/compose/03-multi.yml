@@ -89,7 +89,7 @@ services:
       dockerfile: src/CacheOrchestrator.AdminConsole/Dockerfile
     image: cacheorchestrator-admin-console:local
     ports:
-      - "5188:8080"
+      - "127.0.0.1:5188:8080"
     environment:
       AdminConsole__ApiKey: dev-admin-key
     volumes:

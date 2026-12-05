@@ -104,7 +104,7 @@ app.MapCacheOrchestratorAdmin();
 - **Instances[].url** is the application base URL only.  
 - **AdminApiPathPrefix** must match `Cache:Admin:RoutePrefix`.  
 - **Restart required** after changing `Instances`, `ApiKey`, timeouts, or `Metrics` (bound via `IOptions` snapshot). Hint packs (`Hints`) reload without restart.  
-- Production keys belong in a secret store; put VPN/SSO in front of this host.  
+- Production keys belong in a secret store; restrict access through the [OIDC gateway](../../deploy/admin/README.md#production-with-oidc).
 - Invalidate / Version / TTL change live cache state — see [docs/reference/admin.md — Security](../../docs/reference/admin.md#security-checklist).
 
 ### Defaults by environment
@@ -162,7 +162,7 @@ Mount your instance list as `appsettings.Production.json` (or use env vars). Ful
 # Build from repo root
 docker build -f src/CacheOrchestrator.AdminConsole/Dockerfile -t cacheorchestrator-admin-console:local .
 
-docker run --rm -p 5188:8080 \
+docker run --rm -p 127.0.0.1:5188:8080 \
   -e AdminConsole__ApiKey=dev-admin-key \
   -v "$PWD/deploy/admin/appsettings.example.json:/app/appsettings.Production.json:ro" \
   -v "$PWD/deploy/admin/data:/app/data" \

@@ -1,0 +1,32 @@
+services:
+  gateway:
+    build: ./oidc
+    ports:
+      - "443:8443"
+    environment:
+      CONSOLE_HOST: ${CONSOLE_HOST:?set the public DNS name}
+      OIDC_METADATA_URL: ${OIDC_METADATA_URL:?set the HTTPS discovery URL}
+      OIDC_CLIENT_ID: ${OIDC_CLIENT_ID:?set the registered client ID}
+      OPERATOR_GROUP: ${OPERATOR_GROUP:?set the required groups claim value}
+    secrets: [tls_cert, tls_key, oidc_credentials]
+    networks: [gateway, console]
+  admin:
+    image: ${ADMIN_IMAGE:?set the versioned Admin Console image}
+    volumes:
+      - ./admin-appsettings.json:/app/appsettings.Production.json:ro
+      - admin-data:/app/data
+    networks: [console, origins]
+networks:
+  gateway: {}
+  console:
+    internal: true
+  origins: {}
+volumes:
+  admin-data: {}
+secrets:
+  tls_cert:
+    file: ./secrets/fullchain.pem
+  tls_key:
+    file: ./secrets/privkey.pem
+  oidc_credentials:
+    file: ./secrets/oidc.conf

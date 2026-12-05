@@ -161,7 +161,7 @@ Optional: add your own hint packs as `data/rules/*.json`.
 From the folder that contains `admin-appsettings.json` and `data/`:
 
 ```bash
-docker run --rm -p 5188:8080 \
+docker run --rm -p 127.0.0.1:5188:8080 \
   -e AdminConsole__ApiKey=dev-admin-key \
   -v "$PWD/admin-appsettings.json:/app/appsettings.Production.json:ro" \
   -v "$PWD/data:/app/data" \
@@ -189,7 +189,7 @@ services:
   admin:
     image: ghcr.io/cacheorchestrator/cacheorchestrator-admin-console:latest
     ports:
-      - "5188:8080"
+      - "127.0.0.1:5188:8080"
     environment:
       ASPNETCORE_ENVIRONMENT: Production
       # Playground: dev-admin-key. Custom env: same as each app's Cache:Admin:ApiKey.
@@ -248,13 +248,24 @@ Attach Loki, Fluent Bit, Datadog, etc. at the host/cluster level (Docker logging
 
 ## Security
 
-- Put VPN / SSO reverse proxy in front of the Admin UI (no built-in login).
+- For shared environments use the [OIDC deployment](#production-with-oidc). The quick start binds only to the local host.
 - Treat `ApiKey` as a secret (env or secret store). It must match each instance’s `Cache:Admin:ApiKey`.
 - Invalidate / Version / TTL change **live** cache state on target instances.
 
 See [docs/reference/admin.md](../../docs/reference/admin.md).
 
 ---
+
+## Production with OIDC
+
+Run the [production Compose file](docker-compose.oidc.yml) on a dedicated Docker host. Only the HTTPS gateway publishes a port. Limit membership of the console and origins networks to these services. Restrict origin Admin API ingress to the console and use TLS and strong, separate service credentials. Host administrators and processes with Docker socket access are privileged.
+
+1. Register a confidential OIDC web client with your identity provider. Register the exact callback `https://<console-host>/oidc/callback` using the authorization code flow. Release a signed `groups` claim containing the operator group's identifier. Configure MFA and group assignment at the provider.
+2. Set `CONSOLE_HOST` to the public hostname, `OIDC_METADATA_URL` to the HTTPS discovery document, `OIDC_CLIENT_ID` and `OPERATOR_GROUP` to the registered values, and `ADMIN_IMAGE` to the versioned console image. Use DNS and a trusted certificate for that hostname. Create a private deployment directory containing the Compose file, its `oidc/` directory, and a restricted `admin-appsettings.json` with your actual origins and their service key.
+3. Provision `secrets/fullchain.pem`, `secrets/privkey.pem` and `secrets/oidc.conf` from your secret store. The last file contains two Apache directives on separate lines, `OIDCClientSecret "<client-secret>"` and `OIDCCryptoPassphrase "<random-session-secret>"`. Protect these files on the host and exclude them from backups or source control that operators cannot secure.
+4. Run `docker compose -f docker-compose.oidc.yml up -d --build`. Verify an operator can sign in, a nonmember is denied, and only the gateway has a published port. All console routes including `/health` require operator access. Probe the private service from the trusted deployment network or use an authenticated probe.
+5. Browser writes require an Origin matching the configured HTTPS origin. Missing and foreign origins are denied. The gateway logs the authenticated subject, HTTP method, target path and final status. A 503 on a fan-out write can mean partial completion. Inspect the response for per-instance outcomes before retrying. Forward access logs to your protected audit store.
+6. To rotate secrets, issue a new OIDC client secret at the provider, replace the secret file, recreate the gateway, verify a fresh login, then revoke the old secret. Rotating the crypto passphrase invalidates sessions. Coordinate the separate origin API key change across the console and every origin. For beta.5 upgrades remove the old published console port and revoke old network rules before opening the gateway.
 
 ## Custom hint rules
 

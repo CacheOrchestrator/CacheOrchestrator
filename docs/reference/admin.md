@@ -58,7 +58,7 @@ Use the **Management API** from application code or a custom transport. Use the 
 | Tags | Release version (e.g. `1.2.3`), plus `latest` for stable releases |
 | Docs | **[deploy/admin/README.md](../../deploy/admin/README.md)** — config mount, `data/` volume for custom hints + disabled state, logs |
 
-Run the Admin Console App as an internal ops service (Docker or Helm, VPN only). Configure **instances** and **API key** per environment; product hint pack stays in the image (`hints/core-hints.json`).
+Run the Admin Console App as an internal ops service behind an operator-only SSO gateway. Configure **instances** and **API key** per environment; product hint pack stays in the image (`hints/core-hints.json`).
 
 ---
 
@@ -503,16 +503,16 @@ API key is the **intended** machine-to-machine credential for Admin API — not 
 | Path | Protected by? |
 |------|---------------------|
 | **Admin Console App → Admin API** on each app | Optional shared secret `X-CacheOrchestrator-Admin-Key` (required in production) |
-| **Browser / user → Admin Console App** | **No built-in login** — network / reverse-proxy auth only |
+| **Browser / user → Admin Console App** | **No built-in login** — operator authentication and authorization at the gateway |
 
 The key stops strangers from calling `/cache-admin/local` on your apps **if** they cannot reach Admin Console App *or* guess the key. It does **not** by itself decide which humans may open the dashboard.
 
 > [!IMPORTANT]
 > - [ ] Keep Admin API off the public internet (private mesh; allowlist Admin Console App only)
-> - [ ] Protect Admin Console App with VPN, bastion, internal ingress, or zero-trust access — not a public anonymous URL
+> - [ ] Keep the backend private and restrict the gateway to the operator group
 > - [ ] Use a strong shared API key (e.g. 32+ bytes, base64) on every instance (`Cache:Admin:ApiKey`) and Admin Console App (`AdminConsole:ApiKey`)
 > - [ ] Load keys from a secret store — **never** commit production keys or leave `ApiKey` empty with `Enabled=true` outside local dev
-> - [ ] Put human auth in front of Admin Console App `/` and `/api` (OAuth2/OIDC proxy, mTLS/mesh, or VPN-only)
+> - [ ] Protect every route, including static files, Scalar, OpenAPI and health. See the [OIDC deployment](../../deploy/admin/README.md#production-with-oidc)
 > - [ ] Use HTTPS for browser → Console and Console → instances so the key is not sent in clear text
 > - [ ] Limit who can open Operations (invalidate / version / TTL are mutations); prefer platform audit logs for admin host access
 > - [ ] Do not rely on API key alone without network isolation, or on sample `dev-admin-key` in shared environments
