@@ -43,4 +43,6 @@ docker build -f src/CacheOrchestrator.AdminConsole/Dockerfile -t cacheorchestrat
 
 Admin smoke uses port 5391 by default (`-Port` overrides it), stores evidence under `.artifacts/release/admin` (`-Artifacts` overrides it), and removes its containers and network on completion. `-KeepRunning` retains a successful fixture for browser inspection and records the resources to clean up in `running.json`.
 
+Run `python eng/admin-access/verify.py` with Python 3 and Docker Compose 2.24.4 or later after building the Release Minimal sample and the Admin image tagged `cacheorchestrator-admin-console:verify`. The test starts a temporary TLS gateway, OIDC issuer and two browser sessions. It checks operator access, denied writes, upstream state and the audit record, then removes its deployment.
+
 The [release procedure](../docs/contributor/releasing.md#local-pack-smoke-test) describes the full validation and publication process.

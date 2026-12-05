@@ -1,5 +1,7 @@
 # Playground topology labs (Docker Compose)
 
+The lab ports bind to loopback on the Docker host. The origin Admin APIs and lab stores use development credentials. Access remote labs through a private tunnel.
+
 > **Guide (learn by running).** Orientation: [Guide — topologies](../../../docs/guide/topologies.md). Product overview: [root README](../../../README.md). Production wiring: [deployment.md](../../../docs/reference/deployment.md).
 
 These numbered **Compose stacks** run the **Playground sample** together with Prometheus, Admin Console, Redis, single or multiple app instances, and the cluster bus. Use them to learn how cache layers fit together and how CacheOrchestrator ties them to domain model using simple configuration.
