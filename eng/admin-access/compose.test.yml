@@ -1,0 +1,27 @@
+services:
+  gateway:
+    ports: !reset []
+    volumes:
+      - ./secrets/fullchain.pem:/etc/ssl/certs/ca-certificates.crt:ro
+  issuer:
+    image: quay.io/keycloak/keycloak:26.4.7
+    command: ["start-dev", "--import-realm", "--hostname=https://issuer:8443", "--https-certificate-file=/cert.pem", "--https-certificate-key-file=/key.pem"]
+    volumes:
+      - ./realm.json:/opt/keycloak/data/import/smoke.json:ro
+      - ./secrets/fullchain.pem:/cert.pem:ro
+      - ./secrets/privkey.pem:/key.pem:ro
+    networks: [gateway]
+  origin:
+    image: mcr.microsoft.com/dotnet/aspnet:10.0
+    working_dir: /app
+    command: ["dotnet", "CacheOrchestrator.Minimal.dll"]
+    volumes:
+      - ${MINIMAL_OUTPUT}:/app:ro
+    networks: [origins]
+  browser:
+    image: python:3.13-alpine
+    command: ["python", "/test.py"]
+    volumes:
+      - ./browser.py:/test.py:ro
+      - ./secrets/fullchain.pem:/cert.pem:ro
+    networks: [gateway]

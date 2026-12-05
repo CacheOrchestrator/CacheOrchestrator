@@ -34,6 +34,9 @@ runs:
     - name: Admin Console behind an authenticated proxy
       shell: pwsh
       run: ./eng/smoke-admin.ps1
+    - name: Verify production gateway access with a local OIDC issuer
+      shell: bash
+      run: python3 eng/admin-access/verify.py
     - name: Upload logs, test results and coverage
       if: always()
       uses: actions/upload-artifact@v7
