@@ -1,5 +1,7 @@
-CacheOrchestrator 3.0.0-beta.5
+CacheOrchestrator 3.0.0
 
-v3 beta.5 fixes authenticated cache-key collisions, HTTP representation identity, entity-footprint tag publication, EF transaction-aware invalidation, and Redis backend isolation. Runtime settings update atomically, cluster commands report incomplete execution, and queued Edge purges retain their original destinations. Public API contracts, documentation, regression coverage, and package/analyzer checks are aligned for 3.0.
+3.0 coordinates Output Cache, FusionCache or HybridCache, client freshness and optional Edge invalidation under a shared domain configuration. Upgrading from 2.x or an earlier beta requires review of package composition, cache namespaces and custom providers. Remove legacy MaxItemBytes settings. For shared Admin Console deployments, give operators access through an authenticated HTTPS gateway and keep the console private.
 
-Full notes: https://github.com/CacheOrchestrator/CacheOrchestrator/releases/tag/v3.0.0-beta.5
+Upgrade guide: https://github.com/CacheOrchestrator/CacheOrchestrator/blob/v3.0.0/docs/guide/upgrading-to-3.md
+
+Full notes: https://github.com/CacheOrchestrator/CacheOrchestrator/releases/tag/v3.0.0

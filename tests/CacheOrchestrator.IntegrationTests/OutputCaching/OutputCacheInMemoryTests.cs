@@ -16,10 +16,10 @@ public class OutputCacheInMemoryTests
             .AddInMemoryCollection(new Dictionary<string, string?>
             {
                 ["Cache:OutputCache:Provider"] = "InMemory",
-                ["Cache:FusionCache:Provider"] = "InMemory",
+                ["Cache:DataCacheInstances:default:Provider"] = "InMemory",
                 ["Cache:Domains:products:OutputCache:TtlSeconds"] = "60",
                 ["Cache:Domains:products:Version"] = "v1",
-                ["Cache:Domains:products:ClientCacheControlHeader"] = "public, max-age=60"
+                ["Cache:Domains:products:ClientCache:Cacheability"] = "Public"
             })
             .Build();
 
@@ -32,10 +32,12 @@ public class OutputCacheInMemoryTests
         WebApplication app = builder.Build();
         app.UseCacheOrchestrator();
 
-        app.MapGet("/products", () => Results.Content("products-body", "text/plain"))
+        int getCalls = 0;
+        int postCalls = 0;
+        app.MapGet("/products", () => Results.Content($"products-{Interlocked.Increment(ref getCalls)}", "text/plain"))
            .CacheOutputWithDomain("products");
 
-        app.MapPost("/products", () => Results.Content("created", "text/plain"))
+        app.MapPost("/products", () => Results.Content($"created-{Interlocked.Increment(ref postCalls)}", "text/plain"))
            .CacheOutputWithDomain("products");
 
         app.MapGet("/products/{id}", (string id) => Results.Content($"product-{id}", "text/plain"))
@@ -61,8 +63,8 @@ public class OutputCacheInMemoryTests
 
             r1.StatusCode.Should().Be(System.Net.HttpStatusCode.OK);
             r2.StatusCode.Should().Be(System.Net.HttpStatusCode.OK);
-            b1.Should().Be("products-body");
-            b2.Should().Be("products-body");
+            b1.Should().Be("products-1");
+            b2.Should().Be("products-1");
         }
     }
 
@@ -94,8 +96,12 @@ public class OutputCacheInMemoryTests
             HttpResponseMessage get = await client.GetAsync("/products", TestContext.Current.CancellationToken);
             string getBody = await get.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
 
-            postBody.Should().Be("created");
-            getBody.Should().Be("products-body");
+            using HttpResponseMessage again = await client.PostAsync("/products", null, TestContext.Current.CancellationToken);
+            string next = await again.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
+
+            postBody.Should().Be("created-1");
+            next.Should().Be("created-2");
+            getBody.Should().Be("products-1");
         }
     }
 
@@ -111,8 +117,8 @@ public class OutputCacheInMemoryTests
             HttpResponseMessage r2 = await client.GetAsync("/products", TestContext.Current.CancellationToken);
             string b2 = await r2.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
 
-            b1.Should().Be("products-body");
-            b2.Should().Be("products-body");
+            b1.Should().Be("products-1");
+            b2.Should().Be("products-1");
         }
     }
 }

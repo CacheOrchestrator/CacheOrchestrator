@@ -9,7 +9,7 @@ For Output Cache Redis only, use **CacheOrchestrator.AspNetCore.Redis**. For bot
 ## Install
 
 ```bash
-dotnet add package CacheOrchestrator.FusionCache.Redis --prerelease
+dotnet add package CacheOrchestrator.FusionCache.Redis --version 3.0.0
 ```
 
 ## Configuration
@@ -36,9 +36,9 @@ Default connection: `Cache:Redis`. Override per instance: `Cache:DataCacheInstan
 In an HTTP-free worker, install Core, FusionCache, and this Redis backend:
 
 ```bash
-dotnet add package CacheOrchestrator.Core --prerelease
-dotnet add package CacheOrchestrator.FusionCache --prerelease
-dotnet add package CacheOrchestrator.FusionCache.Redis --prerelease
+dotnet add package CacheOrchestrator.Core --version 3.0.0
+dotnet add package CacheOrchestrator.FusionCache --version 3.0.0
+dotnet add package CacheOrchestrator.FusionCache.Redis --version 3.0.0
 ```
 
 ```csharp

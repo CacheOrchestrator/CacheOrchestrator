@@ -10,7 +10,7 @@ services:
   redis:
     image: redis:7-alpine
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     networks: [lab]
 
   playground:
@@ -19,7 +19,7 @@ services:
       dockerfile: samples/CacheOrchestrator.Sample/Dockerfile
     image: cacheorchestrator-playground:local
     ports:
-      - "5289:8080"
+      - "127.0.0.1:5289:8080"
     environment:
       Cache__InstanceId: playground-1
     volumes:
@@ -31,7 +31,7 @@ services:
   prometheus:
     image: prom/prometheus:v3.5.0
     ports:
-      - "9090:9090"
+      - "127.0.0.1:9090:9090"
     volumes:
       - ../config/02/prometheus.yml:/etc/prometheus/prometheus.yml:ro
     command:
@@ -46,7 +46,7 @@ services:
       dockerfile: src/CacheOrchestrator.AdminConsole/Dockerfile
     image: cacheorchestrator-admin-console:local
     ports:
-      - "5188:8080"
+      - "127.0.0.1:5188:8080"
     environment:
       AdminConsole__ApiKey: dev-admin-key
     volumes:

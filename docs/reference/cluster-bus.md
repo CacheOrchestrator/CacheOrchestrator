@@ -51,8 +51,8 @@ Peer HTTP/timeout failures are reported in `ClusterPublishResult` (not swallowed
 ## Install
 
 ```bash
-dotnet add package CacheOrchestrator --prerelease
-dotnet add package CacheOrchestrator.HttpBus --prerelease
+dotnet add package CacheOrchestrator --version 3.0.0
+dotnet add package CacheOrchestrator.HttpBus --version 3.0.0
 ```
 
 ## Register

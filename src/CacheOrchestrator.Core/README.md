@@ -7,7 +7,7 @@ This package is the **HTTP-free core**: domain options, Version, portable `DataC
 ## Install
 
 ```bash
-dotnet add package CacheOrchestrator.Core --prerelease
+dotnet add package CacheOrchestrator.Core --version 3.0.0
 ```
 
 A reusable library stops there. A standalone worker also installs one Data Cache provider, for example `CacheOrchestrator.FusionCache`.

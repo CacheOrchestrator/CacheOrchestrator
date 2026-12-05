@@ -11,7 +11,7 @@ This is the **meta** Redis package: Output Cache store **and** Fusion Data Cache
 ## Install
 
 ```bash
-dotnet add package CacheOrchestrator.Redis --prerelease
+dotnet add package CacheOrchestrator.Redis --version 3.0.0
 ```
 
 ## Configuration
@@ -31,8 +31,8 @@ Default connection: `Cache:Redis`. Overrides: `Cache:OutputCache:Redis`, `Cache:
 ## Usage
 
 ```bash
-dotnet add package CacheOrchestrator --prerelease
-dotnet add package CacheOrchestrator.Redis --prerelease
+dotnet add package CacheOrchestrator --version 3.0.0
+dotnet add package CacheOrchestrator.Redis --version 3.0.0
 ```
 
 ```csharp

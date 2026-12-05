@@ -9,7 +9,7 @@ Targets **.NET 8** and **.NET 10**.
 ## Install
 
 ```bash
-dotnet add package CacheOrchestrator --prerelease
+dotnet add package CacheOrchestrator --version 3.0.0
 ```
 
 ## Configuration

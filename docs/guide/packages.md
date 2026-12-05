@@ -30,7 +30,7 @@ Choose packages by capability first. Choose InMemory, Redis, and multi-instance 
 For most web applications, start here:
 
 ```bash
-dotnet add package CacheOrchestrator --prerelease
+dotnet add package CacheOrchestrator --version 3.0.0
 ```
 
 It is equivalent to choosing `CacheOrchestrator.AspNetCore` and `CacheOrchestrator.FusionCache` together. You can still add Redis, EF invalidation, or the HTTP cluster bus later without changing endpoint domain names.

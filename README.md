@@ -3,9 +3,9 @@
 # CacheOrchestrator
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](https://opensource.org/licenses/MIT)
-[![.NET](https://img.shields.io/badge/.NET-8.0%20%7C%2010.0-blueviolet.svg?style=flat-square)](https://www.nuget.org/packages/CacheOrchestrator/3.0.0-beta.5)
+[![.NET](https://img.shields.io/badge/.NET-8.0%20%7C%2010.0-blueviolet.svg?style=flat-square)](https://www.nuget.org/packages/CacheOrchestrator/3.0.0)
 [![Build Status](https://img.shields.io/github/actions/workflow/status/CacheOrchestrator/CacheOrchestrator/build.yml?branch=main&style=flat-square)](https://github.com/CacheOrchestrator/CacheOrchestrator/actions)
-[![NuGet](https://img.shields.io/nuget/vpre/CacheOrchestrator.svg?style=flat-square)](https://www.nuget.org/packages/CacheOrchestrator/3.0.0-beta.5)
+[![NuGet](https://img.shields.io/nuget/vpre/CacheOrchestrator.svg?style=flat-square)](https://www.nuget.org/packages/CacheOrchestrator/3.0.0)
 
 **CacheOrchestrator is a multi-tier cache coordination and synchronized invalidation library for .NET.**
 
@@ -32,7 +32,7 @@ In real-world applications, caching layers are often fragmented. You might have 
 - [Why domains](#why-domains)
 - [Playground topology labs](#playground-topology-labs)
 - [Packages and applications](#packages-and-applications)
-- [Prerelease status](#prerelease-status)
+- [Upgrading to 3.0](#upgrading-to-30)
 - [Documentation](#documentation)
 
 ---
@@ -79,7 +79,7 @@ Sample notes: [samples/CacheOrchestrator.Minimal](samples/CacheOrchestrator.Mini
 Install the `CacheOrchestrator` meta package (`CacheOrchestrator.AspNetCore` + `CacheOrchestrator.FusionCache`):
 
 ```bash
-dotnet add package CacheOrchestrator --prerelease
+dotnet add package CacheOrchestrator --version 3.0.0
 ```
 
 Configure a domain in `appsettings.json`:
@@ -168,7 +168,7 @@ To add Redis-backed caching, install `CacheOrchestrator.Redis`, register its bac
 Install the Redis meta package:
 
 ```bash
-dotnet add package CacheOrchestrator.Redis --prerelease
+dotnet add package CacheOrchestrator.Redis --version 3.0.0
 ```
 
 Register the library in your `Program.cs`:
@@ -232,19 +232,19 @@ The library is **modular**. `CacheOrchestrator.Core` provides the foundational p
 
 | Package | Purpose |
 |---------|---------|
-| [CacheOrchestrator](https://www.nuget.org/packages/CacheOrchestrator/3.0.0-beta.5) | Meta package: `CacheOrchestrator.AspNetCore` + `CacheOrchestrator.FusionCache` (for typical web apps). |
-| [CacheOrchestrator.Core](https://www.nuget.org/packages/CacheOrchestrator.Core/3.0.0-beta.5) | Domain models, orchestration, invalidation, and management contracts (no ASP.NET dependency). |
-| [CacheOrchestrator.AspNetCore](https://www.nuget.org/packages/CacheOrchestrator.AspNetCore/3.0.0-beta.5) | Output Cache, Client Cache, HTTP helpers, and the Admin API. |
-| [CacheOrchestrator.FusionCache](https://www.nuget.org/packages/CacheOrchestrator.FusionCache/3.0.0-beta.5) | ZiggyCreatures FusionCache Data Cache provider. |
-| [CacheOrchestrator.HybridCache](https://www.nuget.org/packages/CacheOrchestrator.HybridCache/3.0.0-beta.5) | Microsoft HybridCache Data Cache provider. |
-| [CacheOrchestrator.Redis](https://www.nuget.org/packages/CacheOrchestrator.Redis/3.0.0-beta.5) | Meta Redis: Output Cache store and Fusion L2 / backplane (`AddRedisBackend`). |
-| [CacheOrchestrator.AspNetCore.Redis](https://www.nuget.org/packages/CacheOrchestrator.AspNetCore.Redis/3.0.0-beta.5) | Redis Output Cache store only (`AddRedisOutputCacheBackend`). |
-| [CacheOrchestrator.FusionCache.Redis](https://www.nuget.org/packages/CacheOrchestrator.FusionCache.Redis/3.0.0-beta.5) | Redis Fusion L2 / backplane only (`AddRedisFusionCacheBackend`). |
-| [CacheOrchestrator.HttpBus](https://www.nuget.org/packages/CacheOrchestrator.HttpBus/3.0.0-beta.5) | Syncs invalidations, versions, and settings across all instances via HTTP cluster bus. |
-| [CacheOrchestrator.EFCore.Invalidation](https://www.nuget.org/packages/CacheOrchestrator.EFCore.Invalidation/3.0.0-beta.5) | Automatic cache invalidation after a successful Entity Framework Core `SaveChanges`. |
-| [CacheOrchestrator.Edge](https://www.nuget.org/packages/CacheOrchestrator.Edge/3.0.0-beta.5) | Provider-neutral opaque response tags and queued edge invalidation contracts. |
-| [CacheOrchestrator.Edge.Cloudflare](https://www.nuget.org/packages/CacheOrchestrator.Edge.Cloudflare/3.0.0-beta.5) | Cloudflare `Cache-Tag`, edge cache-control, and purge API provider. |
-| [CacheOrchestrator.Edge.Varnish](https://www.nuget.org/packages/CacheOrchestrator.Edge.Varnish/3.0.0-beta.5) | Varnish `xkey`, edge TTL/grace metadata, and protected PURGE provider. |
+| [CacheOrchestrator](https://www.nuget.org/packages/CacheOrchestrator/3.0.0) | Meta package: `CacheOrchestrator.AspNetCore` + `CacheOrchestrator.FusionCache` (for typical web apps). |
+| [CacheOrchestrator.Core](https://www.nuget.org/packages/CacheOrchestrator.Core/3.0.0) | Domain models, orchestration, invalidation, and management contracts (no ASP.NET dependency). |
+| [CacheOrchestrator.AspNetCore](https://www.nuget.org/packages/CacheOrchestrator.AspNetCore/3.0.0) | Output Cache, Client Cache, HTTP helpers, and the Admin API. |
+| [CacheOrchestrator.FusionCache](https://www.nuget.org/packages/CacheOrchestrator.FusionCache/3.0.0) | ZiggyCreatures FusionCache Data Cache provider. |
+| [CacheOrchestrator.HybridCache](https://www.nuget.org/packages/CacheOrchestrator.HybridCache/3.0.0) | Microsoft HybridCache Data Cache provider. |
+| [CacheOrchestrator.Redis](https://www.nuget.org/packages/CacheOrchestrator.Redis/3.0.0) | Meta Redis: Output Cache store and Fusion L2 / backplane (`AddRedisBackend`). |
+| [CacheOrchestrator.AspNetCore.Redis](https://www.nuget.org/packages/CacheOrchestrator.AspNetCore.Redis/3.0.0) | Redis Output Cache store only (`AddRedisOutputCacheBackend`). |
+| [CacheOrchestrator.FusionCache.Redis](https://www.nuget.org/packages/CacheOrchestrator.FusionCache.Redis/3.0.0) | Redis Fusion L2 / backplane only (`AddRedisFusionCacheBackend`). |
+| [CacheOrchestrator.HttpBus](https://www.nuget.org/packages/CacheOrchestrator.HttpBus/3.0.0) | Syncs invalidations, versions, and settings across all instances via HTTP cluster bus. |
+| [CacheOrchestrator.EFCore.Invalidation](https://www.nuget.org/packages/CacheOrchestrator.EFCore.Invalidation/3.0.0) | Automatic cache invalidation after a successful Entity Framework Core `SaveChanges`. |
+| [CacheOrchestrator.Edge](https://www.nuget.org/packages/CacheOrchestrator.Edge/3.0.0) | Provider-neutral opaque response tags and queued edge invalidation contracts. |
+| [CacheOrchestrator.Edge.Cloudflare](https://www.nuget.org/packages/CacheOrchestrator.Edge.Cloudflare/3.0.0) | Cloudflare `Cache-Tag`, edge cache-control, and purge API provider. |
+| [CacheOrchestrator.Edge.Varnish](https://www.nuget.org/packages/CacheOrchestrator.Edge.Varnish/3.0.0) | Varnish `xkey`, edge TTL/grace metadata, and protected PURGE provider. |
 
 
 | Application | Purpose |
@@ -253,16 +253,12 @@ The library is **modular**. `CacheOrchestrator.Core` provides the foundational p
 
 ---
 
-## Prerelease status
+## Upgrading to 3.0
 
 > [!IMPORTANT]
 > CacheOrchestrator v3 is a **full redesign**, not an incremental evolution of 1.x / 2.x. Previously published versions (v1.0.0 and v2.1.x) remain available for existing applications. v3 does not preserve API compatibility or offer a drop-in upgrade path; please treat it as a new architectural surface under the same name.
 >
 > **Upgrading from 2.x or an earlier v3 beta** requires manual adaptation. Start with [Upgrading to 3.0](docs/guide/upgrading-to-3.md). It explains package composition, breaking API and configuration changes, cache namespaces, deployment, and rollback. Existing configurations and custom implementations will require review.
->
-> **CacheOrchestrator v3 is in prerelease (beta).** Public APIs and behavior may change until the stable **3.0.0** release.
->
-> **Help test the prerelease.** Reports from real ASP.NET Core applications, standalone workers, Redis deployments, browsers, and playground labs are highly appreciated — see [Contributing](CONTRIBUTING.md#help-test-v3). Note that repository documentation may describe changes newer than the latest published beta package.
 
 ---
 

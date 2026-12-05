@@ -7,7 +7,7 @@ This package is the HTTP host layer: Output Cache domain policies, Client Cache 
 ## Install
 
 ```bash
-dotnet add package CacheOrchestrator.AspNetCore --prerelease
+dotnet add package CacheOrchestrator.AspNetCore --version 3.0.0
 ```
 
 ## Configuration
@@ -34,8 +34,8 @@ dotnet add package CacheOrchestrator.AspNetCore --prerelease
 With Fusion as the data engine (install that package as well):
 
 ```bash
-dotnet add package CacheOrchestrator.FusionCache --prerelease
-dotnet add package CacheOrchestrator.AspNetCore --prerelease
+dotnet add package CacheOrchestrator.FusionCache --version 3.0.0
+dotnet add package CacheOrchestrator.AspNetCore --version 3.0.0
 ```
 
 ```csharp
