@@ -65,7 +65,10 @@ Redis health probe names are now `redis:output-cache` and `redis:data-cache:{ins
 
 ## From beta.5
 
-Beta.5 already includes the 3.0 provider contracts and cache-key changes described above. This release preparation changes the Admin Console installation defaults. Local examples bind to loopback. Before switching a shared installation, provision the OIDC client, operator group and TLS certificate, close the old console port, and verify operator sign-in and a denied write. See the [production deployment](../../deploy/admin/README.md#production-with-oidc).
+Beta.5 already includes the 3.0 provider contracts and cache-key changes described above. The 3.0.0 local Admin Console examples bind to loopback.
+
+> [!IMPORTANT]
+> For a shared Admin Console, provision the OIDC client, operator group and TLS certificate. Expose only the authenticated gateway. Verify that an operator can read and write and that a signed-in nonmember is denied. [Production deployment](../../deploy/admin/README.md#production-with-oidc)
 
 ## Deployment and rollback
 

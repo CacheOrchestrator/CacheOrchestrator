@@ -2,6 +2,10 @@
 
 The Admin Console App gives operators one place to inspect multiple CacheOrchestrator instances, review live cache statistics and recommendations, and run domain invalidation or Version/TTL operations.
 
+> [!IMPORTANT]
+> The console has no built-in user login. Anyone who can reach it directly can use its configured credentials to change cache state across application instances.
+> Keep local runs on loopback. In shared environments, expose only an HTTPS gateway that authenticates users and requires membership in the operator group. Keep the console and the instance Admin APIs on private networks. [Production deployment with OIDC](../../deploy/admin/README.md#production-with-oidc)
+
 <img src="../../docs/assets/admin-overview.png" alt="CacheOrchestrator Admin Console overview with instance health and cache statistics" width="800" />
 
 ## Table of Contents
