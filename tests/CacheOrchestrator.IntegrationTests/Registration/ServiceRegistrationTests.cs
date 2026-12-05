@@ -116,7 +116,7 @@ public class ServiceRegistrationRedisTests
     }
 
     [Fact]
-    public void AddCacheOrchestrator_Redis_CanResolveAndCallInvalidator()
+    public async Task AddCacheOrchestrator_Redis_CanResolveAndCallInvalidator()
     {
         IConfigurationRoot config = new ConfigurationBuilder()
             .AddInMemoryCollection(new Dictionary<string, string?>
@@ -135,10 +135,11 @@ public class ServiceRegistrationRedisTests
         using ServiceProvider sp = services.BuildServiceProvider();
         ICacheOrchestratorInvalidator invalidator = sp.GetRequiredService<ICacheOrchestratorInvalidator>();
 
-        Func<Task> act = async () => await invalidator.InvalidateDomainAsync(
+        CacheInvalidationResult result = await invalidator.InvalidateDomainAsync(
             "registration-smoke",
             TestContext.Current.CancellationToken);
 
-        act.Should().NotThrowAsync();
+        result.Errors.Should().BeEmpty();
+        result.Succeeded.Should().BeTrue();
     }
 }
