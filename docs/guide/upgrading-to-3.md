@@ -9,7 +9,7 @@
 
 ## Choose the application composition
 
-Libraries target .NET 8 and .NET 10. Admin Console is a separate .NET 10 application. The [composition recipes](../how-to/composition.md) show complete registrations for web applications, HTTP-free workers, FusionCache, HybridCache, Redis and EF invalidation.
+Libraries target .NET 8 and .NET 10. Use a serviced .NET 10 runtime for production. The net8.0 asset remains available for compatibility with existing applications. Microsoft ended .NET 8 servicing on November 10, 2026. See the [.NET support policy](https://dotnet.microsoft.com/en-us/platform/support/policy/dotnet-core). Admin Console is a separate .NET 10 application. The [composition recipes](../how-to/composition.md) show complete registrations for web applications, HTTP-free workers, FusionCache, HybridCache, Redis and EF invalidation.
 
 For .NET 8 application builds using the packaged identity analyzer, use .NET SDK 8.0.400 or newer with Roslyn 4.11 or newer. Package-consumer checks exercise the 8.0.4xx servicing line with C# 12 and the .NET 10 SDK with both target frameworks. Building this repository itself uses the SDK policy in `global.json`.
 
@@ -62,6 +62,10 @@ HttpBus returns 400 for rejected commands and 503 for incomplete execution. Succ
 Admin settings can return 503 with `localApplied=true` and `LocalInvalidationErrors`: settings were published but a local purge failed. Inspect the result and repair/retry the invalidation; blindly sending a new settings mutation is a different operation. Update custom clients that previously treated every non-200 response as proof that nothing changed.
 
 Redis health probe names are now `redis:output-cache` and `redis:data-cache:{instance}`. Update dashboards that match the previous names. The removed size-limit health field must not be treated as an active capability. Existing schedule/header and metric semantics are documented in [observability](../reference/observability.md); schedule freshness also applies to enabled Edge caching.
+
+## From beta.5
+
+Beta.5 already includes the 3.0 provider contracts and cache-key changes described above. This release preparation changes the Admin Console installation defaults. Local examples bind to loopback. Before switching a shared installation, provision the OIDC client, operator group and TLS certificate, close the old console port, and verify operator sign-in and a denied write. See the [production deployment](../../deploy/admin/README.md#production-with-oidc).
 
 ## Deployment and rollback
 

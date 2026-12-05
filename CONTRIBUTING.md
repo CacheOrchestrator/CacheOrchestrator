@@ -16,7 +16,7 @@ Not sure whether something is a bug? Open an issue anyway. Unexpected behavior a
 
 ## Help test v3
 
-CacheOrchestrator v3 is in prerelease, and feedback from real applications is especially useful. You can make a valuable contribution without writing library code.
+Feedback from applications running CacheOrchestrator 3 helps maintainers validate real deployments. You can make a valuable contribution without writing library code.
 
 We are particularly interested in:
 
@@ -30,10 +30,10 @@ We are particularly interested in:
 
 ### Try it in your application
 
-Install the appropriate prerelease package:
+Install the package for your application:
 
 ```bash
-dotnet add package CacheOrchestrator --prerelease
+dotnet add package CacheOrchestrator --version 3.0.0
 ```
 
 The `CacheOrchestrator` meta package is the typical `CacheOrchestrator.AspNetCore` + `CacheOrchestrator.FusionCache` path. Other supported compositions are listed in the [package guide](docs/guide/packages.md) and [composition how-to](docs/how-to/composition.md).

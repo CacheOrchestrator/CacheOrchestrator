@@ -28,7 +28,7 @@ cd CacheDemo
 Install the `CacheOrchestrator` meta package:
 
 ```bash
-dotnet add package CacheOrchestrator --prerelease
+dotnet add package CacheOrchestrator --version 3.0.0
 ```
 
 The meta package combines `CacheOrchestrator.AspNetCore` with `CacheOrchestrator.FusionCache`, which is the usual starting point for a web application. Both the Output Cache and Data Cache can run in memory, so this is all you need for the tutorial.

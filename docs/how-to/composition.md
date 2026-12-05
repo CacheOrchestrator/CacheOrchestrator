@@ -29,7 +29,7 @@ Decision tables: [packages](../guide/packages.md) · [topologies](../guide/topol
 **Packages:** meta `CacheOrchestrator` (`CacheOrchestrator.AspNetCore` + `CacheOrchestrator.FusionCache`).
 
 ```bash
-dotnet add package CacheOrchestrator --prerelease
+dotnet add package CacheOrchestrator --version 3.0.0
 ```
 
 Alternatively install the two packages separately and call `AddCacheOrchestratorAspNetCore` then `AddCacheOrchestratorFusionCache`. Per-domain `OutputCache:Enabled` / `DataCache:Enabled` turn layers on or off without changing endpoint code (see also 2 / 3 for fewer packages).
@@ -80,7 +80,7 @@ app.MapGet("/api/products/{id:int}", async (HttpContext http, int id, IDomainDat
 **Packages:** `CacheOrchestrator.AspNetCore`.
 
 ```bash
-dotnet add package CacheOrchestrator.AspNetCore --prerelease
+dotnet add package CacheOrchestrator.AspNetCore --version 3.0.0
 ```
 
 **Registration**
@@ -127,8 +127,8 @@ app.MapGet("/api/products/{id:int}", async (int id) =>
 **Packages:** `CacheOrchestrator.AspNetCore` + `CacheOrchestrator.FusionCache` (not the meta package).
 
 ```bash
-dotnet add package CacheOrchestrator.AspNetCore --prerelease
-dotnet add package CacheOrchestrator.FusionCache --prerelease
+dotnet add package CacheOrchestrator.AspNetCore --version 3.0.0
+dotnet add package CacheOrchestrator.FusionCache --version 3.0.0
 ```
 
 **Registration**
@@ -174,8 +174,8 @@ app.MapGet("/api/products/{id:int}", async (HttpContext http, int id, IDomainDat
 **Packages:** `CacheOrchestrator` + `CacheOrchestrator.Redis`.
 
 ```bash
-dotnet add package CacheOrchestrator --prerelease
-dotnet add package CacheOrchestrator.Redis --prerelease
+dotnet add package CacheOrchestrator --version 3.0.0
+dotnet add package CacheOrchestrator.Redis --version 3.0.0
 ```
 
 **Registration**
@@ -227,8 +227,8 @@ For Redis as the Output Cache store as well, set `"OutputCache": { "Provider": "
 **Packages:** `CacheOrchestrator.AspNetCore` + `CacheOrchestrator.HybridCache` (+ `Microsoft.Extensions.Caching.Hybrid`).
 
 ```bash
-dotnet add package CacheOrchestrator.AspNetCore --prerelease
-dotnet add package CacheOrchestrator.HybridCache --prerelease
+dotnet add package CacheOrchestrator.AspNetCore --version 3.0.0
+dotnet add package CacheOrchestrator.HybridCache --version 3.0.0
 dotnet add package Microsoft.Extensions.Caching.Hybrid
 ```
 
@@ -282,7 +282,7 @@ app.MapGet("/api/products/{id:int}", async (HttpContext http, int id, IDomainDat
 **Library packages**
 
 ```bash
-dotnet add package CacheOrchestrator.Core --prerelease
+dotnet add package CacheOrchestrator.Core --version 3.0.0
 ```
 
 **Library**
@@ -298,7 +298,7 @@ public sealed class CatalogService(ICacheOrchestrator cache)
 **Host packages** (web — same as 1)
 
 ```bash
-dotnet add package CacheOrchestrator --prerelease
+dotnet add package CacheOrchestrator --version 3.0.0
 ```
 
 **Registration** (web host)
@@ -356,8 +356,8 @@ app.MapGet("/t/{tenant}/products/{id:int}", async (HttpContext http, int id, Cat
 **Worker** (same library)
 
 ```bash
-dotnet add package CacheOrchestrator.Core --prerelease
-dotnet add package CacheOrchestrator.FusionCache --prerelease
+dotnet add package CacheOrchestrator.Core --version 3.0.0
+dotnet add package CacheOrchestrator.FusionCache --version 3.0.0
 ```
 
 ```csharp
@@ -381,8 +381,8 @@ This composition is HTTP-free. `AddCacheOrchestratorCore` registers domain optio
 **Packages:** `CacheOrchestrator` + `CacheOrchestrator.EFCore.Invalidation`.
 
 ```bash
-dotnet add package CacheOrchestrator --prerelease
-dotnet add package CacheOrchestrator.EFCore.Invalidation --prerelease
+dotnet add package CacheOrchestrator --version 3.0.0
+dotnet add package CacheOrchestrator.EFCore.Invalidation --version 3.0.0
 ```
 
 **Registration**
@@ -455,8 +455,8 @@ app.MapPut("/api/products/{id:int}", async (int id, UpdatePriceBody body, AppDbC
 **Library packages**
 
 ```bash
-dotnet add package CacheOrchestrator.Core --prerelease
-dotnet add package CacheOrchestrator.EFCore.Invalidation --prerelease
+dotnet add package CacheOrchestrator.Core --version 3.0.0
+dotnet add package CacheOrchestrator.EFCore.Invalidation --version 3.0.0
 dotnet add package Microsoft.EntityFrameworkCore
 ```
 
@@ -496,8 +496,8 @@ modelBuilder.Entity<Product>().CacheInvalidate("catalog", "products");
 **Host packages**
 
 ```bash
-dotnet add package CacheOrchestrator --prerelease
-dotnet add package CacheOrchestrator.EFCore.Invalidation --prerelease
+dotnet add package CacheOrchestrator --version 3.0.0
+dotnet add package CacheOrchestrator.EFCore.Invalidation --version 3.0.0
 ```
 
 **Registration**
@@ -561,8 +561,8 @@ app.MapPut("/api/products/{id:int}", async (int id, UpdatePriceBody body, Catalo
 **Packages:** the normal web host package plus `CacheOrchestrator.Edge.Cloudflare` (which brings the neutral Edge package transitively).
 
 ```bash
-dotnet add package CacheOrchestrator --prerelease
-dotnet add package CacheOrchestrator.Edge.Cloudflare --prerelease
+dotnet add package CacheOrchestrator --version 3.0.0
+dotnet add package CacheOrchestrator.Edge.Cloudflare --version 3.0.0
 ```
 
 **Registration**

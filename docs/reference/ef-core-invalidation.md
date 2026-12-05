@@ -82,8 +82,8 @@ Saving `Brand` `7` then invalidates `entity:…:brands:7` and drops that product
 Full **packages + registration + config + endpoint** samples (in-app EF, and EF inside a class library): [composition.md — 7](../how-to/composition.md#scenario-7) and [8](../how-to/composition.md#scenario-8).
 
 ```bash
-dotnet add package CacheOrchestrator --prerelease
-dotnet add package CacheOrchestrator.EFCore.Invalidation --prerelease
+dotnet add package CacheOrchestrator --version 3.0.0
+dotnet add package CacheOrchestrator.EFCore.Invalidation --version 3.0.0
 ```
 
 | API | Notes |
