@@ -79,7 +79,7 @@ Saving `Brand` `7` then invalidates `entity:…:brands:7` and drops that product
 
 ## Install and composition
 
-Full **packages + registration + config + endpoint** samples (in-app EF, and EF inside a class library): [composition.md — 7](../how-to/composition.md#scenario-7) and [8](../how-to/composition.md#scenario-8).
+Full **packages + registration + config + endpoint** samples (in-app EF, and EF inside a class library): [EF invalidation in a web app](../how-to/composition.md#scenario-7) and [EF in a library + web host](../how-to/composition.md#scenario-8).
 
 ```bash
 dotnet add package CacheOrchestrator --version 3.0.0
@@ -131,7 +131,7 @@ builder.Services.AddCacheOrchestratorEfCoreInvalidation(builder.Configuration, o
 });
 ```
 
-The HTTP / library cache path must use the **same** domain and `entityKind` as the mapping — see [composition.md — 7–8](../how-to/composition.md#scenario-7).
+The HTTP / library cache path must use the **same** domain and `entityKind` as the mapping — see [EF invalidation in a web app](../how-to/composition.md#scenario-7).
 
 Primary keys: stringify each PK part with invariant culture (`byte[]` uses lowercase hexadecimal), percent-encode each composite part independently, then join parts with `:`. The resulting resource id stays opaque; GUIDs use canonical lowercase `D` format. A route `resourceRouteKey` must produce the same string. Entity kinds use `DomainName.NormalizeEntityKind` and remain restricted normalized schema names.
 
@@ -177,7 +177,7 @@ await transaction.CommitAsync(cancellationToken); // commit, then invalidate
 
 ## SaveChanges vs `Execute*`
 
-Composition samples (GET + PUT): [composition.md — 7](../how-to/composition.md#scenario-7) and [8](../how-to/composition.md#scenario-8).
+Composition samples (GET + PUT): [EF invalidation in a web app](../how-to/composition.md#scenario-7) and [EF in a library + web host](../how-to/composition.md#scenario-8).
 
 | Path | Invalidation |
 |------|----------------|

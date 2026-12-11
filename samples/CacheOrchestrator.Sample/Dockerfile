@@ -18,6 +18,7 @@ COPY eng/PublicApi/ eng/PublicApi/
 COPY src/CacheOrchestrator.Analyzers/CacheOrchestrator.Analyzers.csproj src/CacheOrchestrator.Analyzers/
 COPY src/CacheOrchestrator.Core/CacheOrchestrator.Core.csproj src/CacheOrchestrator.Core/
 COPY src/CacheOrchestrator.FusionCache/CacheOrchestrator.FusionCache.csproj src/CacheOrchestrator.FusionCache/
+COPY src/CacheOrchestrator.AspNetCore.FusionCache/CacheOrchestrator.AspNetCore.FusionCache.csproj src/CacheOrchestrator.AspNetCore.FusionCache/
 COPY src/CacheOrchestrator.AspNetCore/CacheOrchestrator.AspNetCore.csproj src/CacheOrchestrator.AspNetCore/
 COPY src/CacheOrchestrator.Edge/CacheOrchestrator.Edge.csproj src/CacheOrchestrator.Edge/
 COPY src/CacheOrchestrator.Edge.Varnish/CacheOrchestrator.Edge.Varnish.csproj src/CacheOrchestrator.Edge.Varnish/
@@ -33,6 +34,7 @@ RUN dotnet restore samples/CacheOrchestrator.Sample/CacheOrchestrator.Sample.csp
 COPY src/CacheOrchestrator.Analyzers/ src/CacheOrchestrator.Analyzers/
 COPY src/CacheOrchestrator.Core/ src/CacheOrchestrator.Core/
 COPY src/CacheOrchestrator.FusionCache/ src/CacheOrchestrator.FusionCache/
+COPY src/CacheOrchestrator.AspNetCore.FusionCache/ src/CacheOrchestrator.AspNetCore.FusionCache/
 COPY src/CacheOrchestrator.AspNetCore/ src/CacheOrchestrator.AspNetCore/
 COPY src/CacheOrchestrator.Edge/ src/CacheOrchestrator.Edge/
 COPY src/CacheOrchestrator.Edge.Varnish/ src/CacheOrchestrator.Edge.Varnish/

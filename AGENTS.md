@@ -76,6 +76,7 @@ Pure logic: `ClientCacheHeaderGenerator` + `ClientCacheSchedulePhase`.
 | `ICacheOrchestratorBuilder` / `IOutputCacheBackendRegistrar` (OC) | `CacheOrchestrator.DependencyInjection` / `CacheOrchestrator.Backends` |
 | `AddCacheOrchestratorFusionCache` / `IFusionCacheBackendRegistrar` | `CacheOrchestrator.DependencyInjection` / `CacheOrchestrator.FusionCache.Backends` |
 | `AddCacheOrchestratorHybridCache` | `CacheOrchestrator.DependencyInjection` (HybridCache package) |
+| `AddFusionCacheOutputCacheBackend` (named FusionCache Output Cache store, AspNetCore.FusionCache package) | `CacheOrchestrator.DependencyInjection` |
 | `AddRedisBackend` (meta Redis composition) | `CacheOrchestrator.Redis` |
 | `AddRedisOutputCacheBackend` | `CacheOrchestrator.Redis` (AspNetCore.Redis package) |
 | `AddRedisFusionCacheBackend` | `CacheOrchestrator.Redis` (FusionCache.Redis package) |

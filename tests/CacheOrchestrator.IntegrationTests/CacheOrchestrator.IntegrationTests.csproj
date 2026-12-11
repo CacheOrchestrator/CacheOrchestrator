@@ -53,6 +53,7 @@
 
 	<ItemGroup>
 		<ProjectReference Include="..\..\src\CacheOrchestrator\CacheOrchestrator.csproj" />
+		<ProjectReference Include="..\..\src\CacheOrchestrator.AspNetCore.FusionCache\CacheOrchestrator.AspNetCore.FusionCache.csproj" />
 		<ProjectReference Include="..\..\src\CacheOrchestrator.AspNetCore\CacheOrchestrator.AspNetCore.csproj" />
 		<ProjectReference Include="..\..\src\CacheOrchestrator.Edge\CacheOrchestrator.Edge.csproj" />
 		<ProjectReference Include="..\..\src\CacheOrchestrator.Edge.Cloudflare\CacheOrchestrator.Edge.Cloudflare.csproj" />

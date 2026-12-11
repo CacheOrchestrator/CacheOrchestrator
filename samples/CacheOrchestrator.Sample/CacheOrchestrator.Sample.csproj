@@ -8,6 +8,7 @@
 	</PropertyGroup>
 
 	<ItemGroup>
+		<ProjectReference Include="..\..\src\CacheOrchestrator.AspNetCore.FusionCache\CacheOrchestrator.AspNetCore.FusionCache.csproj" />
 		<ProjectReference Include="..\..\src\CacheOrchestrator.AspNetCore\CacheOrchestrator.AspNetCore.csproj" />
 		<ProjectReference Include="..\..\src\CacheOrchestrator.Edge.Varnish\CacheOrchestrator.Edge.Varnish.csproj" />
 		<ProjectReference Include="..\..\src\CacheOrchestrator.FusionCache\CacheOrchestrator.FusionCache.csproj" />
