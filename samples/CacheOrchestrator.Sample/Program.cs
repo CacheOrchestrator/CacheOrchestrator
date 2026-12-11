@@ -19,9 +19,10 @@ builder.Services.AddHostedService<AppSettingsPeerReloadService>();
 builder.Services.Configure<SampleSqliteOptions>(builder.Configuration.GetSection(SampleSqliteOptions.SectionName));
 builder.Services.AddSingleton<PlaygroundProductStore>();
 
-// InMemory always; Redis + HTTP cluster bus when enabled in configuration (see labs/compose).
+builder.Services.AddFusionCache("http-output");
 builder.Services.AddCacheOrchestratorAspNetCore(builder.Configuration, o =>
 {
+    o.AddFusionCacheOutputCacheBackend("http-output");
     o.AddRedisBackend();
     o.AddHttpClusterBus();
 });

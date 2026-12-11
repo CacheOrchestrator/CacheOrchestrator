@@ -19,6 +19,7 @@ Policy (domains, TTLs, invalidation, Client Cache) is separate from **storage**.
 | Provider | Package | Registration | Output Cache | Data Cache L2 (Fusion) |
 |----------|---------|--------------|--------------|------------------------|
 | **InMemory** | `CacheOrchestrator.Core` / `CacheOrchestrator.AspNetCore` / `CacheOrchestrator` meta | Automatic | ASP.NET in-process store (+ size limits) | None (L1 only) |
+| **FusionCache** | `CacheOrchestrator.AspNetCore.FusionCache` | `o.AddFusionCacheOutputCacheBackend("http-output")` | Named FusionCache instance | — |
 | **Redis** (meta) | `CacheOrchestrator.Redis` | `o.AddRedisBackend()` | Redis Output Cache store | Keyed Redis L2 + backplane |
 | **Redis** (Output Cache only) | `CacheOrchestrator.AspNetCore.Redis` | `o.AddRedisOutputCacheBackend()` | Redis Output Cache store | — |
 | **Redis** (Fusion only) | `CacheOrchestrator.FusionCache.Redis` | `o.AddRedisFusionCacheBackend(...)` | — | Keyed Redis L2 + backplane |

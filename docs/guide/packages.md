@@ -79,6 +79,7 @@ Setting `"Provider": "Redis"` in configuration is not enough. The matching Redis
 
 | Job | Package | Main entry points |
 |-----|---------|-------------------|
+| Use FusionCache as the ASP.NET Core Output Cache store | `CacheOrchestrator.AspNetCore.FusionCache` ([available from source](../how-to/composition.md#fusioncache-output-store)) | `AddFusionCacheOutputCacheBackend` |
 | Send invalidation and runtime commands to peer instances | `CacheOrchestrator.HttpBus` | `AddHttpClusterBus`, `MapCacheOrchestratorHttpBus` |
 | Invalidate entities after successful EF Core `SaveChanges` | `CacheOrchestrator.EFCore.Invalidation` | `AddCacheOrchestratorEfCoreInvalidation`, `AddCacheOrchestratorInvalidation` |
 | Extend domain/entity invalidation to Cloudflare | `CacheOrchestrator.Edge.Cloudflare` (includes `CacheOrchestrator.Edge`) | `AddCacheOrchestratorEdge`, `AddCloudflare` |

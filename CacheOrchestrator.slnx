@@ -16,6 +16,7 @@
     <Project Path="src/CacheOrchestrator.HttpBus/CacheOrchestrator.HttpBus.csproj" />
     <Project Path="src/CacheOrchestrator.EFCore.Invalidation/CacheOrchestrator.EFCore.Invalidation.csproj" />
     <Project Path="src/CacheOrchestrator.Redis.Shared/CacheOrchestrator.Redis.Shared.csproj" />
+    <Project Path="src/CacheOrchestrator.AspNetCore.FusionCache/CacheOrchestrator.AspNetCore.FusionCache.csproj" />
     <Project Path="src/CacheOrchestrator.AspNetCore.Redis/CacheOrchestrator.AspNetCore.Redis.csproj" />
     <Project Path="src/CacheOrchestrator.FusionCache.Redis/CacheOrchestrator.FusionCache.Redis.csproj" />
     <Project Path="src/CacheOrchestrator.Redis/CacheOrchestrator.Redis.csproj" />

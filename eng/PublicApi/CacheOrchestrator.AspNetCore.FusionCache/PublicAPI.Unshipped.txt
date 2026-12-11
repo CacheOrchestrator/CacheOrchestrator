@@ -1,0 +1,3 @@
+#nullable enable
+CacheOrchestrator.DependencyInjection.FusionCacheOutputCacheBuilderExtensions
+static CacheOrchestrator.DependencyInjection.FusionCacheOutputCacheBuilderExtensions.AddFusionCacheOutputCacheBackend(this CacheOrchestrator.DependencyInjection.ICacheOrchestratorBuilder! builder, string! cacheName) -> CacheOrchestrator.DependencyInjection.ICacheOrchestratorBuilder!

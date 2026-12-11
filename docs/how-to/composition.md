@@ -11,14 +11,15 @@ Decision tables: [packages](../guide/packages.md) · [topologies](../guide/topol
 ## Table of Contents
 
 - [1. Typical web app](#scenario-1)
-- [2. Output Cache only](#scenario-2)
-- [3. Data Cache only](#scenario-3)
-- [4. Redis Data Cache L2](#scenario-4)
-- [5. HybridCache](#scenario-5)
-- [6. Class library + host](#scenario-6)
-- [7. EF invalidation in a web app](#scenario-7)
-- [8. EF in a library + web host](#scenario-8)
-- [9. Edge cache: Cloudflare or Varnish](#scenario-9)
+- [2. FusionCache for Output Cache and Data Cache](#fusioncache-output-store)
+- [3. Output Cache only](#scenario-2)
+- [4. Data Cache only](#scenario-3)
+- [5. Redis Data Cache L2](#scenario-4)
+- [6. HybridCache](#scenario-5)
+- [7. Class library + host](#scenario-6)
+- [8. EF invalidation in a web app](#scenario-7)
+- [9. EF in a library + web host](#scenario-8)
+- [10. Edge cache: Cloudflare or Varnish](#scenario-9)
 
 ---
 <a id="scenario-1"></a>
@@ -32,7 +33,7 @@ Decision tables: [packages](../guide/packages.md) · [topologies](../guide/topol
 dotnet add package CacheOrchestrator --version 3.0.0
 ```
 
-Alternatively install the two packages separately and call `AddCacheOrchestratorAspNetCore` then `AddCacheOrchestratorFusionCache`. Per-domain `OutputCache:Enabled` / `DataCache:Enabled` turn layers on or off without changing endpoint code (see also 2 / 3 for fewer packages).
+Alternatively install the two packages separately and call `AddCacheOrchestratorAspNetCore` then `AddCacheOrchestratorFusionCache`. Per-domain `OutputCache:Enabled` / `DataCache:Enabled` turn layers on or off without changing endpoint code (see also 3 / 4 for fewer packages).
 
 **Registration**
 
@@ -72,8 +73,51 @@ app.MapGet("/api/products/{id:int}", async (HttpContext http, int id, IDomainDat
 
 ---
 
+<a id="fusioncache-output-store"></a>
+<a id="scenario-10"></a>
+## 2. FusionCache for Output Cache and Data Cache
+
+Use FusionCache to store both HTTP responses and application objects. The web host uses the `CacheOrchestrator` meta package for the data layer and `CacheOrchestrator.AspNetCore.FusionCache` for responses. Both instances use process-local memory in this example.
+
+> **Available from source.** The first NuGet release of `CacheOrchestrator.AspNetCore.FusionCache` is pending. Use a checkout containing the adapter.
+
+Run these commands from the web project directory, replacing `<repo>` with the checkout path. If your host already references the `CacheOrchestrator` NuGet package, replace that reference with the first project reference below.
+
+```bash
+dotnet add reference "<repo>/src/CacheOrchestrator/CacheOrchestrator.csproj"
+dotnet add reference "<repo>/src/CacheOrchestrator.AspNetCore.FusionCache/CacheOrchestrator.AspNetCore.FusionCache.csproj"
+```
+
+Start with the [typical web app configuration](#scenario-1) and change `Cache:OutputCache:Provider` to `FusionCache`. Keep `Cache:DataCacheInstances:default:Provider` set to `InMemory` for the data instance. The catalog domain caches responses for 60 seconds and products for 300 seconds.
+
+Register a dedicated FusionCache instance for HTTP responses. Pass its name to the backend registration.
+
+```csharp
+using CacheOrchestrator.DataCache;
+using CacheOrchestrator.DependencyInjection;
+using CacheOrchestrator.OutputCache;
+using Microsoft.Extensions.DependencyInjection;
+
+builder.Services.AddFusionCache("http-output");
+builder.Services.AddCacheOrchestrator(builder.Configuration,
+    options => options.AddFusionCacheOutputCacheBackend("http-output"));
+
+var app = builder.Build();
+app.UseCacheOrchestrator();
+app.MapGet("/api/products/{id:int}", async (HttpContext http, int id, IDomainDataCache cache) =>
+{
+    var product = await cache.GetOrSetEntityAsync(http, cancellationToken => LoadProductAsync(id, cancellationToken));
+    return Results.Json(product);
+})
+.CacheOutputWithDomain("catalog", resourceRouteKey: "id", entityKind: "products");
+```
+
+After updating product 42, call `await invalidator.InvalidateEntityAsync("catalog", "products", "42", cancellationToken)` through `ICacheOrchestratorInvalidator`. Both the response and the product carry the same entity tag. CO invalidates the product in the data instance and sends the tag to the Output Cache store. The store forwards it to `RemoveByTagAsync` on the named FusionCache instance. The next request for product 42 reloads the product and rebuilds the response, while other products stay cached. [Integration test](../../tests/CacheOrchestrator.IntegrationTests/OutputCaching/FusionOutputCacheTests.cs)
+
+---
+
 <a id="scenario-2"></a>
-## 2. Output Cache only
+## 3. Output Cache only
 
 **Layers:** Output Cache and Client Cache — InMemory. No Data Cache provider; the handler does not use `IDomainDataCache`.
 
@@ -120,7 +164,7 @@ app.MapGet("/api/products/{id:int}", async (int id) =>
 ---
 
 <a id="scenario-3"></a>
-## 3. Data Cache only
+## 4. Data Cache only
 
 **Layers:** Data Cache (Fusion) via `IDomainDataCache`. No Output Cache on endpoints (base policy `NoCache`; do not use `.CacheOutputWithDomain`).
 
@@ -167,7 +211,7 @@ app.MapGet("/api/products/{id:int}", async (HttpContext http, int id, IDomainDat
 ---
 
 <a id="scenario-4"></a>
-## 4. Redis Data Cache L2
+## 5. Redis Data Cache L2
 
 **Layers:** Output Cache InMemory; Data Cache (Fusion) with Redis L2 and backplane; Client Cache as in 1.
 
@@ -220,7 +264,7 @@ For Redis as the Output Cache store as well, set `"OutputCache": { "Provider": "
 ---
 
 <a id="scenario-5"></a>
-## 5. HybridCache
+## 6. HybridCache
 
 **Layers:** Output Cache and Client Cache — InMemory; Data Cache via Microsoft HybridCache.
 
@@ -273,7 +317,7 @@ app.MapGet("/api/products/{id:int}", async (HttpContext http, int id, IDomainDat
 ---
 
 <a id="scenario-6"></a>
-## 6. Class library + host
+## 7. Class library + host
 
 **Layers:** Library uses Core Data Cache (`ICacheOrchestrator`). Web host adds Output Cache and Client Cache; worker stays HTTP-free.
 
@@ -374,7 +418,7 @@ This composition is HTTP-free. `AddCacheOrchestratorCore` registers domain optio
 ---
 
 <a id="scenario-7"></a>
-## 7. EF invalidation in a web app
+## 8. EF invalidation in a web app
 
 **Layers:** Same as 1, plus SaveChanges → automatic entity tag purge. Domain and `entityKind` on the GET must match the EF mapping (`[CacheEntity]`, Fluent `CacheInvalidate`, or `Map<T>`). Details: [ef-core-invalidation.md](../reference/ef-core-invalidation.md).
 
@@ -446,7 +490,7 @@ app.MapPut("/api/products/{id:int}", async (int id, UpdatePriceBody body, AppDbC
 ---
 
 <a id="scenario-8"></a>
-## 8. EF in a library + web host
+## 9. EF in a library + web host
 
 **Layers:** Library owns DbContext and Core Data Cache reads/writes; web host adds Output Cache, Client Cache, and the EF interceptor. Keep the same domain / `entityKind` in mapping, `CacheDomainContext`, and `.CacheOutputWithDomain`.
 
@@ -554,7 +598,7 @@ app.MapPut("/api/products/{id:int}", async (int id, UpdatePriceBody body, Catalo
 ---
 
 <a id="scenario-9"></a>
-## 9. Edge cache: Cloudflare or Varnish
+## 10. Edge cache: Cloudflare or Varnish
 
 **Layers:** your existing web composition plus Cloudflare edge freshness and tag invalidation.
 

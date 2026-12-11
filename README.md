@@ -238,6 +238,7 @@ The library is **modular**. `CacheOrchestrator.Core` provides the foundational p
 | [CacheOrchestrator.FusionCache](https://www.nuget.org/packages/CacheOrchestrator.FusionCache/3.0.0) | ZiggyCreatures FusionCache Data Cache provider. |
 | [CacheOrchestrator.HybridCache](https://www.nuget.org/packages/CacheOrchestrator.HybridCache/3.0.0) | Microsoft HybridCache Data Cache provider. |
 | [CacheOrchestrator.Redis](https://www.nuget.org/packages/CacheOrchestrator.Redis/3.0.0) | Meta Redis: Output Cache store and Fusion L2 / backplane (`AddRedisBackend`). |
+| [CacheOrchestrator.AspNetCore.FusionCache](src/CacheOrchestrator.AspNetCore.FusionCache/README.md) | FusionCache Output Cache store for ASP.NET Core. [Available from source](docs/how-to/composition.md#fusioncache-output-store) pending its first NuGet release. |
 | [CacheOrchestrator.AspNetCore.Redis](https://www.nuget.org/packages/CacheOrchestrator.AspNetCore.Redis/3.0.0) | Redis Output Cache store only (`AddRedisOutputCacheBackend`). |
 | [CacheOrchestrator.FusionCache.Redis](https://www.nuget.org/packages/CacheOrchestrator.FusionCache.Redis/3.0.0) | Redis Fusion L2 / backplane only (`AddRedisFusionCacheBackend`). |
 | [CacheOrchestrator.HttpBus](https://www.nuget.org/packages/CacheOrchestrator.HttpBus/3.0.0) | Syncs invalidations, versions, and settings across all instances via HTTP cluster bus. |

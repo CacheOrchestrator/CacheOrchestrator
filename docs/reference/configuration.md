@@ -99,7 +99,7 @@ Effective namespaces:
 
 | Property | Description |
 |----------|-------------|
-| `Provider` | Must match a registered backend (`InMemory` always; `Redis` after `AddRedisBackend()`; custom via `AddOutputCacheBackend` or `AddFusionCacheBackend`) |
+| `Provider` | Must match a registered backend (`InMemory` always; `Redis` after `AddRedisBackend()`; `FusionCache` for Output Cache after `AddFusionCacheOutputCacheBackend`; custom via `AddOutputCacheBackend` or `AddFusionCacheBackend`) |
 | `Namespace` | Optional key prefix override |
 | `{Backend}.*` | Backend-specific block (read by the backend package, e.g. `Redis`, `SqlServer`) |
 
@@ -382,7 +382,7 @@ Package-owned validators run on start (`ValidateOnStart`). Core validates portab
 
 - `DataCacheInstances` must contain **`default`**
 - `DomainDefaults.DataCache.Instance` and each domain `DataCache.Instance` must name a registered instance (default `"default"`)
-- Output Cache provider must match an `IOutputCacheBackendRegistrar` (`InMemory`, `Redis`, or custom via `AddOutputCacheBackend`)
+- Output Cache provider must match an `IOutputCacheBackendRegistrar` (`InMemory`, `Redis`, `FusionCache` after `AddFusionCacheOutputCacheBackend`, or custom via `AddOutputCacheBackend`)
 - Fusion instance providers must match an `IFusionCacheBackendRegistrar` (`InMemory`, `Redis`, or custom via `AddFusionCacheBackend`)
 - Redis provider requires a connection string (`Cache:Redis:Configuration` or the scoped `OutputCache:Redis` / `DataCacheInstances:{name}:Redis` override)
 - Negative TTLs and Fusion durations fail; `FusionCache.EagerRefreshRatio` must be in `[0, 1)` when present
