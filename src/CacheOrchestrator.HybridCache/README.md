@@ -7,7 +7,7 @@ This package registers Microsoft **HybridCache** as the **`IDataCacheProvider`**
 ## Install
 
 ```bash
-dotnet add package CacheOrchestrator.HybridCache --version 3.0.0
+dotnet add package CacheOrchestrator.HybridCache
 dotnet add package Microsoft.Extensions.Caching.Hybrid
 ```
 
@@ -32,8 +32,8 @@ dotnet add package Microsoft.Extensions.Caching.Hybrid
 In an ASP.NET Core host:
 
 ```bash
-dotnet add package CacheOrchestrator.AspNetCore --version 3.0.0
-dotnet add package CacheOrchestrator.HybridCache --version 3.0.0
+dotnet add package CacheOrchestrator.AspNetCore
+dotnet add package CacheOrchestrator.HybridCache
 dotnet add package Microsoft.Extensions.Caching.Hybrid
 ```
 

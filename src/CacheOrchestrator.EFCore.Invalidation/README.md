@@ -7,7 +7,7 @@ This package hooks EF Core **`SaveChanges`**: map a CLR type to `(domain, entity
 ## Install
 
 ```bash
-dotnet add package CacheOrchestrator.EFCore.Invalidation --version 3.0.0
+dotnet add package CacheOrchestrator.EFCore.Invalidation
 ```
 
 ## Configuration
@@ -36,8 +36,8 @@ Domain policy (same as the rest of CacheOrchestrator). Optional interceptor opti
 ## Usage
 
 ```bash
-dotnet add package CacheOrchestrator --version 3.0.0
-dotnet add package CacheOrchestrator.EFCore.Invalidation --version 3.0.0
+dotnet add package CacheOrchestrator
+dotnet add package CacheOrchestrator.EFCore.Invalidation
 ```
 
 ```csharp

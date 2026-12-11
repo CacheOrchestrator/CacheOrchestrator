@@ -7,7 +7,7 @@ This package registers ZiggyCreatures **FusionCache** as the **`IDataCacheProvid
 ## Install
 
 ```bash
-dotnet add package CacheOrchestrator.FusionCache --version 3.0.0
+dotnet add package CacheOrchestrator.FusionCache
 ```
 
 ## Configuration
@@ -35,8 +35,8 @@ dotnet add package CacheOrchestrator.FusionCache --version 3.0.0
 In an HTTP-free worker, pair it with Core:
 
 ```bash
-dotnet add package CacheOrchestrator.Core --version 3.0.0
-dotnet add package CacheOrchestrator.FusionCache --version 3.0.0
+dotnet add package CacheOrchestrator.Core
+dotnet add package CacheOrchestrator.FusionCache
 ```
 
 ```csharp
@@ -47,8 +47,8 @@ builder.Services.AddCacheOrchestratorFusionCache(builder.Configuration);
 In an ASP.NET Core host, pair with `CacheOrchestrator.AspNetCore` for Output Cache and HTTP helpers:
 
 ```bash
-dotnet add package CacheOrchestrator.AspNetCore --version 3.0.0
-dotnet add package CacheOrchestrator.FusionCache --version 3.0.0
+dotnet add package CacheOrchestrator.AspNetCore
+dotnet add package CacheOrchestrator.FusionCache
 ```
 
 ```csharp

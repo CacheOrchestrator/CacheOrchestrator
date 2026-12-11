@@ -30,7 +30,7 @@ Choose packages by capability first. Choose InMemory, Redis, and multi-instance 
 For most web applications, start here:
 
 ```bash
-dotnet add package CacheOrchestrator --version 3.0.0
+dotnet add package CacheOrchestrator
 ```
 
 It is equivalent to choosing `CacheOrchestrator.AspNetCore` and `CacheOrchestrator.FusionCache` together. You can still add Redis, EF invalidation, or the HTTP cluster bus later without changing endpoint domain names.
@@ -41,8 +41,8 @@ It is equivalent to choosing `CacheOrchestrator.AspNetCore` and `CacheOrchestrat
 
 | Engine | Package | Choose it when |
 |--------|---------|----------------|
-| ZiggyCreatures FusionCache | `CacheOrchestrator.FusionCache` | You want named instances, fail-safe, factory timeouts, Redis L2, or a backplane |
-| Microsoft HybridCache | `CacheOrchestrator.HybridCache` | Your application is standardized on Microsoft HybridCache and needs its supported subset |
+| FusionCache | `CacheOrchestrator.FusionCache` | You want named instances, fail-safe, factory timeouts, Redis L2, or a backplane |
+| HybridCache | `CacheOrchestrator.HybridCache` | Your application is standardized on Microsoft HybridCache and needs its supported subset |
 
 Do not register both as competing default providers. The `CacheOrchestrator` meta package already includes `CacheOrchestrator.FusionCache`; use `CacheOrchestrator.AspNetCore` + `CacheOrchestrator.HybridCache` when Microsoft HybridCache should replace it.
 
@@ -65,9 +65,9 @@ Output Cache and Data Cache are separate stores. Redis packages reflect that bou
 
 | Goal | Package and registration |
 |------|--------------------------|
-| Redis Output Cache **and** Fusion Redis L2/backplane | `CacheOrchestrator.Redis` + `AddRedisBackend()` |
-| Redis Output Cache only | `CacheOrchestrator.AspNetCore.Redis` + `AddRedisOutputCacheBackend()` |
-| Fusion Redis L2/backplane only | `CacheOrchestrator.FusionCache.Redis` + `AddRedisFusionCacheBackend()` |
+| Redis Output Cache store and Redis L2 cache and backplane for FusionCache | `CacheOrchestrator.Redis` + `AddRedisBackend()` |
+| Redis Output Cache store for ASP.NET Core | `CacheOrchestrator.AspNetCore.Redis` + `AddRedisOutputCacheBackend()` |
+| Redis L2 cache and backplane for FusionCache | `CacheOrchestrator.FusionCache.Redis` + `AddRedisFusionCacheBackend()` |
 
 The first option is a convenience meta package. The two focused packages let a topology keep Output Cache in memory while sharing data objects, or share HTTP responses without installing the Fusion Redis integration.
 
@@ -121,7 +121,7 @@ All configuration durations use integer `*Seconds` fields. The complete schema a
 
 ## Keep dependencies pointing inward
 
-`CacheOrchestrator.Core` has no dependency on ASP.NET Core, ZiggyCreatures FusionCache, Microsoft HybridCache, Redis, EF Core, or HttpBus. Put `CacheOrchestrator.Core` in reusable libraries and let the host choose infrastructure.
+`CacheOrchestrator.Core` has no dependency on ASP.NET Core, FusionCache, Microsoft HybridCache, Redis, EF Core, or HttpBus. Put `CacheOrchestrator.Core` in reusable libraries and let the host choose infrastructure.
 
 `AddCacheOrchestratorCore(configuration)` registers the HTTP-free default `ICacheOrchestrator`, domain options, invalidation, and cluster contracts. A worker then calls `AddCacheOrchestratorFusionCache(configuration)` or `AddCacheOrchestratorHybridCache(configuration)`. It does not install `CacheOrchestrator.AspNetCore` or add middleware.
 

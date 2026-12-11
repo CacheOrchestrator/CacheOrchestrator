@@ -9,7 +9,7 @@ For Fusion L2 / backplane only, use **CacheOrchestrator.FusionCache.Redis**. For
 ## Install
 
 ```bash
-dotnet add package CacheOrchestrator.AspNetCore.Redis --version 3.0.0
+dotnet add package CacheOrchestrator.AspNetCore.Redis
 ```
 
 ## Configuration
@@ -28,8 +28,8 @@ Default connection: `Cache:Redis`. Override: `Cache:OutputCache:Redis`.
 ## Usage
 
 ```bash
-dotnet add package CacheOrchestrator.AspNetCore --version 3.0.0
-dotnet add package CacheOrchestrator.AspNetCore.Redis --version 3.0.0
+dotnet add package CacheOrchestrator.AspNetCore
+dotnet add package CacheOrchestrator.AspNetCore.Redis
 ```
 
 ```csharp

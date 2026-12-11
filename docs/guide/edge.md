@@ -15,9 +15,9 @@ The first provider contract is deliberately tag-native. It requires an edge cach
 Install the normal web package plus one or both provider packages:
 
 ```bash
-dotnet add package CacheOrchestrator --version 3.0.0
-dotnet add package CacheOrchestrator.Edge.Cloudflare --version 3.0.0
-dotnet add package CacheOrchestrator.Edge.Varnish --version 3.0.0
+dotnet add package CacheOrchestrator
+dotnet add package CacheOrchestrator.Edge.Cloudflare
+dotnet add package CacheOrchestrator.Edge.Varnish
 ```
 
 ```csharp
@@ -150,7 +150,7 @@ A normal provider does **not** need its own worker. Implement both provider inte
 Install the neutral package alongside the application's normal web composition:
 
 ```bash
-dotnet add package CacheOrchestrator.Edge --version 3.0.0
+dotnet add package CacheOrchestrator.Edge
 ```
 
 The following deliberately small provider targets an imaginary proxy that consumes `X-Example-Edge-Control` and `X-Example-Edge-Tags`, and accepts tag purges at `POST /purge/tags`:
