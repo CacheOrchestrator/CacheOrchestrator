@@ -33,7 +33,7 @@ We are particularly interested in:
 Install the package for your application:
 
 ```bash
-dotnet add package CacheOrchestrator --version 3.0.0
+dotnet add package CacheOrchestrator
 ```
 
 The `CacheOrchestrator` meta package is the typical `CacheOrchestrator.AspNetCore` + `CacheOrchestrator.FusionCache` path. Other supported compositions are listed in the [package guide](docs/guide/packages.md) and [composition how-to](docs/how-to/composition.md).

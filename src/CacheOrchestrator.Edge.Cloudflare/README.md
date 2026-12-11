@@ -7,7 +7,7 @@ This package is the Cloudflare provider for `CacheOrchestrator.Edge`. It emits `
 ## Install and register
 
 ```bash
-dotnet add package CacheOrchestrator.Edge.Cloudflare --version 3.0.0
+dotnet add package CacheOrchestrator.Edge.Cloudflare
 ```
 
 ```csharp

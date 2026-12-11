@@ -2,7 +2,7 @@
 
 > **How-to** — install, register, and configure CacheOrchestrator by scenario.
 
-Copy-paste wiring for common stacks. Domain rules stay the same; only **packages**, **registration**, and **config** change.
+Use packages from the same CacheOrchestrator release when combining them in a host. The examples show the packages, registration, and configuration for each stack.
 
 Without `.CacheOutputWithDomain` / `[CacheDomain]`, the base Output Cache policy is `NoCache` — there is no Output Cache entry. EF mapping and SaveChanges rules: [EF Core invalidation](../reference/ef-core-invalidation.md).
 
@@ -30,7 +30,7 @@ Decision tables: [packages](../guide/packages.md) · [topologies](../guide/topol
 **Packages:** meta `CacheOrchestrator` (`CacheOrchestrator.AspNetCore` + `CacheOrchestrator.FusionCache`).
 
 ```bash
-dotnet add package CacheOrchestrator --version 3.0.0
+dotnet add package CacheOrchestrator
 ```
 
 Alternatively install the two packages separately and call `AddCacheOrchestratorAspNetCore` then `AddCacheOrchestratorFusionCache`. Per-domain `OutputCache:Enabled` / `DataCache:Enabled` turn layers on or off without changing endpoint code (see also 3 / 4 for fewer packages).
@@ -65,8 +65,8 @@ builder.Services.AddCacheOrchestrator(builder.Configuration);
 ```csharp
 app.MapGet("/api/products/{id:int}", async (HttpContext http, int id, IDomainDataCache cache) =>
 {
-    var data = await cache.GetOrSetAsync(http, ct => LoadProductAsync(id, ct));
-    return Results.Json(data);
+    var product = await cache.GetOrSetAsync(http, cancellationToken => LoadProductAsync(id, cancellationToken));
+    return Results.Json(product);
 })
 .CacheOutputWithDomain("catalog");
 ```
@@ -124,7 +124,7 @@ After updating product 42, call `await invalidator.InvalidateEntityAsync("catalo
 **Packages:** `CacheOrchestrator.AspNetCore`.
 
 ```bash
-dotnet add package CacheOrchestrator.AspNetCore --version 3.0.0
+dotnet add package CacheOrchestrator.AspNetCore
 ```
 
 **Registration**
@@ -153,10 +153,10 @@ builder.Services.AddCacheOrchestratorAspNetCore(builder.Configuration);
 **Code**
 
 ```csharp
-app.MapGet("/api/products/{id:int}", async (int id) =>
+app.MapGet("/api/products/{id:int}", async (int id, CancellationToken cancellationToken) =>
 {
-    var data = await LoadProductAsync(id);
-    return Results.Json(data);
+    var product = await LoadProductAsync(id, cancellationToken);
+    return Results.Json(product);
 })
 .CacheOutputWithDomain("catalog");
 ```
@@ -171,8 +171,8 @@ app.MapGet("/api/products/{id:int}", async (int id) =>
 **Packages:** `CacheOrchestrator.AspNetCore` + `CacheOrchestrator.FusionCache` (not the meta package).
 
 ```bash
-dotnet add package CacheOrchestrator.AspNetCore --version 3.0.0
-dotnet add package CacheOrchestrator.FusionCache --version 3.0.0
+dotnet add package CacheOrchestrator.AspNetCore
+dotnet add package CacheOrchestrator.FusionCache
 ```
 
 **Registration**
@@ -203,8 +203,8 @@ builder.Services.AddCacheOrchestratorFusionCache(builder.Configuration);
 ```csharp
 app.MapGet("/api/products/{id:int}", async (HttpContext http, int id, IDomainDataCache cache) =>
 {
-    var data = await cache.GetOrSetAsync(http, "catalog", ct => LoadProductAsync(id, ct));
-    return Results.Json(data);
+    var product = await cache.GetOrSetAsync(http, "catalog", cancellationToken => LoadProductAsync(id, cancellationToken));
+    return Results.Json(product);
 });
 ```
 
@@ -218,14 +218,14 @@ app.MapGet("/api/products/{id:int}", async (HttpContext http, int id, IDomainDat
 **Packages:** `CacheOrchestrator` + `CacheOrchestrator.Redis`.
 
 ```bash
-dotnet add package CacheOrchestrator --version 3.0.0
-dotnet add package CacheOrchestrator.Redis --version 3.0.0
+dotnet add package CacheOrchestrator
+dotnet add package CacheOrchestrator.Redis
 ```
 
 **Registration**
 
 ```csharp
-builder.Services.AddCacheOrchestrator(builder.Configuration, o => o.AddRedisBackend());
+builder.Services.AddCacheOrchestrator(builder.Configuration, options => options.AddRedisBackend());
 ```
 
 **Config**
@@ -253,8 +253,8 @@ builder.Services.AddCacheOrchestrator(builder.Configuration, o => o.AddRedisBack
 ```csharp
 app.MapGet("/api/products/{id:int}", async (HttpContext http, int id, IDomainDataCache cache) =>
 {
-    var data = await cache.GetOrSetAsync(http, ct => LoadProductAsync(id, ct));
-    return Results.Json(data);
+    var product = await cache.GetOrSetAsync(http, cancellationToken => LoadProductAsync(id, cancellationToken));
+    return Results.Json(product);
 })
 .CacheOutputWithDomain("catalog");
 ```
@@ -271,8 +271,8 @@ For Redis as the Output Cache store as well, set `"OutputCache": { "Provider": "
 **Packages:** `CacheOrchestrator.AspNetCore` + `CacheOrchestrator.HybridCache` (+ `Microsoft.Extensions.Caching.Hybrid`).
 
 ```bash
-dotnet add package CacheOrchestrator.AspNetCore --version 3.0.0
-dotnet add package CacheOrchestrator.HybridCache --version 3.0.0
+dotnet add package CacheOrchestrator.AspNetCore
+dotnet add package CacheOrchestrator.HybridCache
 dotnet add package Microsoft.Extensions.Caching.Hybrid
 ```
 
@@ -308,8 +308,8 @@ builder.Services.AddCacheOrchestratorHybridCache();
 ```csharp
 app.MapGet("/api/products/{id:int}", async (HttpContext http, int id, IDomainDataCache cache) =>
 {
-    var data = await cache.GetOrSetAsync(http, ct => LoadProductAsync(id, ct));
-    return Results.Json(data);
+    var product = await cache.GetOrSetAsync(http, cancellationToken => LoadProductAsync(id, cancellationToken));
+    return Results.Json(product);
 })
 .CacheOutputWithDomain("catalog");
 ```
@@ -326,7 +326,7 @@ app.MapGet("/api/products/{id:int}", async (HttpContext http, int id, IDomainDat
 **Library packages**
 
 ```bash
-dotnet add package CacheOrchestrator.Core --version 3.0.0
+dotnet add package CacheOrchestrator.Core
 ```
 
 **Library**
@@ -335,14 +335,14 @@ dotnet add package CacheOrchestrator.Core --version 3.0.0
 public sealed class CatalogService(ICacheOrchestrator cache)
 {
     public ValueTask<ProductDto?> GetProductAsync(CacheDomainContext cacheDomain, int id, CancellationToken cancellationToken) =>
-        cache.GetOrCreateAsync(cacheDomain, logicalKey: $"product:{id}", async ct => await LoadProductAsync(id, ct), cancellationToken);
+        cache.GetOrCreateAsync(cacheDomain, logicalKey: $"product:{id}", async factoryCancellationToken => await LoadProductAsync(id, factoryCancellationToken), cancellationToken);
 }
 ```
 
 **Host packages** (web — same as 1)
 
 ```bash
-dotnet add package CacheOrchestrator --version 3.0.0
+dotnet add package CacheOrchestrator
 ```
 
 **Registration** (web host)
@@ -376,10 +376,10 @@ builder.Services.AddScoped<CatalogService>();
 ```csharp
 var catalogDomain = new CacheDomainContext("catalog");
 
-app.MapGet("/api/products/{id:int}", async (int id, CatalogService catalog, CancellationToken ct) =>
+app.MapGet("/api/products/{id:int}", async (int id, CatalogService catalog, CancellationToken cancellationToken) =>
 {
-    var data = await catalog.GetProductAsync(catalogDomain, id, ct);
-    return Results.Json(data);
+    var product = await catalog.GetProductAsync(catalogDomain, id, cancellationToken);
+    return Results.Json(product);
 })
 .CacheOutputWithDomain(catalogDomain.Domain);
 ```
@@ -389,10 +389,10 @@ app.MapGet("/api/products/{id:int}", async (int id, CatalogService catalog, Canc
 ```csharp
 CacheDomainContext CatalogDomain(HttpContext http) => new($"tenant-{http.Request.RouteValues["tenant"]}");
 
-app.MapGet("/t/{tenant}/products/{id:int}", async (HttpContext http, int id, CatalogService catalog, CancellationToken ct) =>
+app.MapGet("/t/{tenant}/products/{id:int}", async (HttpContext http, int id, CatalogService catalog, CancellationToken cancellationToken) =>
 {
-    var data = await catalog.GetProductAsync(CatalogDomain(http), id, ct);
-    return Results.Json(data);
+    var product = await catalog.GetProductAsync(CatalogDomain(http), id, cancellationToken);
+    return Results.Json(product);
 })
 .CacheOutputWithDomain(http => CatalogDomain(http).Domain);
 ```
@@ -400,8 +400,8 @@ app.MapGet("/t/{tenant}/products/{id:int}", async (HttpContext http, int id, Cat
 **Worker** (same library)
 
 ```bash
-dotnet add package CacheOrchestrator.Core --version 3.0.0
-dotnet add package CacheOrchestrator.FusionCache --version 3.0.0
+dotnet add package CacheOrchestrator.Core
+dotnet add package CacheOrchestrator.FusionCache
 ```
 
 ```csharp
@@ -425,8 +425,8 @@ This composition is HTTP-free. `AddCacheOrchestratorCore` registers domain optio
 **Packages:** `CacheOrchestrator` + `CacheOrchestrator.EFCore.Invalidation`.
 
 ```bash
-dotnet add package CacheOrchestrator --version 3.0.0
-dotnet add package CacheOrchestrator.EFCore.Invalidation --version 3.0.0
+dotnet add package CacheOrchestrator
+dotnet add package CacheOrchestrator.EFCore.Invalidation
 ```
 
 **Registration**
@@ -435,10 +435,10 @@ dotnet add package CacheOrchestrator.EFCore.Invalidation --version 3.0.0
 builder.Services.AddCacheOrchestrator(builder.Configuration);
 builder.Services.AddCacheOrchestratorEfCoreInvalidation(builder.Configuration);
 
-builder.Services.AddDbContext<AppDbContext>((sp, opt) =>
+builder.Services.AddDbContext<AppDbContext>((services, options) =>
 {
-    opt.UseSqlServer(connectionString);
-    opt.AddCacheOrchestratorInvalidation(sp);
+    options.UseSqlServer(connectionString);
+    options.AddCacheOrchestratorInvalidation(services);
 });
 ```
 
@@ -469,20 +469,20 @@ public class Product { public int Id { get; set; } public decimal Price { get; s
 
 app.MapGet("/api/products/{id:int}", async (HttpContext http, int id, IDomainDataCache cache, AppDbContext db) =>
 {
-    var data = await cache.GetOrSetEntityAsync(http, async ct =>
+    var product = await cache.GetOrSetEntityAsync(http, async cancellationToken =>
     {
-        Product? p = await db.Products.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct);
-        return p is null ? null : new ProductDto(p.Id, p.Price);
+        Product? productEntity = await db.Products.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, cancellationToken);
+        return productEntity is null ? null : new ProductDto(productEntity.Id, productEntity.Price);
     });
-    return data is null ? Results.NotFound() : Results.Json(data);
+    return product is null ? Results.NotFound() : Results.Json(product);
 })
 .CacheOutputWithDomain("catalog", resourceRouteKey: "id", entityKind: "products");
 
-app.MapPut("/api/products/{id:int}", async (int id, UpdatePriceBody body, AppDbContext db, CancellationToken ct) =>
+app.MapPut("/api/products/{id:int}", async (int id, UpdatePriceBody body, AppDbContext db, CancellationToken cancellationToken) =>
 {
-    Product product = await db.Products.SingleAsync(x => x.Id == id, ct);
+    Product product = await db.Products.SingleAsync(x => x.Id == id, cancellationToken);
     product.Price = body.Price;
-    await db.SaveChangesAsync(ct); // invalidation follows the owning transaction's commit
+    await db.SaveChangesAsync(cancellationToken); // invalidation follows the owning transaction's commit
     return Results.NoContent();
 });
 ```
@@ -499,8 +499,8 @@ app.MapPut("/api/products/{id:int}", async (int id, UpdatePriceBody body, AppDbC
 **Library packages**
 
 ```bash
-dotnet add package CacheOrchestrator.Core --version 3.0.0
-dotnet add package CacheOrchestrator.EFCore.Invalidation --version 3.0.0
+dotnet add package CacheOrchestrator.Core
+dotnet add package CacheOrchestrator.EFCore.Invalidation
 dotnet add package Microsoft.EntityFrameworkCore
 ```
 
@@ -513,11 +513,11 @@ public class Product { public int Id { get; set; } public decimal Price { get; s
 public sealed class CatalogService(ICacheOrchestrator cache, AppDbContext db)
 {
     public ValueTask<ProductDto?> GetProductAsync(CacheDomainContext cacheDomain, int id, CancellationToken cancellationToken) =>
-        cache.GetOrCreateEntityAsync(cacheDomain, logicalKey: $"product:{id}", resourceId: id, async ct =>
+        cache.GetOrCreateEntityAsync(cacheDomain, logicalKey: $"product:{id}", resourceId: id, async factoryCancellationToken =>
             {
-                Product? p = await db.Products.AsNoTracking()
-                    .FirstOrDefaultAsync(x => x.Id == id, ct);
-                return p is null ? null : new ProductDto(p.Id, p.Price);
+                Product? productEntity = await db.Products.AsNoTracking()
+                    .FirstOrDefaultAsync(x => x.Id == id, factoryCancellationToken);
+                return productEntity is null ? null : new ProductDto(productEntity.Id, productEntity.Price);
             },
             defaultEntityKind: "products",
             cancellationToken);
@@ -540,8 +540,8 @@ modelBuilder.Entity<Product>().CacheInvalidate("catalog", "products");
 **Host packages**
 
 ```bash
-dotnet add package CacheOrchestrator --version 3.0.0
-dotnet add package CacheOrchestrator.EFCore.Invalidation --version 3.0.0
+dotnet add package CacheOrchestrator
+dotnet add package CacheOrchestrator.EFCore.Invalidation
 ```
 
 **Registration**
@@ -549,10 +549,10 @@ dotnet add package CacheOrchestrator.EFCore.Invalidation --version 3.0.0
 ```csharp
 builder.Services.AddCacheOrchestrator(builder.Configuration);
 builder.Services.AddCacheOrchestratorEfCoreInvalidation(builder.Configuration);
-builder.Services.AddDbContext<AppDbContext>((sp, opt) =>
+builder.Services.AddDbContext<AppDbContext>((services, options) =>
 {
-    opt.UseSqlServer(connectionString);
-    opt.AddCacheOrchestratorInvalidation(sp);
+    options.UseSqlServer(connectionString);
+    options.AddCacheOrchestratorInvalidation(services);
 });
 builder.Services.AddScoped<CatalogService>();
 ```
@@ -581,16 +581,16 @@ builder.Services.AddScoped<CatalogService>();
 ```csharp
 var catalogDomain = new CacheDomainContext("catalog", entityKind: "products");
 
-app.MapGet("/api/products/{id:int}", async (int id, CatalogService catalog, CancellationToken ct) =>
+app.MapGet("/api/products/{id:int}", async (int id, CatalogService catalog, CancellationToken cancellationToken) =>
 {
-    var data = await catalog.GetProductAsync(catalogDomain, id, ct);
-    return data is null ? Results.NotFound() : Results.Json(data);
+    var product = await catalog.GetProductAsync(catalogDomain, id, cancellationToken);
+    return product is null ? Results.NotFound() : Results.Json(product);
 })
 .CacheOutputWithDomain(catalogDomain.Domain, resourceRouteKey: "id", entityKind: "products");
 
-app.MapPut("/api/products/{id:int}", async (int id, UpdatePriceBody body, CatalogService catalog, CancellationToken ct) =>
+app.MapPut("/api/products/{id:int}", async (int id, UpdatePriceBody body, CatalogService catalog, CancellationToken cancellationToken) =>
 {
-    await catalog.UpdatePriceAsync(id, body.Price, ct);
+    await catalog.UpdatePriceAsync(id, body.Price, cancellationToken);
     return Results.NoContent();
 });
 ```
@@ -605,8 +605,8 @@ app.MapPut("/api/products/{id:int}", async (int id, UpdatePriceBody body, Catalo
 **Packages:** the normal web host package plus `CacheOrchestrator.Edge.Cloudflare` (which brings the neutral Edge package transitively).
 
 ```bash
-dotnet add package CacheOrchestrator --version 3.0.0
-dotnet add package CacheOrchestrator.Edge.Cloudflare --version 3.0.0
+dotnet add package CacheOrchestrator
+dotnet add package CacheOrchestrator.Edge.Cloudflare
 ```
 
 **Registration**

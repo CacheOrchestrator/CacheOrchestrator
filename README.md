@@ -3,9 +3,9 @@
 # CacheOrchestrator
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg?style=flat-square)](https://opensource.org/licenses/MIT)
-[![.NET](https://img.shields.io/badge/.NET-8.0%20%7C%2010.0-blueviolet.svg?style=flat-square)](https://www.nuget.org/packages/CacheOrchestrator/3.0.0)
+[![.NET](https://img.shields.io/badge/.NET-8.0%20%7C%2010.0-blueviolet.svg?style=flat-square)](https://www.nuget.org/packages/CacheOrchestrator)
 [![Build Status](https://img.shields.io/github/actions/workflow/status/CacheOrchestrator/CacheOrchestrator/build.yml?branch=main&style=flat-square)](https://github.com/CacheOrchestrator/CacheOrchestrator/actions)
-[![NuGet](https://img.shields.io/nuget/vpre/CacheOrchestrator.svg?style=flat-square)](https://www.nuget.org/packages/CacheOrchestrator/3.0.0)
+[![NuGet](https://img.shields.io/nuget/vpre/CacheOrchestrator.svg?style=flat-square)](https://www.nuget.org/packages/CacheOrchestrator)
 
 **CacheOrchestrator is a multi-tier cache coordination and synchronized invalidation library for .NET.**
 
@@ -79,7 +79,7 @@ Sample notes: [samples/CacheOrchestrator.Minimal](samples/CacheOrchestrator.Mini
 Install the `CacheOrchestrator` meta package (`CacheOrchestrator.AspNetCore` + `CacheOrchestrator.FusionCache`):
 
 ```bash
-dotnet add package CacheOrchestrator --version 3.0.0
+dotnet add package CacheOrchestrator
 ```
 
 Configure a domain in `appsettings.json`:
@@ -168,7 +168,7 @@ To add Redis-backed caching, install `CacheOrchestrator.Redis`, register its bac
 Install the Redis meta package:
 
 ```bash
-dotnet add package CacheOrchestrator.Redis --version 3.0.0
+dotnet add package CacheOrchestrator.Redis
 ```
 
 Register the library in your `Program.cs`:
@@ -232,20 +232,20 @@ The library is **modular**. `CacheOrchestrator.Core` provides the foundational p
 
 | Package | Purpose |
 |---------|---------|
-| [CacheOrchestrator](https://www.nuget.org/packages/CacheOrchestrator/3.0.0) | Meta package: `CacheOrchestrator.AspNetCore` + `CacheOrchestrator.FusionCache` (for typical web apps). |
-| [CacheOrchestrator.Core](https://www.nuget.org/packages/CacheOrchestrator.Core/3.0.0) | Domain models, orchestration, invalidation, and management contracts (no ASP.NET dependency). |
-| [CacheOrchestrator.AspNetCore](https://www.nuget.org/packages/CacheOrchestrator.AspNetCore/3.0.0) | Output Cache, Client Cache, HTTP helpers, and the Admin API. |
-| [CacheOrchestrator.FusionCache](https://www.nuget.org/packages/CacheOrchestrator.FusionCache/3.0.0) | ZiggyCreatures FusionCache Data Cache provider. |
-| [CacheOrchestrator.HybridCache](https://www.nuget.org/packages/CacheOrchestrator.HybridCache/3.0.0) | Microsoft HybridCache Data Cache provider. |
-| [CacheOrchestrator.Redis](https://www.nuget.org/packages/CacheOrchestrator.Redis/3.0.0) | Meta Redis: Output Cache store and Fusion L2 / backplane (`AddRedisBackend`). |
+| [CacheOrchestrator](https://www.nuget.org/packages/CacheOrchestrator) | Meta package combining the ASP.NET Core host and the FusionCache Data Cache provider. |
+| [CacheOrchestrator.Core](https://www.nuget.org/packages/CacheOrchestrator.Core) | HTTP-independent domain models, orchestration, invalidation, and management contracts. |
+| [CacheOrchestrator.AspNetCore](https://www.nuget.org/packages/CacheOrchestrator.AspNetCore) | ASP.NET Core host for Output Cache, client Cache-Control, HTTP Data Cache helpers, and the Admin API. |
+| [CacheOrchestrator.FusionCache](https://www.nuget.org/packages/CacheOrchestrator.FusionCache) | FusionCache Data Cache provider. |
+| [CacheOrchestrator.HybridCache](https://www.nuget.org/packages/CacheOrchestrator.HybridCache) | HybridCache Data Cache provider. |
+| [CacheOrchestrator.Redis](https://www.nuget.org/packages/CacheOrchestrator.Redis) | Meta package combining the Redis Output Cache store and the Redis L2 cache and backplane for FusionCache. |
 | [CacheOrchestrator.AspNetCore.FusionCache](src/CacheOrchestrator.AspNetCore.FusionCache/README.md) | FusionCache Output Cache store for ASP.NET Core. [Available from source](docs/how-to/composition.md#fusioncache-output-store) pending its first NuGet release. |
-| [CacheOrchestrator.AspNetCore.Redis](https://www.nuget.org/packages/CacheOrchestrator.AspNetCore.Redis/3.0.0) | Redis Output Cache store only (`AddRedisOutputCacheBackend`). |
-| [CacheOrchestrator.FusionCache.Redis](https://www.nuget.org/packages/CacheOrchestrator.FusionCache.Redis/3.0.0) | Redis Fusion L2 / backplane only (`AddRedisFusionCacheBackend`). |
-| [CacheOrchestrator.HttpBus](https://www.nuget.org/packages/CacheOrchestrator.HttpBus/3.0.0) | Syncs invalidations, versions, and settings across all instances via HTTP cluster bus. |
-| [CacheOrchestrator.EFCore.Invalidation](https://www.nuget.org/packages/CacheOrchestrator.EFCore.Invalidation/3.0.0) | Automatic cache invalidation after a successful Entity Framework Core `SaveChanges`. |
-| [CacheOrchestrator.Edge](https://www.nuget.org/packages/CacheOrchestrator.Edge/3.0.0) | Provider-neutral opaque response tags and queued edge invalidation contracts. |
-| [CacheOrchestrator.Edge.Cloudflare](https://www.nuget.org/packages/CacheOrchestrator.Edge.Cloudflare/3.0.0) | Cloudflare `Cache-Tag`, edge cache-control, and purge API provider. |
-| [CacheOrchestrator.Edge.Varnish](https://www.nuget.org/packages/CacheOrchestrator.Edge.Varnish/3.0.0) | Varnish `xkey`, edge TTL/grace metadata, and protected PURGE provider. |
+| [CacheOrchestrator.AspNetCore.Redis](https://www.nuget.org/packages/CacheOrchestrator.AspNetCore.Redis) | Redis Output Cache store for ASP.NET Core. |
+| [CacheOrchestrator.FusionCache.Redis](https://www.nuget.org/packages/CacheOrchestrator.FusionCache.Redis) | Redis L2 cache and backplane for the FusionCache Data Cache provider. |
+| [CacheOrchestrator.HttpBus](https://www.nuget.org/packages/CacheOrchestrator.HttpBus) | HTTP cluster bus for distributing invalidations and domain configuration changes across instances. |
+| [CacheOrchestrator.EFCore.Invalidation](https://www.nuget.org/packages/CacheOrchestrator.EFCore.Invalidation) | EF Core integration for invalidating entity tags after committed writes. |
+| [CacheOrchestrator.Edge](https://www.nuget.org/packages/CacheOrchestrator.Edge) | Shared Edge Cache contracts, response metadata, and queued tag invalidation. |
+| [CacheOrchestrator.Edge.Cloudflare](https://www.nuget.org/packages/CacheOrchestrator.Edge.Cloudflare) | Cloudflare Edge Cache provider for response tags, freshness headers, and tag purges. |
+| [CacheOrchestrator.Edge.Varnish](https://www.nuget.org/packages/CacheOrchestrator.Edge.Varnish) | Varnish Edge Cache provider for xkey tags, TTL and grace metadata, and tag purges. |
 
 
 | Application | Purpose |
