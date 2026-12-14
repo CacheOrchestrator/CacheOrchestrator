@@ -207,7 +207,7 @@ public sealed class AdminFanOutService
             {
                 Id = o.InstanceId,
                 Succeeded = valid,
-                BusEnabled = valid && !localOnly && o.Value!.BusEnabled,
+                BusEnabled = o.Succeeded && o.Value?.BusEnabled == true,
                 Membership = o.Value?.Membership,
                 PeerCount = o.Succeeded ? o.Value?.PeerCount : null,
                 Error = o.Error
@@ -216,7 +216,8 @@ public sealed class AdminFanOutService
 
         // Even static membership can reload between this probe and publication.
         // Confirm every configured address directly when there is more than one.
-        InstanceClusterProbeDto? preferred = probes.Count == 1 && probes[0].BusEnabled ? probes[0] : null;
+        InstanceClusterProbeDto? preferred = probes is [{ Succeeded: true, BusEnabled: true } origin]
+            && !string.Equals(origin.Membership, "Null", StringComparison.OrdinalIgnoreCase) ? origin : null;
         bool busAvailable = preferred is not null;
         bool discoveryUnavailable = !busAvailable && outcomes.Any(o =>
             o.StatusCode == StatusCodes.Status503ServiceUnavailable

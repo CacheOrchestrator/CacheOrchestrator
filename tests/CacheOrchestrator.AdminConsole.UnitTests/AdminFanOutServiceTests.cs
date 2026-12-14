@@ -930,6 +930,9 @@ public class AdminFanOutServiceTests
         };
         var service = CreateSut(client, new AdminInstanceOptions { Id = "a", Url = "http://a" });
         var result = await service.SetVersionAsync("catalog", new() { Version = "abc" }, TestContext.Current.CancellationToken);
+        var capability = await service.GetDistributionCapabilityAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(enabled, Assert.Single(capability.Instances).BusEnabled);
+        Assert.Equal(distribute, capability.BusAvailable);
         Assert.Equal(distribute, result.Distribute);
         Assert.Equal(expected, result.Outcome);
         Assert.Equal("abc", Assert.Single(client.Versions));

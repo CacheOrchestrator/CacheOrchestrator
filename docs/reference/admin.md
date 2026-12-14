@@ -151,7 +151,8 @@ Configure a unique `Id` for each entry in `AdminConsole:Instances`. The Console 
 | Capability | Write behaviour |
 |------------|-----------------|
 | No bus | **fan-out** — HTTP to every target with `distribute:false` |
-| One configured target with a bus | **bus-distribute** through that origin with `distribute:true` |
+| Empty `Null` membership | **fan-out** directly to the configured target. The transport can be enabled even when there are no peers. |
+| One configured target with a usable bus | **bus-distribute** through that origin with `distribute:true` |
 | Multiple configured targets, including static membership | **fan-out** to the configured addresses with `distribute:false`. List every required target. |
 | Cluster info returned 503 and no usable bus origin was found | **fan-out** to configured instances. A `(discovery)` failure marks cluster delivery as unconfirmed even when every direct call succeeds. |
 
