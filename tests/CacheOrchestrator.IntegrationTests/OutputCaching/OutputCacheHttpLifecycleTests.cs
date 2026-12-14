@@ -3,6 +3,7 @@ using CacheOrchestrator.DataCache;
 using CacheOrchestrator.DependencyInjection;
 using CacheOrchestrator.Invalidation;
 using CacheOrchestrator.OutputCache;
+using CacheOrchestrator.Vary;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
@@ -38,7 +39,8 @@ public class OutputCacheHttpLifecycleTests
     private static async Task<(HttpClient Client, WebApplication App)> StartAsync(
         Dictionary<string, string?> configValues,
         Action<WebApplication> map,
-        bool attachTestUserMiddleware = false)
+        bool attachTestUserMiddleware = false,
+        ICacheVaryContributor? varyContributor = null)
     {
         IConfigurationRoot config = new ConfigurationBuilder()
             .AddInMemoryCollection(configValues)
@@ -54,6 +56,8 @@ public class OutputCacheHttpLifecycleTests
         builder.Services.AddCacheOrchestratorFusionCache(config);
         builder.Services.AddSingleton<HitCounter>();
         builder.Services.AddSingleton<FactoryCounter>();
+        if (varyContributor is not null)
+            builder.Services.AddSingleton(varyContributor);
 
         WebApplication app = builder.Build();
         app.UseRouting();
@@ -158,6 +162,102 @@ public class OutputCacheHttpLifecycleTests
         res.Headers.TryGetValues("Cache-Control", out IEnumerable<string>? v)
             ? string.Join(",", v)
             : string.Empty;
+
+    [Theory]
+    [InlineData("Private")]
+    [InlineData("NoStore")]
+    public async Task ClientPolicyAlone_DoesNotDisableOutputCache(string cacheability)
+    {
+        var config = BaseConfig("catalog", d => d["Cache:Domains:catalog:ClientCache:Cacheability"] = cacheability);
+        var (client, app) = await StartAsync(config, a =>
+            a.MapGet("/item", () => "sample").CacheOutputWithDomain("catalog"));
+        await using var host = app;
+        using var http = client;
+
+        var (first, _, _) = await GetAsync(client, "/item");
+        var (second, diagnostic, _) = await GetAsync(client, "/item");
+        string directive = cacheability == "Private" ? "private" : "no-store";
+        CacheControl(first).Should().Contain(directive);
+        CacheControl(second).Should().Contain(directive);
+        diagnostic.Should().Contain("oc=hit");
+    }
+
+    [Theory]
+    [InlineData("Abc", "abc")]
+    [InlineData("abc", "Abc")]
+    public async Task EntityId_CaseVariants_HaveIndependentResponsesAndEvictions(string firstId, string secondId)
+    {
+        var (client, app) = await StartAsync(BaseConfig("catalog"), a =>
+        {
+            a.MapGet("/items/{id}", async (HttpContext http, string id, IDomainDataCache cache, FactoryCounter calls) =>
+                await cache.GetOrSetEntityAsync<string>(http, _ =>
+                {
+                    calls.Increment();
+                    return Task.FromResult<string?>(id);
+                }, http.RequestAborted))
+                .CacheOutputWithDomain("catalog", resourceRouteKey: "id", entityKind: "items");
+        });
+        await using var host = app;
+        using var httpClient = client;
+
+        var (_, first, firstBody) = await GetAsync(client, "/items/" + firstId);
+        var (_, second, secondBody) = await GetAsync(client, "/items/" + secondId);
+        firstBody.Should().Be(firstId);
+        secondBody.Should().Be(secondId);
+        first.Should().Contain("oc=miss").And.Contain("dc=miss");
+        second.Should().Contain("oc=miss").And.Contain("dc=miss");
+
+        var invalidator = app.Services.GetRequiredService<ICacheOrchestratorInvalidator>();
+        var result = await invalidator.InvalidateEntityAsync("catalog", "items", firstId, TestContext.Current.CancellationToken);
+        result.Succeeded.Should().BeTrue();
+        var (_, retained, retainedBody) = await GetAsync(client, "/items/" + secondId);
+        var (_, refreshed, refreshedBody) = await GetAsync(client, "/items/" + firstId);
+        retained.Should().Contain("oc=hit");
+        retainedBody.Should().Be(secondId);
+        refreshed.Should().Contain("oc=miss").And.Contain("dc=miss");
+        refreshedBody.Should().Be(firstId);
+        app.Services.GetRequiredService<FactoryCounter>().Count.Should().Be(3);
+    }
+
+    private sealed class TestHeaderContributor : ICacheVaryContributor
+    {
+        public void Contribute(CacheVaryContext context, ICacheVaryBuilder builder)
+        {
+            builder.AddHeader("X-View");
+            builder.AddHeader("Cookie");
+        }
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    public async Task OutputOff_AdvertisesResponseVaryIndependentlyOfStorage(bool emit, bool sendLanguage)
+    {
+        var config = BaseConfig("catalog", d =>
+        {
+            d["Cache:Domains:catalog:OutputCache:Enabled"] = "false";
+            d["Cache:Domains:catalog:VaryByAcceptLanguage"] = "true";
+            d["Cache:Domains:catalog:EmitResponseVary"] = emit.ToString();
+        });
+        var (client, app) = await StartAsync(config, a =>
+        {
+            a.MapGet("/view", (HttpContext http) =>
+            {
+                http.Response.Headers.Vary = "Origin, accept";
+                return Results.Text("content");
+            }).CacheOutputWithDomain("catalog");
+        }, varyContributor: new TestHeaderContributor());
+        await using var host = app;
+        using var httpClient = client;
+
+        var (response, diagnostic, _) = await GetAsync(client, "/view",
+            sendLanguage ? new Dictionary<string, string> { ["Accept-Language"] = "sl" } : null);
+        diagnostic.Should().Contain("oc=off");
+        response.Headers.Vary.Should().BeEquivalentTo(emit
+            ? new[] { "Origin", "accept", "Accept-Encoding", "Accept-Language", "X-View" }
+            : new[] { "Origin", "accept" });
+    }
 
     // =========================================================================
     // A1 — OC TTL expires → output miss; Fusion still hits (factory not re-run)

@@ -70,7 +70,21 @@ public sealed class CacheVaryMaterializer
         Builder builder = new(http);
 
         ApplyBuiltIn(http, options, surface, builder);
+        ApplyContributors(http, options, surface, builder);
+        return builder.ToMaterial();
+    }
 
+    internal IReadOnlyList<string> BuildResponseVary(HttpContext http, DomainHttpCacheOptions options)
+    {
+        // An OC bypass needs header names only. Skip key material, cookies, claims and query parsing.
+        Builder builder = new(http, responseOnly: true);
+        ApplyBuiltIn(http, options, CacheVarySurface.OutputCache, builder);
+        ApplyContributors(http, options, CacheVarySurface.OutputCache, builder);
+        return builder.ResponseVaryHeaderNames;
+    }
+
+    private void ApplyContributors(HttpContext http, DomainHttpCacheOptions options, CacheVarySurface surface, Builder builder)
+    {
         if (_contributors.Length > 0)
         {
             CacheVaryContext context = new()
@@ -82,8 +96,6 @@ public sealed class CacheVaryMaterializer
             for (int i = 0; i < _contributors.Length; i++)
                 _contributors[i].Contribute(context, builder);
         }
-
-        return builder.ToMaterial();
     }
 
     private static bool HasNoVaryMaterial(
@@ -143,7 +155,7 @@ public sealed class CacheVaryMaterializer
         StringValues ae = http.Request.Headers.AcceptEncoding;
         if (considerEncoding)
         {
-            if (ae.Count > 0)
+            if (!builder.ResponseOnly && ae.Count > 0)
             {
                 if (options.EncodingNormalizationListArray is { Length: > 0 } encodingNormalization)
                 {
@@ -166,7 +178,7 @@ public sealed class CacheVaryMaterializer
         if (options.VaryByAccept)
         {
             StringValues accept = http.Request.Headers.Accept;
-            if (accept.Count > 0)
+            if (!builder.ResponseOnly && accept.Count > 0)
             {
                 if (options.AcceptNormalizationListArray is { Length: > 0 } acceptNormalization)
                 {
@@ -189,7 +201,7 @@ public sealed class CacheVaryMaterializer
         if (options.VaryByAcceptLanguage)
         {
             StringValues al = http.Request.Headers.AcceptLanguage;
-            if (al.Count > 0)
+            if (!builder.ResponseOnly && al.Count > 0)
             {
                 if (options.AcceptLanguageNormalizationListArray is { Length: > 0 } languageNormalization)
                 {
@@ -218,7 +230,7 @@ public sealed class CacheVaryMaterializer
                 if (string.IsNullOrWhiteSpace(name))
                     continue;
                 name = name.Trim();
-                if (!http.Request.Headers.ContainsKey(name))
+                if (builder.ResponseOnly || !http.Request.Headers.ContainsKey(name))
                 {
                     // Non-sensitive configured headers must still appear in response Vary.
                     if (!IsSensitiveHeader(name))
@@ -229,6 +241,9 @@ public sealed class CacheVaryMaterializer
                 builder.AddHeader(name);
             }
         }
+
+        if (builder.ResponseOnly)
+            return;
 
         string[]? cookies = options.VaryByCookiesArray;
         if (cookies is { Length: > 0 })
@@ -407,9 +422,13 @@ public sealed class CacheVaryMaterializer
         private List<string>? _responseVary;
         private IReadOnlyList<string> _queryKeys = Array.Empty<string>();
 
-        public Builder(HttpContext http)
+        public bool ResponseOnly { get; }
+        public IReadOnlyList<string> ResponseVaryHeaderNames => (IReadOnlyList<string>?)_responseVary ?? Array.Empty<string>();
+
+        public Builder(HttpContext http, bool responseOnly = false)
         {
             _http = http;
+            ResponseOnly = responseOnly;
         }
 
         public void AddHeader(string headerName)
@@ -417,6 +436,13 @@ public sealed class CacheVaryMaterializer
             if (string.IsNullOrWhiteSpace(headerName))
                 return;
             headerName = headerName.Trim();
+
+            if (ResponseOnly)
+            {
+                if (!IsSensitiveHeader(headerName))
+                    AddResponseVaryHeader(headerName);
+                return;
+            }
 
             // Sensitive headers must never enter OC HeaderNames (framework would store raw values).
             if (IsSensitiveHeader(headerName))
@@ -451,18 +477,21 @@ public sealed class CacheVaryMaterializer
             }
 
             (_headers ??= []).Add(headerName);
-            (_responseVary ??= []).Add(headerName);
+            AddResponseVaryHeader(headerName);
         }
 
         public void AddValue(string key, string value)
         {
-            if (string.IsNullOrWhiteSpace(key))
+            if (ResponseOnly || string.IsNullOrWhiteSpace(key))
                 return;
             (_values ??= new Dictionary<string, string>(StringComparer.Ordinal))[key.Trim()] = value ?? string.Empty;
         }
 
-        public void AddHashedValue(string key, string raw) =>
-            AddValue(key, "h:" + HashSegment(raw));
+        public void AddHashedValue(string key, string raw)
+        {
+            if (!ResponseOnly)
+                AddValue(key, "h:" + HashSegment(raw));
+        }
 
         public void AddNormalizedHeader(string headerName, string key, string value)
         {
@@ -502,7 +531,7 @@ public sealed class CacheVaryMaterializer
             HeaderNames = (IReadOnlyList<string>?)_headers ?? Array.Empty<string>(),
             Values = _values ?? EmptyValues,
             QueryKeys = _queryKeys,
-            ResponseVaryHeaderNames = (IReadOnlyList<string>?)_responseVary ?? Array.Empty<string>(),
+            ResponseVaryHeaderNames = ResponseVaryHeaderNames,
         };
     }
 }

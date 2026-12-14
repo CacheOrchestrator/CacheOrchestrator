@@ -279,8 +279,7 @@ public class CloudflareOutputCacheHttpTests
         queue.Jobs.Should().ContainSingle();
     }
 
-    [Fact]
-    public async Task OutputCacheHit_ReplaysOriginalCloudflareTags()
+    private static WebApplication BuildCatalogApp()
     {
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
         builder.Logging.ClearProviders();
@@ -306,11 +305,53 @@ public class CloudflareOutputCacheHttpTests
         builder.Services.AddCacheOrchestratorEdge(
             builder.Configuration,
             edge => edge.AddCloudflare());
-        var calls = new RequestCounter();
-        builder.Services.AddSingleton(calls);
-
-        await using WebApplication app = builder.Build();
+        builder.Services.AddSingleton(new RequestCounter());
+        WebApplication app = builder.Build();
         app.UseCacheOrchestrator();
+        return app;
+    }
+
+    [Theory]
+    [InlineData("private, no-store", "no-store", true)]
+    [InlineData("No-Store", "no-store", false)]
+    [InlineData("private, max-age=5", "private", true)]
+    [InlineData("private", "private", false)]
+    public async Task EndpointRestriction_PreventsSharedStorage(string directives, string expected, bool writeBody)
+    {
+        await using WebApplication app = BuildCatalogApp();
+        app.MapGet("/restricted", (HttpContext http, RequestCounter calls) =>
+        {
+            calls.Increment();
+            http.Response.Headers.CacheControl = directives;
+            return writeBody ? Results.Text("content") : Results.Empty;
+        }).CacheOutputWithDomain("catalog");
+        await app.StartAsync(TestContext.Current.CancellationToken);
+        using HttpClient client = app.GetTestClient();
+
+        for (int i = 0; i < 2; i++)
+        {
+            using var response = await client.GetAsync("/restricted", TestContext.Current.CancellationToken);
+            response.EnsureSuccessStatusCode();
+            response.Headers.CacheControl!.Public.Should().BeFalse();
+            if (expected == "private")
+                response.Headers.CacheControl.Private.Should().BeTrue();
+            else
+                response.Headers.CacheControl.NoStore.Should().BeTrue();
+            if (directives.Contains("max-age", StringComparison.Ordinal))
+                response.Headers.CacheControl.MaxAge.Should().Be(TimeSpan.FromSeconds(5));
+            response.Headers.GetValues("X-CacheOrchestrator").Single().Should()
+                .Contain("client=" + expected).And.Contain("oc=miss");
+            response.Headers.GetValues("Cloudflare-CDN-Cache-Control").Single().Should().Be("no-store");
+            response.Headers.Contains("Cache-Tag").Should().BeFalse();
+        }
+        app.Services.GetRequiredService<RequestCounter>().Value.Should().Be(2);
+    }
+
+    [Fact]
+    public async Task OutputCacheHit_ReplaysOriginalCloudflareTags()
+    {
+        await using WebApplication app = BuildCatalogApp();
+        var calls = app.Services.GetRequiredService<RequestCounter>();
         app.MapGet("/products/{id:int}", async (
             HttpContext http,
             int id,

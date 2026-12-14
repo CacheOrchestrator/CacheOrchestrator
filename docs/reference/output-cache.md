@@ -129,15 +129,20 @@ app.MapGet(...).CacheOutputWithDomainAttribute();
 | Request `Cache-Control: no-store` | Bypass; client `no-store` |
 | Auth signal matches `AuthBypassMode` (default `AuthenticatedOrAuthorization`) | Bypass; client blocked |
 | `AuthBypassMode: Never` | Cache allowed; optional `auth-user` vary |
-| `OutputCache.Enabled: false` | Off (`oc=off`); Client Cache headers still apply. This is not the same as request-level bypass (auth or `no-store`). |
+| `OutputCache.Enabled: false` | Off (`oc=off`). Client Cache headers and configured response `Vary` still apply. |
 | Enabled | Lookup and store, locking, TTL from the domain |
 | Status not in `CacheableStatusCodes` | No store |
 | `Set-Cookie` or response `Authorization` | No store; client blocked |
+| Endpoint returns `Cache-Control: no-store` or `private` | Skip Output Cache storage and mark the response ineligible for shared Edge caching. Preserve the endpoint restriction or apply a stricter domain or bypass rule. |
 | Signed-in user and `ClientCache.Cacheability: Public` while `ClientCache.ForcePrivateWhenAuthenticated` is `true` | Client header forced to **private** |
 
 **Vary:** host, query keys (tracking omitted; optional allow/deny lists), `Accept-Encoding`, `Accept` by default, optional `Accept-Language` / headers / cookies, and `data-version` from `Version`. When authenticated traffic is cached and `VaryOutputCacheByUser` is `true`, the policy also adds **`auth-user`**. Endpoint identity material is folded into Output Cache `VaryByValues` as `co-id:*`; see [cache keys](cache-keys.md) and [endpoint cache identity](cache-identity.md). The complete domain vary matrix is in [domain vary dimensions](vary.md).
 
-**Tags:** `domain:{name}`. If `resourceRouteKey` and `entityKind` resolve, also `entity:{domain}:{entityKind}:{id}` and `entitykind:{domain}:{entityKind}`.
+**Endpoint restrictions.** Set `Cache-Control` before writing the body. An explicit `private` response keeps its own freshness directives, including any `max-age`. An explicit `no-store` takes precedence over `private`. Setting `ClientCache.Cacheability` to `Private` or `NoStore` in the domain alone still allows server-side Output Cache. A response directive cannot prevent a lookup that happened before the handler ran. Use request-time bypass or vary rules whenever visibility depends on the caller.
+
+**Tags.** All entries carry `domain:{name}`. When `resourceRouteKey` and `entityKind` resolve, the policy adds `entity:{domain}:{entityKind}:{id}` and `entitykind:{domain}:{entityKind}`. The entity tag also partitions the Output Cache key so opaque IDs that differ in case remain distinct.
+
+**Upgrading from 3.0.** The new Output Cache policy generation makes existing OC entries unreachable to upgraded instances. Expect cold OC reads during rollout. Data Cache keys stay unchanged. Drain old instances and purge affected Edge copies when tightening visibility. Previously delivered browser copies follow their original freshness policy.
 
 **ETag:** domain `ETagMode` — `Version` (generation), `Resource` (per URL or id), `None`. See [domain-profiles.md](../guide/domain-profiles.md).
 

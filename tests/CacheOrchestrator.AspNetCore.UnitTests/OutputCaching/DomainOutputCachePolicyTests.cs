@@ -349,6 +349,20 @@ public class DomainOutputCachePolicyTests
         context.Tags.Should().Contain("entitykind:store:products");
     }
 
+    [Fact]
+    public async Task EntityDimension_PreservesExistingVaryValue()
+    {
+        var policy = new DomainOutputCachePolicy("store", "id", "products");
+        var (context, http) = CreateContext(domain: "store");
+        http.Request.RouteValues["id"] = "Ab|c";
+        context.CacheVaryByRules.VaryByValues["cache-entity"] = "view-A";
+
+        await policy.CacheRequestAsync(context, TestContext.Current.CancellationToken);
+
+        context.CacheVaryByRules.VaryByValues["cache-entity"].Should().Be("entity:store:products:Ab%7Cc|view-A");
+        context.Tags.Should().Contain("entity:store:products:Ab%7Cc");
+    }
+
     // =========================
     // ServeResponseAsync
     // =========================
@@ -496,6 +510,35 @@ public class DomainOutputCachePolicyTests
 
         await contributor.Received(1).ContributeAsync(
             Arg.Any<CacheResponseContext>(),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData(true, "no-store", "no-store")]
+    [InlineData(false, "private, no-store", "no-store")]
+    [InlineData(true, "private", "private")]
+    [InlineData(false, "private", "private")]
+    public async Task EndpointRestriction_AppliesToBothResponseCallbacks(
+        bool headersFirst, string directive, string expectedClass)
+    {
+        var contributor = Substitute.For<ICacheResponseContributor>();
+        var policy = new DomainOutputCachePolicy("products");
+        var (context, http) = CreateContext(contributor: contributor);
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await policy.CacheRequestAsync(context, cancellationToken);
+        http.Response.Headers.CacheControl = new StringValues(["must-revalidate", directive]);
+
+        if (headersFirst)
+            await FlushHeadersAsync(http);
+        await policy.ServeResponseAsync(context, cancellationToken);
+        if (!headersFirst)
+            await FlushHeadersAsync(http);
+
+        context.AllowCacheStorage.Should().BeFalse();
+        http.Response.Headers.CacheControl.ToString().Should().Contain(directive).And.Contain("must-revalidate");
+        http.Response.Headers["X-CacheOrchestrator"].ToString().Should().Contain("client=" + expectedClass);
+        await contributor.Received(1).ContributeAsync(
+            Arg.Is<CacheResponseContext>(response => !response.SharedCacheEligible),
             Arg.Any<CancellationToken>());
     }
 

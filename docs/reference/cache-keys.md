@@ -185,7 +185,7 @@ The library does **not** emit a single custom string of the form `{domain}:{vers
 
 ```text
 {outputNamespace} + method + path + host + query + data-version
-  [+ Accept-Encoding] [+ auth-user]
+  + cache-domain + cache-policy [+ cache-entity] [+ Accept-Encoding] [+ auth-user]
 ```
 
 | Piece | Source in policy |
@@ -196,6 +196,8 @@ The library does **not** emit a single custom string of the form `{domain}:{vers
 | `Accept` / language / headers / cookies / query allowlists | Domain vary settings | Shared materializer — [vary.md](vary.md) |
 | Query | `CollectQueryKeysForOutputCache` — `VaryByQueryKeys` / `IgnoreQueryKeys` plus tracking prefixes stripped |
 | Version | `VaryByValues["data-version"]` = `VersionHex` |
+| Domain and policy | `cache-domain` and `cache-policy` identify the domain and Output Cache policy generation. |
+| Entity detail | Reserved `VaryByValues["cache-entity"]` contains the encoded entity tag with the normalized kind and ID. This preserves opaque ID casing even when ASP.NET Core folds path casing. Other path segments still follow the host's `UseCaseSensitivePaths` setting. |
 | Encoding | `Accept-Encoding` in header vary when present |
 | Auth user | `VaryByValues["auth-user"]` when authenticated traffic is cached and `VaryOutputCacheByUser` is true |
 | Endpoint cache identity | `VaryByValues["co-id:{name}"]` from `CacheIdentityMaterial` when a named contract or content-hash binding produced values. Url identity (default GET/HEAD, or `CacheIdentities.Url`) adds no `co-id:*` entries. |
