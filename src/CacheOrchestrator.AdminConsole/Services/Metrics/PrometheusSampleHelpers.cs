@@ -31,4 +31,13 @@ internal static class PrometheusSampleHelpers
             throw new ArgumentException("Empty filter value.", nameof(csv));
         return labels;
     }
+
+    // A route has a unique owner only when all active HTTP response series agree.
+    internal static void RecordRouteOwner(Dictionary<string, string?> owners, string route, string domain, double? count)
+    {
+        if (route.Length == 0 || domain.Length == 0 || count is not > 0 || !double.IsFinite(count.Value))
+            return;
+        if (!owners.TryAdd(route, domain) && owners[route] != domain)
+            owners[route] = null;
+    }
 }

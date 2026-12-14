@@ -103,12 +103,8 @@ public sealed class LiveStatsService
                     if (route.Length > 0)
                     {
                         Get(endpoints, route).Record(layer, rate, result, source);
-                        // Operation-only and idle series cannot own a route. A shared route has no unique owner.
-                        if (layer == "oc" && rate > 0 && domain.Length > 0
-                            && !epDomain.TryAdd(route, domain) && epDomain[route] != domain)
-                        {
-                            epDomain[route] = null;
-                        }
+                        if (layer == "oc")
+                            PrometheusSampleHelpers.RecordRouteOwner(epDomain, route, domain, rate);
                     }
                 }
             }

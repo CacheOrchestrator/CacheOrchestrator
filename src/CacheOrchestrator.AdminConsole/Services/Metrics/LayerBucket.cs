@@ -94,10 +94,10 @@ internal sealed class LayerBucket
     public double Responses { get; private set; }
     public long Requests => (long)Math.Round(Responses);
 
-    public void EstimateLegacyRequests()
+    public void EstimateLegacyRequests(IEnumerable<LayerBucket>? instances = null)
     {
         double reads = DataCacheHits + DataCacheMisses + DataCacheStale + DataCacheBypass;
-        Responses = reads > 0 ? reads : FactoryRuns;
+        Responses = instances?.Sum(bucket => bucket.Responses) ?? (reads > 0 ? reads : FactoryRuns);
     }
 
     public LayerBucket Add(LayerBucket o)

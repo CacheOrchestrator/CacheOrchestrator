@@ -191,20 +191,13 @@ public sealed class MetricsWindowStatsService
             // Decide once per window so an operation-only row never inflates instance totals.
             if (allResponses.Count == 0 && ocRoute.Count == 0 && ocRouteInst.Count == 0)
             {
-                foreach (var bucket in domains.Values.Concat(routes.Values)
-                    .Concat(domainInst.Values.SelectMany(map => map.Values))
-                    .Concat(routeInst.Values.SelectMany(map => map.Values)))
-                    bucket.EstimateLegacyRequests();
+                EstimateLegacyCounts(domains, domainInst);
+                EstimateLegacyCounts(routes, routeInst);
             }
 
-            Dictionary<string, string> routeDomain = new(StringComparer.Ordinal);
-            foreach (PrometheusInstantSample s in ocRoute.Concat(fcRoute))
-            {
-                string route = Label(s.Metric, "route");
-                string dom = Label(s.Metric, "domain");
-                if (route.Length > 0 && dom.Length > 0 && !routeDomain.ContainsKey(route))
-                    routeDomain[route] = dom;
-            }
+            Dictionary<string, string?> routeDomain = new(StringComparer.Ordinal);
+            foreach (PrometheusInstantSample s in ocRoute)
+                PrometheusSampleHelpers.RecordRouteOwner(routeDomain, Label(s.Metric, "route"), Label(s.Metric, "domain"), s.Value);
 
             Dictionary<string, AdminDomainConfigDto> configByName = new(StringComparer.OrdinalIgnoreCase);
             FanOutResultDto<IReadOnlyList<AdminDomainConfigDto>> cfgFan = await cfgTask.ConfigureAwait(false);
@@ -642,6 +635,18 @@ public sealed class MetricsWindowStatsService
             else
                 bucket.FactoryRuns += count;
         }
+    }
+
+    private static void EstimateLegacyCounts(Dictionary<string, LayerBucket> totals,
+        Dictionary<string, Dictionary<string, LayerBucket>> instances)
+    {
+        foreach (var rows in instances.Values)
+        {
+            foreach (LayerBucket bucket in rows.Values)
+                bucket.EstimateLegacyRequests();
+        }
+        foreach ((string key, LayerBucket total) in totals)
+            total.EstimateLegacyRequests(instances.GetValueOrDefault(key)?.Values);
     }
 
     /// <summary>Sum nested instance buckets into one bucket per primary key (domain or route).</summary>

@@ -436,4 +436,58 @@ public class MetricsWindowStatsServiceTests
         if (!split)
             Assert.Equal(window.OutputCacheHitShare, totals[0].GetProperty("pipeline").GetProperty("outputCacheHitShare").GetDouble());
     }
+
+    [Theory]
+    [InlineData(true, 0)]
+    [InlineData(false, 0)]
+    [InlineData(true, 20)]
+    [InlineData(false, 20)]
+    public async Task WindowRouteOwnership_UsesOnlyActiveResponses(bool reverse, int other)
+    {
+        const string route = "GET /{tenant}/items";
+        var client = new ScriptedMetricsClient
+        {
+            Probe = new() { Succeeded = true },
+            InstantHandler = query =>
+            {
+                PrometheusInstantSample Row(string domain, int n) =>
+                    Sample(n, ("domain", domain), ("route", route), ("result", "hit"), ("instance_id", "a"));
+                if (query.Contains("route,result,domain)") && query.Contains(MetricsPanelCatalog.DcRequests))
+                    return [Row("reads", 80)];
+                if (!query.Contains("served_by") || query.Contains("route,result,instance_id"))
+                    return [];
+                var rows = new[] { Row("idle", other), Row("active", 60) };
+                return reverse ? rows.Reverse().ToArray() : rows;
+            }
+        };
+        var service = CreateSut(new() { Enabled = true, BaseUrl = "http://localhost:9090" }, client);
+        var window = await service.GetAsync("1h", null, null, cancellationToken: TestContext.Current.CancellationToken);
+        var endpoint = Assert.Single(window.Endpoints);
+        Assert.Equal(60 + other, endpoint.Requests);
+        Assert.Equal(other == 0 ? "active" : null, endpoint.ConfiguredDomain);
+        Assert.Equal(other == 0 ? 1 : 0, window.Domains.Sum(d => d.Endpoints?.Count ?? 0));
+    }
+
+    [Fact]
+    public async Task LegacyWindow_EstimatesBeforeCombiningInstances()
+    {
+        var client = new ScriptedMetricsClient
+        {
+            Probe = new() { Succeeded = true },
+            InstantHandler = query =>
+            {
+                PrometheusInstantSample Row(string id, int n) =>
+                    Sample(n, ("domain", "page"), ("route", "GET /"), ("result", "hit"), ("instance_id", id));
+                if (query.Contains(MetricsPanelCatalog.DcRequests))
+                    return [Row("a", 8)];
+                return query.Contains(MetricsPanelCatalog.FactoryRuns) ? [Row("b", 2)] : [];
+            }
+        };
+        var service = CreateSut(new() { Enabled = true, BaseUrl = "http://localhost:9090" }, client);
+        var window = await service.GetAsync("1h", null, null, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal(10, window.TotalRequests);
+        Assert.Equal(10, Assert.Single(window.Domains).Requests);
+        Assert.Equal(10, Assert.Single(window.Endpoints).Requests);
+        Assert.Equal(10, Assert.Single(window.Domains).ByInstance!.Sum(x => x.Requests));
+    }
 }
