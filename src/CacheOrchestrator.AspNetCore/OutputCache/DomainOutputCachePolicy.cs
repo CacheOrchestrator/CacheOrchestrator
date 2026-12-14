@@ -32,6 +32,7 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
 {
     private static readonly object LoggerItemsKey = new();
     private static readonly object EndpointRestrictionKey = new();
+    private static readonly object OutputOptionsKey = new();
     private static readonly object ResponseClientOverrideKey = new();
     private readonly Func<HttpContext, string> _domainProvider;
 
@@ -228,6 +229,9 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
     {
         HttpContext http = context.HttpContext;
 
+        // Entity helpers also need the route identity when storage is bypassed.
+        string? entityKind = TryResolveEntityKind(http);
+        string? resourceId = TryResolveResourceId(http);
         string domain = ResolveDomain(http);
         if (string.IsNullOrWhiteSpace(domain))
         {
@@ -291,8 +295,6 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
             return;
         }
 
-        string? entityKind = TryResolveEntityKind(http);
-        string? resourceId = TryResolveResourceId(http);
         ApplyETag(http, opts, entityKind, resourceId);
 
         if (!opts.OutputCacheEnabled)
@@ -320,6 +322,8 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
             CacheIdentityApplicator.StoreOnFeature(http, identityMaterial, bypass: false, logger);
         }
 
+        // A handler may switch its Data Cache domain. Keep the OC decision tied to the endpoint.
+        http.Items[OutputOptionsKey] = opts;
         context.EnableOutputCaching = true;
         context.AllowCacheLookup = true;
         context.AllowCacheStorage = true;
@@ -377,7 +381,7 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
         }
 
         if (http.RequestServices.GetService<ICacheResponseContributor>() is not null)
-            CacheResponseTagStaging.Initialize(http);
+            CacheResponseTagStaging.Initialize(http, opts.Domain);
         RegisterResponseHeaders(http, opts, OutputCacheResult.Miss, vary: vary);
     }
 
@@ -509,7 +513,10 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
     public async ValueTask ServeResponseAsync(OutputCacheContext context, CancellationToken cancellationToken)
     {
         HttpContext http = context.HttpContext;
-        if (http.Features.Get<ICacheOrchestratorFeature>()?.DomainOptions is { } opts)
+        DomainHttpCacheOptions? opts = http.Items.TryGetValue(OutputOptionsKey, out object? pinned)
+            ? (DomainHttpCacheOptions?)pinned
+            : http.Features.Get<ICacheOrchestratorFeature>()?.DomainOptions;
+        if (opts is not null)
         {
             bool firstCallback = TryBeginResponse(http, out ClientCacheClass? restriction);
             if (restriction is not null

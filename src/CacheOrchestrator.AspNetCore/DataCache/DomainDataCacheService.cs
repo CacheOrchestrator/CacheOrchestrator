@@ -287,6 +287,7 @@ internal sealed class DomainDataCacheService : IDomainDataCache
                         Domain = opts.Domain,
                         Key = key,
                         KeyIsPhysical = true,
+                        PinnedOptions = opts.CoreOptions,
                         OutcomeObserver = outcome => providerOutcome = outcome,
                         Footprint = early,
                         AdditionalTags = useEntityKey
@@ -528,6 +529,7 @@ internal sealed class DomainDataCacheService : IDomainDataCache
                         Domain = opts.Domain,
                         Key = key,
                         KeyIsPhysical = true,
+                        PinnedOptions = opts.CoreOptions,
                         OutcomeObserver = outcome => providerOutcome = outcome
                     },
                     async token =>

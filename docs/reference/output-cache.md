@@ -146,6 +146,8 @@ app.MapGet(...).CacheOutputWithDomainAttribute();
 
 **ETag:** domain `ETagMode` — `Version` (generation), `Resource` (per URL or id), `None`. See [domain-profiles.md](../guide/domain-profiles.md).
 
+**Request lifetime.** Route identity is available to entity helpers even when authentication or a request directive bypasses caching. An explicit Data Cache domain changes subsequent data operations. The endpoint keeps its original Output Cache status policy, response tags and client headers. Each HTTP data operation passes the snapshot used to build its key through to Core, including when configuration reloads during the request.
+
 ## Endpoint cache identity
 
 Without identity bindings, Output Cache applies to **GET/HEAD** with Url identity. For read-only POST (search / GraphQL), custom GET keys, or Url identity on POST, bind identity per method.

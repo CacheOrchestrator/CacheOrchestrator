@@ -42,7 +42,7 @@ internal sealed class CacheOrchestratorService : ICacheOrchestrator
         ArgumentException.ThrowIfNullOrWhiteSpace(request.Domain);
         ArgumentException.ThrowIfNullOrWhiteSpace(request.Key);
 
-        DomainCacheOptions opts = _domainOptions.GetOrCreateDomainOptions(request.Domain);
+        DomainCacheOptions opts = request.PinnedOptions ?? _domainOptions.GetOrCreateDomainOptions(request.Domain);
 
         if (!opts.DataCacheEnabled)
         {
@@ -95,7 +95,7 @@ internal sealed class CacheOrchestratorService : ICacheOrchestrator
         ArgumentException.ThrowIfNullOrWhiteSpace(request.Domain);
         ArgumentException.ThrowIfNullOrWhiteSpace(request.Key);
 
-        DomainCacheOptions opts = _domainOptions.GetOrCreateDomainOptions(request.Domain);
+        DomainCacheOptions opts = request.PinnedOptions ?? _domainOptions.GetOrCreateDomainOptions(request.Domain);
 
         if (!opts.DataCacheEnabled)
         {

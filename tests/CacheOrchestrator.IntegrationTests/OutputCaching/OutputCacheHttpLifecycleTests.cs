@@ -1,6 +1,8 @@
 using CacheOrchestrator.Configuration;
 using CacheOrchestrator.DataCache;
 using CacheOrchestrator.DependencyInjection;
+using CacheOrchestrator.Entity;
+using CacheOrchestrator.IntegrationTests.Infrastructure;
 using CacheOrchestrator.Invalidation;
 using CacheOrchestrator.OutputCache;
 using CacheOrchestrator.Vary;
@@ -40,11 +42,13 @@ public class OutputCacheHttpLifecycleTests
         Dictionary<string, string?> configValues,
         Action<WebApplication> map,
         bool attachTestUserMiddleware = false,
-        ICacheVaryContributor? varyContributor = null)
+        ICacheVaryContributor? varyContributor = null,
+        IConfigurationSource? overrides = null)
     {
-        IConfigurationRoot config = new ConfigurationBuilder()
-            .AddInMemoryCollection(configValues)
-            .Build();
+        IConfigurationBuilder configuration = new ConfigurationBuilder().AddInMemoryCollection(configValues);
+        if (overrides is not null)
+            configuration.Add(overrides);
+        IConfigurationRoot config = configuration.Build();
 
         WebApplicationBuilder builder = WebApplication.CreateBuilder(new WebApplicationOptions
         {
@@ -162,6 +166,92 @@ public class OutputCacheHttpLifecycleTests
         res.Headers.TryGetValues("Cache-Control", out IEnumerable<string>? v)
             ? string.Join(",", v)
             : string.Empty;
+
+    [Theory]
+    [InlineData("Cache-Control", "no-store")]
+    [InlineData("Authorization", "Bearer test")]
+    public async Task Bypass_StillProvidesDetailAndCollectionIdentity(string header, string value)
+    {
+        var (client, app) = await StartAsync(BaseConfig("catalog"), a =>
+        {
+            a.MapGet("/products/{id}", (HttpContext http, IDomainDataCache cache, FactoryCounter calls) =>
+                cache.GetOrSetEntityAsync<string>(http, _ =>
+                {
+                    calls.Increment();
+                    return Task.FromResult<string?>("detail");
+                })).CacheOutputWithDomain("catalog", resourceRouteKey: "id", entityKind: "products");
+            a.MapGet("/products", (HttpContext http, IDomainDataCache cache, FactoryCounter calls) =>
+                cache.GetOrSetEntitySetAsync<int>(http, _ =>
+                {
+                    calls.Increment();
+                    return Task.FromResult(EntitySet.Create(new[] { 1 }, id => id));
+                })).CacheOutputWithDomain("catalog", entityKind: "products");
+        });
+        await using var host = app;
+        using var httpClient = client;
+        foreach (string path in new[] { "/products/1", "/products" })
+        {
+            var (response, diagnostic, _) = await GetAsync(client, path, new() { [header] = value });
+            response.EnsureSuccessStatusCode();
+            diagnostic.Should().Contain("oc=bypass").And.Contain("dc=bypass");
+            CacheControl(response).Should().Contain("no-store");
+            var (_, next, _) = await GetAsync(client, path);
+            next.Should().Contain("oc=miss").And.Contain("dc=miss");
+        }
+        app.Services.GetRequiredService<FactoryCounter>().Count.Should().Be(4);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task DisableDataCacheDuringRequest_UsesPinnedOptionsUntilNextRequest(bool entity)
+    {
+        var source = new ReloadableMemoryConfigurationSource(new Dictionary<string, string?>());
+        var config = BaseConfig("catalog", d => d["Cache:Domains:catalog:OutputCache:Enabled"] = "false");
+        var (client, app) = await StartAsync(config, a =>
+        {
+            a.MapGet("/products/{id}", async (HttpContext http, IDomainDataCache cache) =>
+            {
+                source.Provider!.SetAndReload("Cache:Domains:catalog:DataCache:Enabled", "false");
+                return entity
+                    ? await cache.GetOrSetEntityAsync<string>(http, _ => Task.FromResult<string?>("value"))
+                    : await cache.GetOrSetAsync(http, _ => Task.FromResult("value"));
+            }).CacheOutputWithDomain("catalog", resourceRouteKey: "id", entityKind: "products");
+        }, overrides: source);
+        await using var host = app;
+        using var httpClient = client;
+        var (_, first, body) = await GetAsync(client, "/products/1");
+        body.Should().Be("value");
+        first.Should().Contain("dc=miss");
+        var (_, second, _) = await GetAsync(client, "/products/1");
+        second.Should().Contain("dc=off");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ExplicitDataDomain_DoesNotChangeOutputStatusPolicy(bool cacheNotFound)
+    {
+        var config = BaseConfig("catalog", d =>
+        {
+            d["Cache:Domains:other:Version"] = "1";
+            d["Cache:Domains:catalog:OutputCache:CacheableStatusCodes:0"] = cacheNotFound ? "404" : "200";
+            d["Cache:Domains:other:OutputCache:CacheableStatusCodes:0"] = cacheNotFound ? "200" : "404";
+        });
+        var (client, app) = await StartAsync(config, a =>
+        {
+            a.MapGet("/mixed", async (HttpContext http, IDomainDataCache cache) =>
+            {
+                await cache.GetOrSetAsync(http, "other", _ => Task.FromResult("value"));
+                return Results.Text("missing", statusCode: 404);
+            }).CacheOutputWithDomain("catalog");
+        });
+        await using var host = app;
+        using var httpClient = client;
+        await GetAsync(client, "/mixed");
+        var (_, second, _) = await GetAsync(client, "/mixed");
+        second.Should().Contain("domain=catalog").And.Contain(cacheNotFound ? "oc=hit" : "oc=miss");
+    }
 
     [Theory]
     [InlineData("Private")]

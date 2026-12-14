@@ -8,24 +8,21 @@ namespace CacheOrchestrator.OutputCache;
 internal static class CacheResponseTagStaging
 {
     private const string HeaderName = "X-CacheOrchestrator-Staged-Tags";
-    private static readonly object EnabledKey = new();
+    private static readonly object DomainKey = new();
 
-    public static void Initialize(HttpContext http)
+    public static void Initialize(HttpContext http, string domain)
     {
-        http.Items[EnabledKey] = true;
+        http.Items[DomainKey] = domain;
         Update(http);
     }
 
     public static void Update(HttpContext http)
     {
-        if (!http.Items.ContainsKey(EnabledKey))
+        if (!http.Items.TryGetValue(DomainKey, out object? value) || value is not string domain)
             return;
 
         ICacheOrchestratorFeature feature = CacheOrchestratorFeatureAccessor.GetOrCreate(http);
-        if (feature.DomainOptions is not { } options)
-            return;
-
-        http.Response.Headers[HeaderName] = new StringValues([.. Collect(feature, options.Domain)]);
+        http.Response.Headers[HeaderName] = new StringValues([.. Collect(feature, domain)]);
     }
 
     public static IReadOnlyList<string>? Take(HttpContext http)

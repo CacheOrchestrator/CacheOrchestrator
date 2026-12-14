@@ -1,3 +1,4 @@
+using CacheOrchestrator.Configuration;
 using CacheOrchestrator.Entity;
 
 namespace CacheOrchestrator.Orchestration;
@@ -23,6 +24,9 @@ public sealed class CacheEntryRequest
 
     /// <summary>Allows trusted adapters to pass a fully constructed provider key.</summary>
     internal bool KeyIsPhysical { get; init; }
+
+    /// <summary>Policy used by the HTTP adapter to construct the physical key.</summary>
+    internal DomainCacheOptions? PinnedOptions { get; init; }
 
     /// <summary>Receives the provider's result for trusted adapters that expose cache disposition.</summary>
     internal Action<DataCacheProviderOutcome>? OutcomeObserver { get; init; }
