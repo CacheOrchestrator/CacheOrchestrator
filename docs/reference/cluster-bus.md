@@ -144,6 +144,8 @@ Root identity and bus options live under **`Cache`**:
 | `ServiceDiscovery.DefaultScheme` | `http` | Scheme when building peer URLs / query |
 | `ServiceDiscovery.CacheSeconds` | `15` | In-process peer list cache |
 
+After a configuration reload, a change to the discovery query, default scheme or cache duration takes effect on the next membership lookup. A pending lookup can still finish for its original caller, but its result cannot replace a newer list. Set `CacheSeconds` to `0` to disable the local peer list cache.
+
 ### `Cache:InstanceId`
 
 Single process identity for Admin, bus anti-echo, and diagnostics.  

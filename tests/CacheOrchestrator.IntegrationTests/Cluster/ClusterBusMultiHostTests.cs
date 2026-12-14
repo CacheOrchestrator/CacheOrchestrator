@@ -796,6 +796,37 @@ public class ClusterBusMultiHostTests
         b.App.Services.GetRequiredService<ICacheOrchestratorManagement>().GetDomain(domain)!.Version.Should().Be("v2");
     }
 
+    [Fact]
+    public async Task ServiceDiscovery_ReloadDeliversToNewServiceBeforeCacheExpiry()
+    {
+        const string domain = "sd-dom";
+        const string nameKey = "Cache:Cluster:Bus:ServiceDiscovery:ServiceName";
+        string ns = "it-sd-" + Guid.NewGuid().ToString("N")[..6];
+        await using ClusterHost peer = await StartHostOnPortAsync(
+            "peer", ns, domain, "/api/sd", GetFreePort(), [], "k", false);
+        int port = GetFreePort();
+        await using ClusterHost origin = await StartHostOnPortAsync(
+            "origin", ns, domain, "/api/sd", port, [], "k", false, "ServiceDiscovery",
+            new()
+            {
+                [nameKey] = "previous",
+                ["Services:previous:http:0"] = $"http://127.0.0.1:{port}",
+                ["Services:current:http:0"] = peer.BaseUrl
+            });
+
+        var membership = origin.App.Services.GetRequiredService<IClusterMembership>();
+        (await membership.GetPeersAsync(Ct)).Single().BaseUrl.Port.Should().Be(port);
+        var config = (IConfigurationRoot)origin.App.Configuration;
+        config[nameKey] = "current";
+        config.Reload();
+
+        var management = origin.App.Services.GetRequiredService<ICacheOrchestratorManagement>();
+        var result = await management.SetVersionAsync(domain, new() { Version = "v2", Distribute = true }, Ct);
+        result.ClusterPublish!.AllSucceeded.Should().BeTrue();
+        peer.App.Services.GetRequiredService<ICacheOrchestratorManagement>().GetDomain(domain)!.Version.Should().Be("v2");
+        (await membership.GetPeersAsync(Ct)).Single().BaseUrl.Should().Be(new Uri(peer.BaseUrl));
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
