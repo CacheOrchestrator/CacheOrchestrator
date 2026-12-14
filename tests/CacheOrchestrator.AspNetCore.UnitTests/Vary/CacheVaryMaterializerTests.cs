@@ -12,6 +12,22 @@ namespace CacheOrchestrator.AspNetCore.UnitTests.Vary;
 
 public class CacheVaryMaterializerTests
 {
+    [Theory]
+    [InlineData("?utm_source=test&debug=true", "")]
+    [InlineData("?id=1&debug=false", "id")]
+    [InlineData("?lang=en&debug=true&other=a&id=2&fbclid=z", "id,lang")]
+    public void Materialized_query_keys_match_the_output_cache_selection(string query, string expected)
+    {
+        var http = new DefaultHttpContext();
+        http.Request.QueryString = new QueryString(query);
+        DomainHttpCacheOptions opts = CreateOptions(varyByQueryKeys: ["id", "lang", "debug", "utm_source", "fbclid"], ignoreQueryKeys: ["debug"]);
+        var materializer = new CacheVaryMaterializer([]);
+        CacheVaryMaterial material = materializer.Build(http, opts, CacheVarySurface.OutputCache);
+        StringValues keys = CacheVaryMaterializer.ToOutputQueryKeys(material.QueryKeys);
+        keys.ToString().Should().Be(expected);
+        keys.Should().Equal(CacheVaryMaterializer.CollectQueryKeysForOutputCache(http.Request.Query, opts));
+    }
+
     [Fact]
     public void Build_NoVaryMaterial_ReusesImmutableEmptyResult()
     {

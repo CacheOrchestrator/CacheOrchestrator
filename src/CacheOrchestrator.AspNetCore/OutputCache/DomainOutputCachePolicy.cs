@@ -335,7 +335,7 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
         CacheVaryMaterial vary = materializer.Build(http, opts, CacheVarySurface.OutputCache);
 
         context.CacheVaryByRules.VaryByHost = opts.OutputCacheVaryByHost;
-        context.CacheVaryByRules.QueryKeys = CacheVaryMaterializer.CollectQueryKeysForOutputCache(http.Request.Query, opts);
+        context.CacheVaryByRules.QueryKeys = CacheVaryMaterializer.ToOutputQueryKeys(vary.QueryKeys);
         context.CacheVaryByRules.CacheKeyPrefix = opts.OutputCacheNamespace;
         context.CacheVaryByRules.VaryByValues["cache-domain"] = opts.Domain;
         context.CacheVaryByRules.VaryByValues["data-version"] = opts.VersionHex;
@@ -789,6 +789,10 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
         CancellationToken cancellationToken,
         IReadOnlyList<string>? tags = null)
     {
+        IEnumerable<ICacheResponseContributor> contributors = httpContext.RequestServices.GetServices<ICacheResponseContributor>();
+        if (contributors.TryGetNonEnumeratedCount(out int count) && count == 0)
+            return;
+
         ICacheOrchestratorFeature feature = CacheOrchestratorFeatureAccessor.GetOrCreate(httpContext);
         IReadOnlyList<string> responseTags = tags ?? CacheResponseTagStaging.Collect(feature, config.Domain);
         var contributionContext = new CacheResponseContext(
@@ -798,8 +802,7 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
             responseTags,
             output);
 
-        foreach (ICacheResponseContributor contributor in
-                 httpContext.RequestServices.GetServices<ICacheResponseContributor>())
+        foreach (ICacheResponseContributor contributor in contributors)
         {
             try
             {

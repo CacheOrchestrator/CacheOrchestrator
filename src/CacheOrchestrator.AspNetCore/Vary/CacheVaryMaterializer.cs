@@ -352,8 +352,10 @@ public sealed class CacheVaryMaterializer
     /// Collects query keys as <see cref="StringValues"/> for Output Cache.
     /// </summary>
     public static StringValues CollectQueryKeysForOutputCache(IQueryCollection query, DomainHttpCacheOptions options)
+        => ToOutputQueryKeys(ResolveQueryKeys(query, options));
+
+    internal static StringValues ToOutputQueryKeys(IReadOnlyList<string> keys)
     {
-        IReadOnlyList<string> keys = ResolveQueryKeys(query, options);
         if (keys.Count == 0)
             return StringValues.Empty;
         if (keys.Count == 1)

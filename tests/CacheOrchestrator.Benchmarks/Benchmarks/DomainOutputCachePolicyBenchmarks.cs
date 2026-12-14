@@ -3,6 +3,7 @@ using CacheOrchestrator.Configuration;
 using CacheOrchestrator.OutputCache;
 using CacheOrchestrator.Vary;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.OutputCaching;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -23,6 +24,7 @@ public class DomainOutputCachePolicyBenchmarks
     private DomainOutputCachePolicy _policy = null!;
     private OutputCacheContext _simple = null!;
     private OutputCacheContext _withQuery = null!;
+    private OutputCacheContext _withContributor = null!;
     private IQueryCollection _queryMixed = null!;
     private DomainHttpCacheOptions _queryOpts = null!;
 
@@ -32,6 +34,7 @@ public class DomainOutputCachePolicyBenchmarks
         _policy = new DomainOutputCachePolicy("catalog");
 
         _simple = CreateContext("/api/catalog");
+        _withContributor = CreateContext("/api/catalog", contributor: true);
         _withQuery = CreateContext(
             "/api/catalog",
             new Dictionary<string, StringValues>
@@ -59,16 +62,60 @@ public class DomainOutputCachePolicyBenchmarks
     public StringValues CollectQueryKeysForOutputCache()
         => CacheVaryMaterializer.CollectQueryKeysForOutputCache(_queryMixed, _queryOpts);
 
+    [Benchmark]
+    [Arguments(false, false)]
+    [Arguments(true, false)]
+    [Arguments(false, true)]
+    [Arguments(true, true)]
+    public async Task RequestAndResponse(bool hit, bool contributor)
+    {
+        var http = new DefaultHttpContext
+        {
+            RequestServices = (contributor ? _withContributor : _simple).HttpContext.RequestServices
+        };
+        var response = new StartingResponse();
+        http.Features.Set<IHttpResponseFeature>(response);
+        http.Request.Method = HttpMethods.Get;
+        http.Request.Path = "/api/catalog";
+        http.Request.Query = _queryMixed;
+        var context = new OutputCacheContext { HttpContext = http };
+        await _policy.CacheRequestAsync(context, CancellationToken.None);
+        if (hit)
+            await _policy.ServeFromCacheAsync(context, CancellationToken.None);
+        else
+            await _policy.ServeResponseAsync(context, CancellationToken.None);
+        await response.FireAsync();
+    }
+
+    private sealed class StartingResponse : HttpResponseFeature
+    {
+        private readonly Stack<(Func<object, Task> Callback, object State)> _callbacks = new();
+        public override void OnStarting(Func<object, Task> callback, object state) => _callbacks.Push((callback, state));
+
+        public async Task FireAsync()
+        {
+            while (_callbacks.TryPop(out var item))
+                await item.Callback(item.State);
+        }
+    }
+
+    private sealed class Contributor : ICacheResponseContributor
+    {
+        public ValueTask ContributeAsync(CacheResponseContext context, CancellationToken cancellationToken = default)
+            => ValueTask.CompletedTask;
+    }
+
     [GlobalCleanup]
     public void Cleanup()
     {
+        ((ServiceProvider)_withContributor.HttpContext.RequestServices).Dispose();
         ((ServiceProvider)_simple.HttpContext.RequestServices).Dispose();
         ((ServiceProvider)_withQuery.HttpContext.RequestServices).Dispose();
     }
 
     private static OutputCacheContext CreateContext(
         string path,
-        Dictionary<string, StringValues>? query = null)
+        Dictionary<string, StringValues>? query = null, bool contributor = false)
     {
         var http = new DefaultHttpContext();
         http.Request.Method = HttpMethods.Get;
@@ -105,6 +152,8 @@ public class DomainOutputCachePolicyBenchmarks
         services.AddSingleton<IRequestDomainCacheOptions>(provider);
         services.AddSingleton(typeof(ILogger<DomainOutputCachePolicy>), NullLogger<DomainOutputCachePolicy>.Instance);
         services.AddSingleton(TimeProvider.System);
+        if (contributor)
+            services.AddSingleton<ICacheResponseContributor>(new Contributor());
         services.AddSingleton<CacheVaryMaterializer>();
         http.RequestServices = services.BuildServiceProvider();
         provider.EnsureDomainOptions(http, cfg.Domain);
