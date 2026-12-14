@@ -286,7 +286,7 @@ requests = outputCacheHits + outputCacheMisses + outputCacheBypass + outputCache
 factoryShare = requests with factory work / requests
 ```
 
-With only operation counters, Admin estimates traffic from Data Cache events or, if absent, factory runs. Older series lack request grouping. Ambiguous multi-read traffic can appear under **Other**. Raw counters and layer rates retain each operation.
+Only windows without HTTP response series estimate traffic from Data Cache events or, if absent, factory runs. When a handler reads another domain, its response counts once under the endpoint domain. Operations in the other domain add no request weight to the instance or cluster. Older series lack request grouping. Ambiguous multi-read traffic can appear under **Other**. Raw counters and layer rates retain each operation.
 
 ### Stats model (shares vs rates)
 

@@ -152,7 +152,8 @@ public sealed class MetricsWindowStatsService
 
             // domain → instanceId → bucket
             Dictionary<string, Dictionary<string, LayerBucket>> domainInst = new(StringComparer.OrdinalIgnoreCase);
-            AccumulateLayerByInstance(domainInst, await ocInstTask.ConfigureAwait(false), isOc: true);
+            var ocInst = await ocInstTask.ConfigureAwait(false);
+            AccumulateLayerByInstance(domainInst, ocInst, isOc: true);
             AccumulateLayerByInstance(domainInst, await fcInstTask.ConfigureAwait(false), isOc: false);
             AccumulateFactoryByKeyInstance(domainInst, await facRunInstTask.ConfigureAwait(false), failed: false, keyLabel: "domain");
             AccumulateFactoryByKeyInstance(domainInst, await facFailInstTask.ConfigureAwait(false), failed: true, keyLabel: "domain");
@@ -172,7 +173,8 @@ public sealed class MetricsWindowStatsService
 
             // route → instanceId → bucket
             Dictionary<string, Dictionary<string, LayerBucket>> routeInst = new(StringComparer.Ordinal);
-            AccumulateLayerByKeyInstance(routeInst, await ocRouteInstTask.ConfigureAwait(false), isOc: true, keyLabel: "route");
+            var ocRouteInst = await ocRouteInstTask.ConfigureAwait(false);
+            AccumulateLayerByKeyInstance(routeInst, ocRouteInst, isOc: true, keyLabel: "route");
             AccumulateLayerByKeyInstance(routeInst, await fcRouteInstTask.ConfigureAwait(false), isOc: false, keyLabel: "route");
             AccumulateFactoryByKeyInstance(routeInst, await facRunRouteInstTask.ConfigureAwait(false), failed: false, keyLabel: "route");
             AccumulateFactoryByKeyInstance(routeInst, await facFailRouteInstTask.ConfigureAwait(false), failed: true, keyLabel: "route");
@@ -181,6 +183,16 @@ public sealed class MetricsWindowStatsService
                 await facSumRouteInstTask.ConfigureAwait(false),
                 await facCntRouteInstTask.ConfigureAwait(false),
                 keyLabel: "route");
+
+            // The HTTP response may belong to a different domain from all its reads.
+            // Decide once per window so an operation-only row never inflates instance totals.
+            if (ocInst.Count == 0 && ocRoute.Count == 0 && ocRouteInst.Count == 0)
+            {
+                foreach (var bucket in domains.Values.Concat(routes.Values)
+                    .Concat(domainInst.Values.SelectMany(map => map.Values))
+                    .Concat(routeInst.Values.SelectMany(map => map.Values)))
+                    bucket.EstimateLegacyRequests();
+            }
 
             Dictionary<string, string> routeDomain = new(StringComparer.Ordinal);
             foreach (PrometheusInstantSample s in ocRoute.Concat(fcRoute))

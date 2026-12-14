@@ -163,9 +163,9 @@ public static class AdminStatsMath
     internal static (long Requests, AdminLayerDto OutputCache, AdminDataCacheLayerDto DataCache, AdminPipelineDto Pipeline)
         BuildAll(long outputCacheHits, long outputCacheMisses, long outputCacheBypass,
             long dataCacheHits, long dataCacheMisses, long dataCacheStale, long dataCacheBypass,
-            long factoryRuns, long factoryFailures, long outputCacheOff, ServingCounts? observed)
+            long factoryRuns, long factoryFailures, long outputCacheOff, ServingCounts? observed, long? responseCount = null)
     {
-        long requests = Requests(
+        long requests = responseCount ?? Requests(
             outputCacheHits, outputCacheMisses, outputCacheBypass, dataCacheHits, dataCacheMisses, dataCacheStale, dataCacheBypass, outputCacheOff, factoryRuns);
         ServingCounts served = observed ?? ServingCounts.Estimate(requests - outputCacheHits,
             dataCacheHits, dataCacheMisses, dataCacheStale, dataCacheBypass, factoryRuns);

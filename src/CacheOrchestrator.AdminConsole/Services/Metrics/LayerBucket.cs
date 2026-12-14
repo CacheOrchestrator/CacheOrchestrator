@@ -27,6 +27,7 @@ internal sealed class LayerBucket
     {
         if (isOc)
         {
+            Requests += n;
             RecordServing(source, n);
             switch (result)
             {
@@ -90,12 +91,15 @@ internal sealed class LayerBucket
 
     public long FactoryRequests => Served.Factory;
 
-    public long Requests =>
-        AdminStatsMath.Requests(
-            OutputCacheHits, OutputCacheMisses, OutputCacheBypass, DataCacheHits, DataCacheMisses, DataCacheStale, DataCacheBypass, OutputCacheOff, FactoryRuns);
+    public long Requests { get; private set; }
+
+    public void EstimateLegacyRequests() =>
+        Requests = AdminStatsMath.Requests(0, 0, 0, DataCacheHits, DataCacheMisses, DataCacheStale,
+            DataCacheBypass, factoryRuns: FactoryRuns);
 
     public LayerBucket Add(LayerBucket o)
     {
+        Requests += o.Requests;
         FailedRequests += o.FailedRequests;
         _classified |= o._classified;
         _fresh += o._fresh;
@@ -124,5 +128,5 @@ internal sealed class LayerBucket
             OutputCacheHits, OutputCacheMisses, OutputCacheBypass,
             DataCacheHits, DataCacheMisses, DataCacheStale, DataCacheBypass,
             FactoryRuns, FactoryFailures,
-            OutputCacheOff, Served);
+            OutputCacheOff, Served, Requests);
 }

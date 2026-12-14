@@ -165,6 +165,38 @@ public class MetricsWindowStatsServiceTests
         Assert.Equal(0, domain.Pipeline.OtherShare);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SeparateDomains_UseOperationEstimatesOnlyWithoutHttpTraffic(bool hasResponses)
+    {
+        ScriptedMetricsClient client = new()
+        {
+            Probe = new MetricsProbeResult { Succeeded = true },
+            InstantHandler = query =>
+            {
+                if (!query.Contains("sum by (domain,") || query.Contains("max_over_time"))
+                    return [];
+                PrometheusInstantSample Row(string domain, int n, string result, string source = "") =>
+                    Sample(n, ("domain", domain), ("instance_id", "a"), ("result", result), ("served_by", source));
+                if (hasResponses && query.Contains("served_by"))
+                    return [Row("pages", 1, "off", "dc"), Row("pages", 3, "off", "factory")];
+                if (query.Contains(MetricsPanelCatalog.DcRequests))
+                    return [Row("products", 4, "hit"), Row("products", 4, "miss")];
+                if (query.Contains(MetricsPanelCatalog.FactoryRuns))
+                    return [Row("products", 4, "miss")];
+                return [];
+            }
+        };
+        var service = CreateSut(new MetricsStoreOptions { Enabled = true, BaseUrl = "http://localhost:9090" }, client);
+        var window = await service.GetAsync("1h", null, null, cancellationToken: TestContext.Current.CancellationToken);
+        var instanceRows = window.Domains.SelectMany(d => d.ByInstance!).ToList();
+        Assert.Equal(hasResponses ? 4 : 8, window.TotalRequests);
+        Assert.Equal(window.TotalRequests, instanceRows.Sum(r => r.Requests));
+        Assert.Equal(hasResponses ? .75 : .5, window.FactoryShare);
+        Assert.Equal(window.FactoryShare, Assert.Single(instanceRows).Pipeline.FactoryShare);
+    }
+
     [Fact]
     public async Task GetAsync_ZeroTrafficSamples_AreDroppedFromTables()
     {
