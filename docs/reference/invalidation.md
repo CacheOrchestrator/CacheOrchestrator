@@ -169,6 +169,8 @@ Observers are **audit/webhooks on this process only**. Cross-instance purge is t
 
 ### Implementation notes
 
+The ASP.NET Core adapter overlaps up to eight Output Cache tag evictions per invalidation call. Errors retain tag order. Custom `IHttpCacheInvalidationSink` implementations are called serially. Pass a cancellation token with an overall time budget to cover all stores and peer calls. For large writes, compare targeted eviction with `EfCoreOnBulk.Kind` or a version change, accounting for the additional cold reads after broader eviction.
+
 1. Normalize domain / resource id  
 2. Resolve the Data Cache instance from domain options for domain and entity APIs
 3. `IDataCacheProvider.InvalidateAsync` with the complete tag set and target instance

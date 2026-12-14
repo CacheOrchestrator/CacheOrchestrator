@@ -446,6 +446,42 @@ public class CacheOrchestratorInvalidatorTests
             Arg.Any<CancellationToken>());
     }
 
+    [Fact]
+    public async Task Bulk_output_eviction_bounds_calls_and_reports_all_errors_in_tag_order()
+    {
+        var sink = new ConcurrentSink();
+        var sut = new CacheOrchestratorInvalidator(_dataCache, _domainOptionsProvider, sink, _options,
+            _observers, NullLogger<CacheOrchestratorInvalidator>.Instance);
+        string[] tags = Enumerable.Range(1, 100).Select(i => $"item-{i}").ToArray();
+        var token = TestContext.Current.CancellationToken;
+        var pending = sut.InvalidateTagsAsync(tags, token);
+        await sink.Full.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
+        sink.Attempts.Should().Be(8);
+        sink.Release.SetResult();
+
+        var result = await pending;
+        result.OutputSucceeded.Should().BeFalse();
+        result.DataCacheSucceeded.Should().BeTrue();
+        result.Errors.Should().Equal("OutputCache tag 'item-2': failed", "OutputCache tag 'item-90': failed");
+        sink.Attempts.Should().Be(100);
+    }
+
+    private sealed class ConcurrentSink : IConcurrentHttpCacheInvalidationSink
+    {
+        public readonly TaskCompletionSource Full = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int Attempts;
+
+        public async ValueTask EvictByTagAsync(string tag, CancellationToken cancellationToken = default)
+        {
+            if (Interlocked.Increment(ref Attempts) == 8)
+                Full.SetResult();
+            await Release.Task.WaitAsync(cancellationToken);
+            if (tag is "item-2" or "item-90")
+                throw new InvalidOperationException("failed");
+        }
+    }
+
     private async Task AssertDataInvalidated(string instanceName, params string[] tags)
     {
         await _dataCache.Received(1).InvalidateAsync(

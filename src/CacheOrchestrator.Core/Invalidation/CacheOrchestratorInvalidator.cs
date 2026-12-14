@@ -375,13 +375,16 @@ internal sealed class CacheOrchestratorInvalidator : ICacheOrchestratorInvalidat
             }
         }
 
-        foreach (string tag in tags)
+        Exception?[]? failures = tags.Count > 1 && _httpCache is IConcurrentHttpCacheInvalidationSink
+            ? await EvictConcurrentAsync(tags, cancellationToken).ConfigureAwait(false)
+            : null;
+        for (int i = 0; i < tags.Count; i++)
         {
-            try
-            {
-                await _httpCache.EvictByTagAsync(tag, cancellationToken).ConfigureAwait(false);
-            }
-            catch (Exception ex)
+            string tag = tags[i];
+            Exception? error = failures is null
+                ? await TryEvictAsync(tag, cancellationToken).ConfigureAwait(false)
+                : failures[i];
+            if (error is { } ex)
             {
                 outputOk = false;
                 string msg = $"OutputCache tag '{tag}': {ex.Message}";
@@ -429,6 +432,40 @@ internal sealed class CacheOrchestratorInvalidator : ICacheOrchestratorInvalidat
         if (notifyObservers)
             await NotifyAfterAsync(observerContext, result, cancellationToken).ConfigureAwait(false);
         return result;
+    }
+
+    private async ValueTask<Exception?> TryEvictAsync(string tag, CancellationToken cancellationToken)
+    {
+        try
+        {
+            await _httpCache.EvictByTagAsync(tag, cancellationToken).ConfigureAwait(false);
+            return null;
+        }
+        catch (Exception ex)
+        {
+            return ex;
+        }
+    }
+
+    private async Task<Exception?[]> EvictConcurrentAsync(IReadOnlyList<string> tags, CancellationToken cancellationToken)
+    {
+        // Synchronous stores complete inline. Remote stores overlap at most eight calls per operation.
+        var failures = new Exception?[tags.Count];
+        int next = -1;
+        async Task DrainAsync()
+        {
+            int index;
+            while ((index = Interlocked.Increment(ref next)) < tags.Count)
+            {
+                failures[index] = await TryEvictAsync(tags[index], cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        var workers = new Task[Math.Min(8, tags.Count)];
+        for (int i = 0; i < workers.Length; i++)
+            workers[i] = DrainAsync();
+        await Task.WhenAll(workers).ConfigureAwait(false);
+        return failures;
     }
 
     private async ValueTask<ClusterPublishResult?> TryPublishClusterAsync(
