@@ -280,4 +280,15 @@ public class MetricsQueryServiceTests
             CancellationToken cancellationToken = default) =>
             Task.FromResult(InstantHandler(promQl));
     }
+
+    [Fact]
+    public async Task RouteConstraint_RetainsComma()
+    {
+        FakeMetricsClient client = new() { Probe = new MetricsProbeResult { Succeeded = true } };
+        var service = CreateService(new MetricsStoreOptions { Enabled = true, BaseUrl = "http://localhost:9090" }, client);
+        await service.GetSeriesAsync("1h", "request_rate", null, routes: "GET /products/{id:range(1,10)},GET /other",
+            cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Contains("1,10", client.LastPromQl);
+        Assert.Contains("|GET /other", client.LastPromQl);
+    }
 }

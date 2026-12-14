@@ -425,7 +425,7 @@ public static class MetricsPanelCatalog
         StringBuilder sb = new();
         foreach (char c in value.Trim())
         {
-            if (char.IsAsciiLetterOrDigit(c) || c is '_' or '-' or '.' or '/' or ' ' or '{' or '}' or ':' or '?' or '@' or '*' or '(' or ')' or '=' or '+')
+            if (char.IsAsciiLetterOrDigit(c) || c is '_' or '-' or '.' or '/' or ' ' or '{' or '}' or ':' or '?' or '@' or '*' or '(' or ')' or '=' or '+' or ',')
                 sb.Append(c);
         }
 

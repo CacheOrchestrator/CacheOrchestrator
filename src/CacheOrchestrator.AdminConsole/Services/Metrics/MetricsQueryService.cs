@@ -169,7 +169,7 @@ public sealed class MetricsQueryService
         IReadOnlyList<string> panelIds = ParsePanelList(panels);
         IReadOnlyList<string> domainList = ParseCsv(domains);
         IReadOnlyList<string> instanceList = ParseCsv(instances);
-        IReadOnlyList<string> routeList = ParseCsv(routes);
+        IReadOnlyList<string> routeList = ParseRoutes(routes);
         DateTimeOffset start = window.Start;
         DateTimeOffset end = window.End;
         string step = window.Step;
@@ -330,7 +330,7 @@ public sealed class MetricsQueryService
                 NoData = noData,
             };
         }
-        catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException)
+        catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or JsonException)
         {
             return new MetricsSummaryDto
             {
@@ -369,6 +369,35 @@ public sealed class MetricsQueryService
         }
 
         return list.Count > 0 ? list : MetricsPanelCatalog.DefaultPagePanels.ToList();
+    }
+
+    private static IReadOnlyList<string> ParseRoutes(string? routes)
+    {
+        if (string.IsNullOrWhiteSpace(routes))
+            return [];
+
+        // Preserve the existing list syntax outside ASP.NET route parameters, e.g. {id:range(1,10)}.
+        List<string> labels = [];
+        int depth = 0;
+        int start = 0;
+        for (int i = 0; i < routes.Length; i++)
+        {
+            if (routes[i] == '{')
+                depth++;
+            else if (routes[i] == '}')
+                depth--;
+            else if (routes[i] == ',' && depth == 0)
+            {
+                labels.Add(routes[start..i].Trim());
+                start = i + 1;
+            }
+            if (depth < 0)
+                throw new ArgumentException("Unbalanced route parameter.", nameof(routes));
+        }
+        if (depth != 0)
+            throw new ArgumentException("Unbalanced route parameter.", nameof(routes));
+        labels.Add(routes[start..].Trim());
+        return labels.Distinct(StringComparer.Ordinal).ToArray();
     }
 
     private static IReadOnlyList<string> ParseCsv(string? csv) =>
