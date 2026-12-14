@@ -58,6 +58,12 @@ export function withWindowInstanceTraffic(instances, windowStats) {
   if (!promOk) {
     return list.map((i) => ({ ...i, requests: null }));
   }
+  if (Array.isArray(windowStats.instanceTotals)) {
+    const totals = new Map(windowStats.instanceTotals.map((r) => [r.instanceId, r.requests]));
+    return list.map((i) => ({
+      ...i, requests: totals.get(i.reportedInstanceId) ?? totals.get(i.id) ?? 0,
+    }));
+  }
   /** @type {Record<string, number>} */
   const map = {};
   /** @type {Set<string>} */
@@ -97,7 +103,10 @@ export function withWindowInstanceTraffic(instances, windowStats) {
  * Matches Console id or reported scrape id against byInstance.instanceId.
  */
 export function sliceWindowStatsForInstance(windowStats, instanceId, reportedId) {
-  const ids = new Set([instanceId, reportedId].filter(Boolean));
+  const totals = windowStats?.instanceTotals;
+  const total = totals?.find((r) => r.instanceId === reportedId)
+    ?? totals?.find((r) => r.instanceId === instanceId);
+  const ids = new Set(total ? [total.instanceId] : [instanceId, reportedId].filter(Boolean));
   const match = (id) => id && ids.has(id);
   const domainsOnInst = [];
   const endpointsOnInst = [];
@@ -124,7 +133,8 @@ export function sliceWindowStatsForInstance(windowStats, instanceId, reportedId)
   return {
     domains: domainsOnInst,
     endpoints: endpointsOnInst,
-    pipeline: aggregatePipelineFromStatsRows(domainsOnInst),
+    requests: total?.requests,
+    pipeline: total?.pipeline ?? aggregatePipelineFromStatsRows(domainsOnInst),
   };
 }
 

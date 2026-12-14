@@ -351,4 +351,89 @@ public class MetricsWindowStatsServiceTests
                 LatencyMs = 1,
             };
     }
+
+    [Theory]
+    [InlineData(true, "products", 0)]
+    [InlineData(true, "pages", 4)]
+    [InlineData(false, "products", 8)]
+    public async Task FilteredWindow_DetectsHttpBeforeFiltering(bool http, string domain, int expected)
+    {
+        var client = new ScriptedMetricsClient
+        {
+            Probe = new() { Succeeded = true },
+            InstantHandler = query =>
+            {
+                if (!query.Contains("sum by (domain,"))
+                    return [];
+                if (http && query.Contains("served_by") && !query.Contains("products"))
+                    return [Sample(4, ("domain", "pages"), ("instance_id", "a"), ("result", "hit"))];
+                if (query.Contains(MetricsPanelCatalog.DcRequests) && !query.Contains("pages"))
+                    return [Sample(8, ("domain", "products"), ("instance_id", "a"), ("result", "hit"))];
+                return [];
+            }
+        };
+        var service = CreateSut(new() { Enabled = true, BaseUrl = "http://localhost:9090" }, client);
+        var window = await service.GetAsync("1h", null, null, domain, TestContext.Current.CancellationToken);
+        Assert.Equal(expected, window.TotalRequests);
+        if (domain == "products")
+            Assert.Equal(8, Assert.Single(window.Domains).DataCache.Hits);
+    }
+
+    [Theory]
+    [InlineData("domain,result,instance_id")]
+    [InlineData("route,result,domain")]
+    [InlineData("")]
+    public async Task WindowFailure_PreventsFallback(string fragment)
+    {
+        var client = new ScriptedMetricsClient
+        {
+            Probe = new() { Succeeded = true },
+            InstantHandler = q => q.Contains(fragment) ? throw new HttpRequestException("offline") : []
+        };
+        var service = CreateSut(new() { Enabled = true, BaseUrl = "http://localhost:9090" }, client);
+        var window = await service.GetAsync("1h", null, null, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.Equal(MetricsStoreStatusCodes.Disconnected, window.Status);
+        Assert.Contains("offline", window.Error);
+        using var cancel = new CancellationTokenSource();
+        client.InstantHandler = q =>
+        {
+            cancel.Cancel();
+            throw new OperationCanceledException(cancel.Token);
+        };
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            service.GetAsync("1h", null, null, cancellationToken: cancel.Token));
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public async Task WindowTotals_IncludeUnresolvedBeforeFilteringRows(bool hit, bool split)
+    {
+        var client = new ScriptedMetricsClient
+        {
+            Probe = new() { Succeeded = true },
+            InstantHandler = q =>
+            {
+                if (!q.Contains("domain,result,instance_id,served_by"))
+                    return [];
+                var samples = new List<PrometheusInstantSample>
+                {
+                    Sample(1, ("domain", "_"), ("instance_id", "a"), ("result", "unresolved"))
+                };
+                if (hit)
+                    samples.Add(Sample(1, ("domain", "pages"), ("instance_id", split ? "b" : "a"), ("result", "hit")));
+                return samples;
+            }
+        };
+        var service = CreateSut(new() { Enabled = true, BaseUrl = "http://localhost:9090" }, client);
+        var window = await service.GetAsync("1h", null, null, cancellationToken: TestContext.Current.CancellationToken);
+        var json = System.Text.Json.JsonSerializer.SerializeToElement(window, System.Text.Json.JsonSerializerOptions.Web);
+        var totals = json.GetProperty("instanceTotals").EnumerateArray().ToArray();
+        Assert.Equal(split ? 2 : 1, totals.Length);
+        Assert.Equal(hit ? 2L : 1L, window.TotalRequests);
+        Assert.Equal(window.TotalRequests, totals.Sum(r => r.GetProperty("requests").GetInt64()));
+        if (!split)
+            Assert.Equal(window.OutputCacheHitShare, totals[0].GetProperty("pipeline").GetProperty("outputCacheHitShare").GetDouble());
+    }
 }

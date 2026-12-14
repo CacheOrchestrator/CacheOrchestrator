@@ -119,3 +119,18 @@ test("instance pipeline weights requests independently of reads and factory runs
   assert.equal(pipeline.dataCacheHitShare, 0.75);
   assert.equal(pipeline.otherShare, 0);
 });
+
+test("instance totals include unresolved traffic with a different reported id", async () => {
+  const { shared } = await setup();
+  const data = {
+    status: "Connected",
+    domains: [{ name: "pages", byInstance: [{ instanceId: "a", requests: 1, pipeline: { outputCacheHitShare: 1 } }] }],
+    instanceTotals: [{ instanceId: "a", requests: 2, pipeline: { outputCacheHitShare: 0.5 } }]
+  };
+  const rows = shared.withWindowInstanceTraffic([{ id: "local", reportedInstanceId: "a" }], data);
+  assert.equal(rows[0].requests, 2);
+  const detail = shared.sliceWindowStatsForInstance(data, "local", "a");
+  assert.equal(detail.requests, 2);
+  assert.equal(detail.pipeline.outputCacheHitShare, 0.5);
+  assert.equal(detail.domains.length, 1);
+});

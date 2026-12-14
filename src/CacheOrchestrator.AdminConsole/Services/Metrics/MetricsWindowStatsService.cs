@@ -88,7 +88,7 @@ public sealed class MetricsWindowStatsService
                 window.End, cancellationToken);
             // Per-instance (scrape label instance_id → missing becomes "undefined")
             Task<IReadOnlyList<PrometheusInstantSample>> ocInstTask = QueryAsync(
-                WindowCountBy("domain,result,instance_id,served_by", MetricsPanelCatalog.OcRequests, rw, domainFilter),
+                WindowCountBy("domain,result,instance_id,served_by", MetricsPanelCatalog.OcRequests, rw, []),
                 window.End, cancellationToken);
             Task<IReadOnlyList<PrometheusInstantSample>> fcInstTask = QueryAsync(
                 WindowCountBy("domain,result,instance_id", MetricsPanelCatalog.DcRequests, rw, domainFilter),
@@ -152,7 +152,10 @@ public sealed class MetricsWindowStatsService
 
             // domain → instanceId → bucket
             Dictionary<string, Dictionary<string, LayerBucket>> domainInst = new(StringComparer.OrdinalIgnoreCase);
-            var ocInst = await ocInstTask.ConfigureAwait(false);
+            // Select the counter generation across the whole window before filtering its domain rows.
+            var allResponses = await ocInstTask.ConfigureAwait(false);
+            IReadOnlyList<PrometheusInstantSample> ocInst = domainFilter.Count == 0 ? allResponses
+                : allResponses.Where(s => domainFilter.Contains(Label(s.Metric, "domain"), StringComparer.Ordinal)).ToArray();
             AccumulateLayerByInstance(domainInst, ocInst, isOc: true);
             AccumulateLayerByInstance(domainInst, await fcInstTask.ConfigureAwait(false), isOc: false);
             AccumulateFactoryByKeyInstance(domainInst, await facRunInstTask.ConfigureAwait(false), failed: false, keyLabel: "domain");
@@ -186,7 +189,7 @@ public sealed class MetricsWindowStatsService
 
             // The HTTP response may belong to a different domain from all its reads.
             // Decide once per window so an operation-only row never inflates instance totals.
-            if (ocInst.Count == 0 && ocRoute.Count == 0 && ocRouteInst.Count == 0)
+            if (allResponses.Count == 0 && ocRoute.Count == 0 && ocRouteInst.Count == 0)
             {
                 foreach (var bucket in domains.Values.Concat(routes.Values)
                     .Concat(domainInst.Values.SelectMany(map => map.Values))
@@ -210,6 +213,9 @@ public sealed class MetricsWindowStatsService
                 configByName.TryAdd(c.Name, c);
             }
 
+            bool ShowDomain(LayerBucket row) => row.Requests > 0 || row.Invalidations > 0
+                || (domainFilter.Count > 0 && row.DataCacheHits + row.DataCacheMisses + row.DataCacheStale + row.DataCacheBypass > 0);
+
             List<AdminDomainStatsDto> domainRows = [];
             foreach ((string name, LayerBucket b) in domains.OrderByDescending(kv => kv.Value.Requests))
             {
@@ -218,7 +224,7 @@ public sealed class MetricsWindowStatsService
                     continue;
 
                 // Zero-delta / factory-only residual samples stay out of traffic tables.
-                if (b.Requests <= 0 && b.Invalidations <= 0)
+                if (!ShowDomain(b))
                     continue;
 
                 List<AdminDomainStatsDto>? byInstance = null;
@@ -227,7 +233,7 @@ public sealed class MetricsWindowStatsService
                 {
                     byInstance = instMap
                         .OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase)
-                        .Where(kv => kv.Value.Requests > 0 || kv.Value.Invalidations > 0)
+                        .Where(kv => ShowDomain(kv.Value))
                         .Select(kv => ToDomain(name, kv.Value, instanceId: kv.Key))
                         .ToList();
                     if (byInstance.Count == 0)
@@ -353,6 +359,17 @@ public sealed class MetricsWindowStatsService
                 };
             }).ToList();
 
+            // Include unresolved responses even though "_" is not a navigable domain.
+            var instanceTotals = domainInst.Values.SelectMany(rows => rows)
+                .GroupBy(row => row.Key, StringComparer.Ordinal)
+                .Select(group =>
+                {
+                    LayerBucket total = group.Aggregate(new LayerBucket(), (sum, row) => sum.Add(row.Value));
+                    return new WindowInstanceTotal(group.Key, total.Requests, total.BuildLayers().Pipeline);
+                })
+                .OrderBy(row => row.InstanceId, StringComparer.Ordinal)
+                .ToArray();
+
             LayerBucket cluster = domains.Values.Aggregate(new LayerBucket(), (a, b) => a.Add(b));
             (long req, AdminLayerDto? oc, AdminDataCacheLayerDto? fc, AdminPipelineDto? pipe) = cluster.BuildLayers();
             CacheImpactKpiDto impact = ImpactMath.Compute(
@@ -370,7 +387,7 @@ public sealed class MetricsWindowStatsService
             IReadOnlyList<AdminHintDto> allHints = HintEngine.CollectFromStats(domainRows, endpointRows);
             AdminHintSummaryDto hintSummary = HintEngine.Summarize(allHints);
 
-            bool noData = domains.Count == 0 || req == 0;
+            bool noData = req == 0 && domainRows.Count == 0;
 
             return new WindowStatsDto
             {
@@ -380,6 +397,7 @@ public sealed class MetricsWindowStatsService
                 ToUtc = window.End,
                 QueriedAtUtc = now,
                 StatsWindow = statsWindow,
+                InstanceTotals = instanceTotals,
                 TotalRequests = req,
                 TotalInvalidations = domains.Values.Sum(d => d.Invalidations),
                 OutputCacheHitShare = oc.HitShare,
@@ -393,7 +411,8 @@ public sealed class MetricsWindowStatsService
                 HintSummary = hintSummary,
             };
         }
-        catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or System.Text.Json.JsonException)
+        catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or System.Text.Json.JsonException or TimeoutException
+            || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
         {
             return Empty(MetricsStoreStatusCodes.Disconnected, window, now, statsWindow, ex.Message);
         }
@@ -402,17 +421,8 @@ public sealed class MetricsWindowStatsService
     private async Task<IReadOnlyList<PrometheusInstantSample>> QueryAsync(
         string promQl,
         DateTimeOffset at,
-        CancellationToken cancellationToken)
-    {
-        try
-        {
-            return await _client.QueryInstantAsync(promQl, at, cancellationToken).ConfigureAwait(false);
-        }
-        catch
-        {
-            return [];
-        }
-    }
+        CancellationToken cancellationToken) =>
+        await _client.QueryInstantAsync(promQl, at, cancellationToken).ConfigureAwait(false);
 
     /// <summary>
     /// Count of events in the selected window for a counter (or histogram sum/count).
@@ -428,27 +438,8 @@ public sealed class MetricsWindowStatsService
             metric + BuildDomainSelector(domainFilter),
             rangeDuration);
 
-    private static string BuildDomainSelector(IReadOnlyList<string> domains)
-    {
-        if (domains.Count == 0)
-            return "";
-        List<string> parts = [];
-        foreach (string d in domains)
-        {
-            string s = MetricsPanelCatalog.SanitizeLabelValue(d);
-            if (s.Length > 0)
-                parts.Add(s);
-        }
-
-        if (parts.Count == 0)
-            return "";
-        return "{domain=~\"" + string.Join("|", parts.Select(RegexEscape)) + "\"}";
-    }
-
-    private static string RegexEscape(string s) =>
-        s.Replace("\\", "\\\\", StringComparison.Ordinal)
-            .Replace(".", "\\.", StringComparison.Ordinal)
-            .Replace("|", "\\|", StringComparison.Ordinal);
+    private static string BuildDomainSelector(IReadOnlyList<string> domains) =>
+        MetricsPanelCatalog.BuildLabelSelector(domains, null, null);
 
     private static void AccumulateLayer(
         Dictionary<string, LayerBucket> map,

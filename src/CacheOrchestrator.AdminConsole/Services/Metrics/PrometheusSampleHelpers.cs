@@ -26,6 +26,9 @@ internal static class PrometheusSampleHelpers
     {
         if (string.IsNullOrWhiteSpace(csv))
             return [];
-        return csv.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        string[] labels = csv.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (labels.Length == 0)
+            throw new ArgumentException("Empty filter value.", nameof(csv));
+        return labels;
     }
 }

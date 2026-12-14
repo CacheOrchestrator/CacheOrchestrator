@@ -148,10 +148,17 @@ public static class AdminConsoleApiExtensions
             MetricsWindowStatsService windowStats,
             CancellationToken cancellationToken) =>
         {
-            WindowStatsDto result = await windowStats
-                .GetAsync(range, from, to, domains, cancellationToken)
-                .ConfigureAwait(false);
-            return Results.Ok(result);
+            try
+            {
+                WindowStatsDto result = await windowStats
+                    .GetAsync(range, from, to, domains, cancellationToken)
+                    .ConfigureAwait(false);
+                return Results.Ok(result);
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
         });
 
         api.MapGet("/live", async (LiveStatsService live, CancellationToken cancellationToken) =>

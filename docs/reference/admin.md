@@ -39,7 +39,7 @@ Use the **Management API** from application code or a custom transport. Use the 
 ```
 
 - The Admin Console App is **never** on the end-user caching hot path.  
-- **Admin Console App traffic stats** come only from the OTEL meter scraped into Prometheus (`increase()` over the selected Range per domain/route/`instance_id`). Admin API `/stats` is a compact process-lifetime raw snapshot for diagnostics.
+- **Admin Console App traffic stats** come only from the OTEL meter scraped into Prometheus (window counter estimates per domain, route and `instance_id`). Admin API `/stats` is a compact process-lifetime raw snapshot for diagnostics.
 - Runtime **Version** and **TTL** overlays are **process-local** on each node unless the optional [cluster bus](cluster-bus.md) publishes them (`distribute: true` / Admin Console App **bus-distribute**). Without bus, Admin Console App **fan-out** must hit every instance that should change.
 
 ---
@@ -422,7 +422,9 @@ When **not configured**, statistics and charts are unavailable (UI shows Metrics
 
 Overview, Domains, Endpoints, detail **traffic**, header KPIs, and **Hints** use `/api/stats/window` only. **Green underline** = current config/identity (Version, TTL, …), not the window. Admin API process counters are **not** used for Admin Console App stats.
 
-Window aggregates use Prometheus **`increase(metric[range])`** over the selected Range (the same principle as chart `rate` / `increase`), so domains and endpoints that had traffic mid-window still count even if OTEL later stops exporting those labels. Instant `now − offset` is not used for that reason. Rows with **zero requests** and no invalidations in the window are omitted from domain and endpoint tables; charts may still draw historical curves for series present in TSDB. A new series with only one scrape may under-count until the next scrape (fallback: current value when the series did not exist at the start of the window). Group by `domain` and `result`, retaining `served_by` for Output Cache and `route` for endpoints. Factory duration uses histogram `_sum` / `_count`. Data Cache meter `result=fail` maps a hard factory exception to a factory failure. Per-instance views use scrape label `instance_id` (lab: `playground-1`); missing labels become **`undefined`**.
+Window totals estimate the change between the last observed sample in the range (`last_over_time`) and the sample at the beginning (`offset`). A series that starts inside the window contributes its last value, including its first scrape. A series that stops exporting mid-window can still contribute its last observation. Negative deltas are clamped to zero. This estimate can undercount across restarts. For example, a counter that moves from 100 to 110, resets to 0 and reaches 7 contributes zero despite 17 observed increments. Prefer a shorter range that excludes the restart when investigating individual events.
+
+The console selects HTTP counters before applying a domain filter. It estimates requests from reads only for older windows without HTTP series. Instance totals include unresolved HTTP responses even though the domain table omits the special `_` label. A failed metrics query marks the snapshot unavailable. An explicit domain filter also shows data reads when the domain has no HTTP responses of its own. Group by `domain` and `result`, retaining `served_by` for Output Cache and `route` for endpoints. Factory duration uses histogram `_sum` / `_count`. Data Cache meter `result=fail` maps a hard factory exception to a factory failure. Per-instance views use scrape label `instance_id` (lab: `playground-1`); missing labels become **`undefined`**.
 
 `HintEngine` runs on window domain/endpoint rows. Config-only rules still receive Admin domain config when fan-out succeeds. Rules needing factory-failure rates need `result=fail` or `stale` samples in the window.
 

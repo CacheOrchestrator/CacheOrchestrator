@@ -324,7 +324,7 @@ public static class MetricsPanelCatalog
         return "sum by (domain)";
     }
 
-    private static string BuildLabelSelector(
+    internal static string BuildLabelSelector(
         IReadOnlyList<string>? domains,
         IReadOnlyList<string>? instanceIds,
         IReadOnlyList<string>? routes,
@@ -363,12 +363,12 @@ public static class MetricsPanelCatalog
         foreach (string raw in values)
         {
             string v = allowSpace ? SanitizeRouteLabelValue(raw) : SanitizeLabelValue(raw);
-            if (v.Length == 0)
-                continue;
+            if (v.Length == 0 || !string.Equals(v, raw.Trim(), StringComparison.Ordinal))
+                throw new ArgumentException($"Unsupported {label} filter value.", nameof(values));
             if (!first)
                 sb.Append('|');
-            // Escape regex metacharacters for exact-ish match of fixed keys.
-            sb.Append(RegexEscape(v));
+            // Escape for RE2 first and then for the enclosing PromQL string literal.
+            sb.Append(RegexEscape(v).Replace("\\", "\\\\", StringComparison.Ordinal));
             first = false;
         }
 
@@ -410,7 +410,7 @@ public static class MetricsPanelCatalog
         StringBuilder sb = new();
         foreach (char c in value.Trim())
         {
-            if (char.IsAsciiLetterOrDigit(c) || c is '_' or '-' or '.')
+            if (char.IsAsciiLetterOrDigit(c) || c is '_' or '-' or '.' or '@' or ':')
                 sb.Append(c);
         }
 
@@ -425,7 +425,7 @@ public static class MetricsPanelCatalog
         StringBuilder sb = new();
         foreach (char c in value.Trim())
         {
-            if (char.IsAsciiLetterOrDigit(c) || c is '_' or '-' or '.' or '/' or ' ' or '{' or '}' or ':')
+            if (char.IsAsciiLetterOrDigit(c) || c is '_' or '-' or '.' or '/' or ' ' or '{' or '}' or ':' or '?' or '@' or '*' or '(' or ')' or '=' or '+')
                 sb.Append(c);
         }
 

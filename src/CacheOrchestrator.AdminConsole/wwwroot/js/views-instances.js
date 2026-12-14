@@ -230,7 +230,7 @@ export function instanceDetailHeadHtml(id, inst, stats, st, startedTitle, promOk
   const startedDisp = startedTitle
     ? startedTitle.replace("T", " ").replace(/\.\d+Z$/, "Z")
     : "—";
-  const reqFromDomains = (stats.domains || []).reduce((s, d) => s + (d.requests || 0), 0);
+  const reqFromDomains = stats.requests ?? (stats.domains || []).reduce((s, d) => s + (d.requests || 0), 0);
   const errLine = inst?.error
     ? `<p class="muted status-Down" style="margin:0.5rem 0 0">${esc(inst.error)}</p>`
     : "";

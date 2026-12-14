@@ -169,7 +169,7 @@ public sealed class MetricsQueryService
         IReadOnlyList<string> panelIds = ParsePanelList(panels);
         IReadOnlyList<string> domainList = ParseCsv(domains);
         IReadOnlyList<string> instanceList = ParseCsv(instances);
-        IReadOnlyList<string> routeList = ParseRouteCsv(routes);
+        IReadOnlyList<string> routeList = ParseCsv(routes);
         DateTimeOffset start = window.Start;
         DateTimeOffset end = window.End;
         string step = window.Step;
@@ -371,33 +371,8 @@ public sealed class MetricsQueryService
         return list.Count > 0 ? list : MetricsPanelCatalog.DefaultPagePanels.ToList();
     }
 
-    private static IReadOnlyList<string> ParseCsv(string? csv)
-    {
-        if (string.IsNullOrWhiteSpace(csv))
-            return [];
-        return csv.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Select(MetricsPanelCatalog.SanitizeLabelValue)
-            .Where(s => s.Length > 0)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
-    }
-
-    private static IReadOnlyList<string> ParseRouteCsv(string? csv)
-    {
-        if (string.IsNullOrWhiteSpace(csv))
-            return [];
-        // Single route may contain commas rarely; treat whole string as one if no multi-encode.
-        // Prefer one route per query (endpoint detail).
-        string one = MetricsPanelCatalog.SanitizeRouteLabelValue(csv);
-        if (one.Length > 0 && !csv.Contains(',', StringComparison.Ordinal))
-            return [one];
-
-        return csv.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Select(MetricsPanelCatalog.SanitizeRouteLabelValue)
-            .Where(s => s.Length > 0)
-            .Distinct(StringComparer.Ordinal)
-            .ToList();
-    }
+    private static IReadOnlyList<string> ParseCsv(string? csv) =>
+        PrometheusSampleHelpers.ParseCsv(csv).Distinct(StringComparer.Ordinal).ToArray();
 
     private static string SeriesName(string panelId, IReadOnlyDictionary<string, string> metric)
     {

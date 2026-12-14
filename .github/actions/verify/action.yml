@@ -16,6 +16,12 @@ runs:
     - name: Unit and integration tests (all declared frameworks)
       shell: pwsh
       run: ./eng/verify-release.ps1 -Phase Tests
+    - uses: actions/setup-node@v4
+      with:
+        node-version: 22
+    - name: Admin Console navigation and instance statistics
+      shell: bash
+      run: node --experimental-vm-modules --test tests/CacheOrchestrator.AdminConsole.UnitTests/navigation.test.mjs
     - name: Pack every library and validate assets
       shell: pwsh
       run: ./eng/verify-release.ps1 -Phase Pack

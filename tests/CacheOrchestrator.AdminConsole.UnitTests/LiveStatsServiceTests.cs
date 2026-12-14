@@ -336,4 +336,24 @@ public class LiveStatsServiceTests
         if (!shared)
             Assert.Equal(1, snapshot.Cluster.FactoryShare);
     }
+
+    [Fact]
+    public async Task LiveFailure_IsNotAnEmptyMeasurement()
+    {
+        var client = new ScriptedMetricsClient
+        {
+            Probe = new() { Succeeded = true },
+            InstantHandler = q => q.Contains("served_by") ? throw new HttpRequestException("offline") : []
+        };
+        var service = CreateSut(new() { Enabled = true, BaseUrl = "http://localhost:9090" }, client);
+        var snapshot = await service.GetAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(MetricsStoreStatusCodes.Disconnected, snapshot.Status);
+        using var cancel = new CancellationTokenSource();
+        client.InstantHandler = q =>
+        {
+            cancel.Cancel();
+            throw new OperationCanceledException(cancel.Token);
+        };
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => service.GetAsync(cancel.Token));
+    }
 }

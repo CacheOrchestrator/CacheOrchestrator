@@ -225,7 +225,8 @@ public sealed class LiveStatsService
                 HintSummary = hintSummary,
             };
         }
-        catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or System.Text.Json.JsonException)
+        catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or System.Text.Json.JsonException or TimeoutException
+            || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
         {
             return Empty(
                 MetricsStoreStatusCodes.Disconnected,
@@ -243,17 +244,8 @@ public sealed class LiveStatsService
     private async Task<IReadOnlyList<PrometheusInstantSample>> Q(
         string promQl,
         DateTimeOffset at,
-        CancellationToken cancellationToken)
-    {
-        try
-        {
-            return await _client.QueryInstantAsync(promQl, at, cancellationToken).ConfigureAwait(false);
-        }
-        catch
-        {
-            return [];
-        }
-    }
+        CancellationToken cancellationToken) =>
+        await _client.QueryInstantAsync(promQl, at, cancellationToken).ConfigureAwait(false);
 
     private static LiveSnapshotDto Empty(
         string status,

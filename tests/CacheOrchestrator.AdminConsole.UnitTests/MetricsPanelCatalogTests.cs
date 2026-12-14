@@ -15,10 +15,10 @@ public class MetricsPanelCatalogTests
     }
 
     [Fact]
-    public void BuildPromQl_domain_filter_sanitized_regex()
+    public void BuildPromQl_domain_filter_preserves_alternatives()
     {
-        string q = MetricsPanelCatalog.BuildPromQl("oc_hit_share", ["catalog", "bad;drop"]);
-        Assert.Contains("domain=~\"catalog|baddrop\"", q, StringComparison.Ordinal);
+        string q = MetricsPanelCatalog.BuildPromQl("oc_hit_share", ["catalog", "other"]);
+        Assert.Contains("domain=~\"catalog|other\"", q, StringComparison.Ordinal);
         Assert.Contains("result=\"hit\"", q, StringComparison.Ordinal);
     }
 
@@ -101,5 +101,16 @@ public class MetricsPanelCatalogTests
         Assert.Equal("/api/v1/query", PrometheusMetricsQueryClient.CombinePath(null, "/api/v1/query"));
         Assert.Equal("/prometheus/api/v1/query", PrometheusMetricsQueryClient.CombinePath("/prometheus", "/api/v1/query"));
         Assert.Equal("/prometheus/api/v1/query", PrometheusMetricsQueryClient.CombinePath("prometheus/", "/api/v1/query"));
+    }
+
+    [Fact]
+    public void LiteralSelectors_PreserveNamesAndEscapeBothGrammars()
+    {
+        string query = MetricsPanelCatalog.BuildPromQl("request_rate", ["tenant@1", "tenant:1"],
+            ["app.1"], ["GET /foo/{id:int?}"]);
+        Assert.Contains("tenant@1|tenant:1", query);
+        Assert.Contains(@"app\\.1", query);
+        Assert.Contains(@"GET /foo/\\{id:int\\?\\}", query);
+        Assert.Throws<ArgumentException>(() => MetricsPanelCatalog.BuildPromQl("request_rate", ["bad;drop"]));
     }
 }
