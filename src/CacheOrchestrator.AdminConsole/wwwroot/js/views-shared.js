@@ -47,6 +47,47 @@ export async function fetchWindowStatsIfNeeded(domainsCsv) {
   }
 }
 
+// Assign each observed scrape label once. An exclusive label can disambiguate a
+// chain such as a -> b, b -> c, regardless of which naming scheme was scraped.
+function assignMetricsLabels(instances, totals) {
+  const owners = new Map();
+  for (const target of instances) {
+    for (const id of new Set([target.id, target.reportedInstanceId])) {
+      if (!id || !totals.has(id)) continue;
+      if (!owners.has(id)) owners.set(id, new Set());
+      owners.get(id).add(target);
+    }
+  }
+
+  const assigned = new Map();
+  while (owners.size) {
+    const exclusive = new Map();
+    for (const [id, candidates] of owners) {
+      if (candidates.size !== 1) continue;
+      const [target] = candidates;
+      exclusive.set(target, exclusive.has(target) ? null : id);
+    }
+    if (!exclusive.size) break;
+    for (const [target, id] of exclusive) {
+      assigned.set(target, id);
+      for (const [label, candidates] of owners) {
+        candidates.delete(target);
+        if (!candidates.size) owners.delete(label);
+      }
+    }
+  }
+  for (const candidates of owners.values()) {
+    for (const target of candidates) assigned.set(target, null);
+  }
+
+  return instances.map((target) => {
+    const metricsId = assigned.has(target) ? assigned.get(target) : target.id;
+    const metricsAmbiguous = metricsId === null;
+    const requests = metricsAmbiguous ? null : (totals.get(metricsId) ?? 0);
+    return { ...target, metricsId, metricsAmbiguous, requests };
+  });
+}
+
 /**
  * Attach Prometheus window request totals to instance health rows.
  * Matches Console instance id or reportedInstanceId to scrape label instance_id.
@@ -60,17 +101,14 @@ export function withWindowInstanceTraffic(instances, windowStats) {
   }
   if (Array.isArray(windowStats.instanceTotals)) {
     const totals = new Map(windowStats.instanceTotals.map((r) => [r.instanceId, r.requests]));
-    return list.map((i) => ({
-      ...i, requests: totals.get(i.reportedInstanceId) ?? totals.get(i.id) ?? 0,
-    }));
+    return assignMetricsLabels(list, totals);
   }
-  /** @type {Record<string, number>} */
-  const map = {};
+  const map = new Map();
   /** @type {Set<string>} */
   const fromDomain = new Set();
   const add = (id, n) => {
     if (!id) return;
-    map[id] = (map[id] || 0) + (n || 0);
+    map.set(id, (map.get(id) || 0) + (n || 0));
   };
   for (const d of windowStats.domains || []) {
     for (const bi of d.byInstance || []) {
@@ -91,11 +129,7 @@ export function withWindowInstanceTraffic(instances, windowStats) {
       }
     }
   }
-  return list.map((i) => {
-    let req = map[i.id];
-    if (req == null && i.reportedInstanceId) req = map[i.reportedInstanceId];
-    return { ...i, requests: req ?? 0 };
-  });
+  return assignMetricsLabels(list, map);
 }
 
 /**
@@ -104,8 +138,8 @@ export function withWindowInstanceTraffic(instances, windowStats) {
  */
 export function sliceWindowStatsForInstance(windowStats, instanceId, reportedId) {
   const totals = windowStats?.instanceTotals;
-  const total = totals?.find((r) => r.instanceId === reportedId)
-    ?? totals?.find((r) => r.instanceId === instanceId);
+  const total = totals?.find((r) => r.instanceId === instanceId)
+    ?? (reportedId && totals?.find((r) => r.instanceId === reportedId));
   const ids = new Set(total ? [total.instanceId] : [instanceId, reportedId].filter(Boolean));
   const match = (id) => id && ids.has(id);
   const domainsOnInst = [];

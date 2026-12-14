@@ -134,3 +134,35 @@ test("instance totals include unresolved traffic with a different reported id", 
   assert.equal(detail.pipeline.outputCacheHitShare, 0.5);
   assert.equal(detail.domains.length, 1);
 });
+
+test("overlapping configured and reported ids cannot reuse a series", async () => {
+  const { shared } = await setup();
+  const targets = [{ id: "a", reportedInstanceId: "b" }, { id: "b", reportedInstanceId: "c" }];
+  for (const labels of [["a", "b"], ["b", "c"]]) {
+    const data = {
+      status: "Connected",
+      instanceTotals: labels.map((instanceId, i) => ({ instanceId, requests: i ? 5 : 2 }))
+    };
+    for (const list of [targets, [...targets].reverse()]) {
+      const rows = shared.withWindowInstanceTraffic(list, data);
+      assert.equal(rows.reduce((n, r) => n + r.requests, 0), 7);
+      targets.forEach((target, i) => {
+        const row = rows.find((x) => x.id === target.id);
+        assert.equal(row.metricsId, labels[i]);
+        const detail = shared.sliceWindowStatsForInstance(data, row.metricsId);
+        assert.equal(detail.requests, row.requests);
+      });
+    }
+  }
+});
+
+test("a shared label without identifying evidence stays ambiguous", async () => {
+  const { shared } = await setup();
+  const targets = [{ id: "a", reportedInstanceId: "b" }, { id: "b", reportedInstanceId: "c" }];
+  const data = { status: "Connected", instanceTotals: [{ instanceId: "b", requests: 5 }] };
+  for (const row of shared.withWindowInstanceTraffic(targets, data)) {
+    assert.equal(row.metricsAmbiguous, true);
+    assert.equal(row.requests, null);
+    assert.equal(row.metricsId, null);
+  }
+});

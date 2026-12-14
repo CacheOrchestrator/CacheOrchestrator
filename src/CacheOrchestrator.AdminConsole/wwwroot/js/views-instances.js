@@ -160,7 +160,7 @@ export async function renderInstanceDetail(id, params = new URLSearchParams(), o
     fetchWindowStatsIfNeeded(),
   ]);
   if (!isCurrent()) return;
-  const inst = instances.find((i) => i.id === id);
+  const inst = withWindowInstanceTraffic(instances, windowStats).find((i) => i.id === id);
   const startedTitle = inst?.startedAtUtc
     ? new Date(inst.startedAtUtc).toISOString()
     : "";
@@ -170,11 +170,19 @@ export async function renderInstanceDetail(id, params = new URLSearchParams(), o
     : (inst?.status === 2 || inst?.status === "Down") ? "Down"
     : (inst?.status || "unknown");
 
-  const promOk = windowStats?.status === "Connected";
-  const stats = sliceWindowStatsForInstance(
-    windowStats,
-    id,
-    inst?.reportedInstanceId);
+  const promOk = windowStats?.status === "Connected" && !inst?.metricsAmbiguous;
+  const metricsId = inst?.metricsAmbiguous ? null : inst?.metricsId ?? id;
+  const stats = sliceWindowStatsForInstance(windowStats, metricsId);
+  const showCharts = () => {
+    const mount = $("#instMetricsMount");
+    if (!mount) return;
+    if (!metricsId) {
+      mount.textContent = "Ambiguous metrics label. Check configured and reported instance IDs.";
+      delete mount.dataset.metricsReady;
+      return;
+    }
+    mountDetailMetrics("instMetricsMount", { scope: "instance", instanceId: metricsId });
+  };
   const domainsSorted = sortDomains(stats.domains || [], domSort);
   const endpointsSorted = sortEndpoints(stats.endpoints || [], epSort).slice(0, 50);
 
@@ -194,7 +202,7 @@ export async function renderInstanceDetail(id, params = new URLSearchParams(), o
         : metricsRequiredEmpty();
     }
     bindEntityTableClicks(main());
-    mountDetailMetrics("instMetricsMount", { scope: "instance", instanceId: id });
+    showCharts();
     return;
   }
 
@@ -223,7 +231,7 @@ export async function renderInstanceDetail(id, params = new URLSearchParams(), o
   $("#instEpSort")?.addEventListener("change", (ev) => {
     navigate("instances", { id, domSort, epSort: ev.target.value });
   });
-  mountDetailMetrics("instMetricsMount", { scope: "instance", instanceId: id });
+  showCharts();
 }
 
 export function instanceDetailHeadHtml(id, inst, stats, st, startedTitle, promOk = false) {

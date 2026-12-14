@@ -151,7 +151,7 @@ export function instanceRowHtml(i) {
     : "";
   const up = formatUptime(i.uptimeSeconds);
   const st = instanceStatus(i.status);
-  const reqCell = i.requests == null
+  const reqCell = i.metricsAmbiguous ? noDataHtml("Ambiguous metrics label") : i.requests == null
     ? noDataHtml("Connect metrics to see request counts")
     : num(i.requests);
   // URL / error keep ellipsis overflow tips (full value), not metric definitions.
