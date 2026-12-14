@@ -370,6 +370,46 @@ public class EdgeIntegrationTests
     }
 
     [Fact]
+    public async Task ConfigurationChange_RetriesOriginalTargetAfterOtherDomains()
+    {
+        var (sut, queue) = CreateVersionObserver(new TestProvider(), enabled: true);
+        var previous = new Dictionary<string, EdgeDomainSnapshot>(StringComparer.Ordinal)
+        {
+            ["a"] = State("a", instanceName: "old"),
+            ["b"] = State("b") with { EdgeSafetyValues = SafetyValues(("requireAllAuthClaims", false)) }
+        };
+        var current = new Dictionary<string, EdgeDomainSnapshot>(StringComparer.Ordinal)
+        {
+            ["a"] = State("a", instanceName: "new"),
+            ["b"] = State("b") with { EdgeSafetyValues = SafetyValues(("requireAllAuthClaims", true)) }
+        };
+        queue.TimeoutsRemaining = 1;
+        await sut.ApplyChangesAsync(previous, current, TestContext.Current.CancellationToken);
+        await sut.ApplyChangesAsync(current, current, TestContext.Current.CancellationToken);
+        queue.Jobs.Select(job => job.InstanceName).Should().Equal("new", "edge", "old");
+        queue.Attempts.Should().Be(4);
+    }
+
+    [Theory]
+    [InlineData(1, 3, 2)]
+    [InlineData(5, 4, 0)]
+    public async Task Startup_ContinuesAndRetriesEachTimeoutOnce(int timeouts, int attempts, int accepted)
+    {
+        var (sut, queue) = CreateVersionObserver(new TestProvider(), enabled: true);
+        var snapshot = new Dictionary<string, EdgeDomainSnapshot>(StringComparer.Ordinal)
+        {
+            ["a"] = State("a", purgeOnStartup: true, instanceName: "first"),
+            ["b"] = State("b", purgeOnStartup: true, instanceName: "second")
+        };
+        queue.TimeoutsRemaining = timeouts;
+        await sut.PurgeOnStartupAsync(snapshot, TestContext.Current.CancellationToken);
+        queue.Attempts.Should().Be(attempts);
+        queue.Jobs.Should().HaveCount(accepted);
+        if (accepted > 0)
+            queue.Jobs.Select(job => job.InstanceName).Should().Equal("second", "first");
+    }
+
+    [Fact]
     public async Task PurgeOnStartup_EnqueuesOnlyEnabledOptedInDomains()
     {
         TestProvider provider = new();
@@ -543,10 +583,18 @@ public class EdgeIntegrationTests
 
     private sealed class RecordingQueue : IEdgeInvalidationQueue
     {
+        public int Attempts { get; private set; }
+        public int TimeoutsRemaining { get; set; }
         public List<EdgeInvalidationJob> Jobs { get; } = [];
 
         public ValueTask EnqueueAsync(EdgeInvalidationJob job, CancellationToken cancellationToken)
         {
+            Attempts++;
+            if (TimeoutsRemaining > 0)
+            {
+                TimeoutsRemaining--;
+                return ValueTask.FromException(new TimeoutException());
+            }
             Jobs.Add(job);
             return ValueTask.CompletedTask;
         }

@@ -34,6 +34,7 @@ public sealed class EdgeInvalidationJob
 public interface IEdgeInvalidationQueue
 {
     /// <summary>Enqueues one invalidation job without performing provider network I/O.</summary>
+    /// <exception cref="TimeoutException">The configured wait for space elapsed without accepting the job.</exception>
     ValueTask EnqueueAsync(EdgeInvalidationJob job, CancellationToken cancellationToken);
 }
 
@@ -41,6 +42,7 @@ internal sealed class EdgeInvalidationChannel
 {
     public EdgeInvalidationChannel(int capacity)
     {
+        Capacity = capacity;
         Channel = System.Threading.Channels.Channel.CreateBounded<EdgeInvalidationJob>(new BoundedChannelOptions(capacity)
         {
             FullMode = BoundedChannelFullMode.Wait,
@@ -49,6 +51,7 @@ internal sealed class EdgeInvalidationChannel
         });
     }
 
+    public int Capacity { get; }
     public Channel<EdgeInvalidationJob> Channel { get; }
 }
 

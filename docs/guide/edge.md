@@ -115,7 +115,9 @@ All existing invalidation entry points continue to be authoritative. After local
 
 Set `EdgeQueue:MaxParallelism` above 1 to let other targets progress while a provider waits for a retry. The default is serial. Each captured target has at most one active delivery. A retry occupies one slot. A full set of busy slots or a full pending batch can still apply backpressure. Custom providers must support concurrent calls across targets when enabled. Exponential backoff is capped at one day before jitter. Longer provider delays are honored in cancellable intervals.
 
-By default producers wait for space. Set `EdgeQueue:EnqueueTimeoutSeconds` to a positive value to bound that wait per target. Expiry drops that purge, records a `queue-timeout` failure and raises a timeout in the queue. Monitor failures and arrange reconciliation if using this option. Use a durable queue when losing a purge is unacceptable.
+By default producers wait for space. A positive `EdgeQueue:EnqueueTimeoutSeconds` bounds each enqueue attempt. Expiry records a `queue-timeout` failure and raises `TimeoutException` in the queue. The startup and configuration monitor continues with other targets, then retries each timed-out target once using its original destination. A second timeout logs a warning identifying the domain and instance for reconciliation. Ordinary purges can be lost on the first timeout. Use a durable queue when losing a purge is unacceptable.
+
+The channel and worker each use the startup value of `EdgeQueue:Capacity`. The worker counts pending jobs before tag deduplication and frees their slots when it dispatches the target. Restart the host after changing capacity.
 
 With `CacheOrchestrator.HttpBus`, only the process that initiated a runtime Version change or logical invalidation queues the external call. Peers still apply their local mutation, but remote application does not duplicate provider calls. Local-only Admin invalidation still invalidates the edge cache.
 

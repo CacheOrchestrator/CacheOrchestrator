@@ -124,9 +124,9 @@ services.AddCacheOrchestratorEdge(configuration, edge =>
 | `EdgeInstances:{name}:Varnish:PurgeUrl` | absolute URL | — | Protected Varnish xkey invalidation endpoint |
 | `EdgeInstances:{name}:Varnish:ApiKey` | string? | null | Optional secret sent to the invalidation endpoint |
 | `EdgeInstances:{name}:Varnish:ApiKeyHeaderName` | string | `X-CacheOrchestrator-Key` | Header carrying the optional API key |
-| `EdgeQueue:Capacity` | int | `1024` | Pending in-memory jobs before producers apply backpressure |
+| `EdgeQueue:Capacity` | int | `1024` | Channel capacity at startup. The worker buffers up to this many additional pending jobs. Restart to resize both. |
 | `EdgeQueue:MaxParallelism` | int | `1` | Concurrent targets (1–64). Providers must support concurrent calls across targets above 1. |
-| `EdgeQueue:EnqueueTimeoutSeconds` | int | `0` | Maximum wait for queue space per target (0–86400). Zero waits until cancellation or shutdown. An expired wait loses that purge and records a failure. |
+| `EdgeQueue:EnqueueTimeoutSeconds` | int | `0` | Maximum wait per enqueue attempt (0–86400). Zero waits until cancellation or shutdown. Startup and configuration changes retry each timed-out target once. |
 | `EdgeQueue:MaxAttempts` | int | `3` | Total attempts for a transient provider failure |
 | `EdgeQueue:FlushIntervalSeconds` | int | `1` | Coalescing window |
 | `EdgeQueue:RetryBaseDelaySeconds` | int | `1` | Exponential retry base when no `Retry-After` is supplied |

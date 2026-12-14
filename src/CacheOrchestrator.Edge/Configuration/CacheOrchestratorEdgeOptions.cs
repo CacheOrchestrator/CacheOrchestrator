@@ -60,13 +60,13 @@ public sealed class DomainEdgeSettings
 /// <summary>Background edge purge queue settings.</summary>
 public sealed class EdgeQueueOptions
 {
-    /// <summary>Maximum number of pending purge jobs before producers apply backpressure.</summary>
+    /// <summary>Channel capacity at startup. The worker can buffer up to this many additional jobs.</summary>
     public int Capacity { get; set; } = 1024;
 
     /// <summary>Maximum distinct targets processed concurrently. Use one for serial providers.</summary>
     public int MaxParallelism { get; set; } = 1;
 
-    /// <summary>Seconds to wait for queue space. Zero waits until cancellation or shutdown.</summary>
+    /// <summary>Seconds per enqueue attempt. Zero waits until cancellation or shutdown. Expiry raises a TimeoutException.</summary>
     public int EnqueueTimeoutSeconds { get; set; }
 
     /// <summary>Maximum provider calls attempted for a transient failure.</summary>

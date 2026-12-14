@@ -75,7 +75,7 @@ internal sealed class EdgeInvalidationWorker : BackgroundService
     {
         _started.TrySetResult();
         ChannelReader<EdgeInvalidationJob> reader = _channel.Channel.Reader;
-        var groups = new Dictionary<EdgeInvalidationTarget, HashSet<string>>();
+        var groups = new Dictionary<EdgeInvalidationTarget, PendingGroup>();
         var active = new Dictionary<EdgeInvalidationTarget, Delivery>();
         Task<bool>? readable = null;
         bool closed = false;
@@ -94,20 +94,19 @@ internal sealed class EdgeInvalidationWorker : BackgroundService
                 }
 
                 EdgeQueueOptions options = _options.CurrentValue.EdgeQueue;
-                foreach ((EdgeInvalidationTarget target, HashSet<string> tags) in groups.ToArray())
+                foreach ((EdgeInvalidationTarget target, PendingGroup group) in groups.ToArray())
                 {
                     if (active.Count >= options.MaxParallelism)
                         break;
                     if (active.ContainsKey(target))
                         continue;
-                    active.Add(target, new Delivery(tags, DeliverAsync(target, tags, _abortToken)));
+                    active.Add(target, new Delivery(group.Tags, DeliverAsync(target, group.Tags, _abortToken)));
+                    pendingJobs -= group.Jobs;
                     groups.Remove(target);
                 }
 
                 // Bound the look-ahead even when all queued jobs belong to a retrying target.
-                if (groups.Count == 0)
-                    pendingJobs = 0;
-                if (!closed && active.Count < options.MaxParallelism && pendingJobs < options.Capacity)
+                if (!closed && active.Count < options.MaxParallelism && pendingJobs < _channel.Capacity)
                     readable ??= reader.WaitToReadAsync(_abortToken).AsTask();
 
                 if (active.Count > 0)
@@ -138,7 +137,7 @@ internal sealed class EdgeInvalidationWorker : BackgroundService
                         // Closing the writer interrupts coalescing but allows delivery until the deadline.
                     }
                 }
-                int count = Math.Min(reader.Count, options.Capacity - pendingJobs);
+                int count = Math.Min(reader.Count, _channel.Capacity - pendingJobs);
                 for (int i = 0; i < count && reader.TryRead(out EdgeInvalidationJob? job); i++)
                 {
                     Add(job, groups);
@@ -152,15 +151,13 @@ internal sealed class EdgeInvalidationWorker : BackgroundService
                 .ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
             foreach ((EdgeInvalidationTarget target, Delivery delivery) in active)
             {
-                if (!groups.TryGetValue(target, out HashSet<string>? remaining))
-                    groups[target] = delivery.Tags;
-                else
-                    remaining.UnionWith(delivery.Tags);
+                GetGroup(groups, target).Tags.UnionWith(delivery.Tags);
             }
             while (reader.TryRead(out EdgeInvalidationJob? job))
                 Add(job, groups);
-            foreach ((EdgeInvalidationTarget target, HashSet<string> tags) in groups)
+            foreach ((EdgeInvalidationTarget target, PendingGroup group) in groups)
             {
+                HashSet<string> tags = group.Tags;
                 if (tags.Count == 0)
                     continue;
                 EdgeMetrics.RecordFailure(target.InstanceName, target.ProviderName, "shutdown-deadline");
@@ -184,15 +181,27 @@ internal sealed class EdgeInvalidationWorker : BackgroundService
         }
     }
 
-    private static void Add(EdgeInvalidationJob job, Dictionary<EdgeInvalidationTarget, HashSet<string>> groups)
+    private sealed class PendingGroup
     {
-        if (!groups.TryGetValue(job.Target, out HashSet<string>? tags))
+        public HashSet<string> Tags { get; } = new(StringComparer.Ordinal);
+        public int Jobs { get; set; }
+    }
+
+    private static PendingGroup GetGroup(Dictionary<EdgeInvalidationTarget, PendingGroup> groups, EdgeInvalidationTarget target)
+    {
+        if (!groups.TryGetValue(target, out PendingGroup? group))
         {
-            tags = new(StringComparer.Ordinal);
-            groups.Add(job.Target, tags);
+            group = new();
+            groups.Add(target, group);
         }
-        foreach (string tag in job.Tags)
-            tags.Add(tag);
+        return group;
+    }
+
+    private static void Add(EdgeInvalidationJob job, Dictionary<EdgeInvalidationTarget, PendingGroup> groups)
+    {
+        PendingGroup group = GetGroup(groups, job.Target);
+        group.Jobs++;
+        group.Tags.UnionWith(job.Tags);
     }
 
     private async Task InvalidateBatchAsync(

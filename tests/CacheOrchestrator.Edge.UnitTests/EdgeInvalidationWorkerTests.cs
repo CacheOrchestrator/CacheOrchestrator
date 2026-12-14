@@ -73,6 +73,29 @@ public class EdgeInvalidationWorkerTests
     }
 
     [Fact]
+    public async Task Dispatch_releases_only_its_own_slots_while_another_target_is_blocked()
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var provider = new RecordingProvider(1, firstGate: release.Task);
+        var (worker, channel) = CreateWorker(provider, 0, capacity: 2, parallelism: 2);
+        using var lifetime = worker;
+        var token = TestContext.Current.CancellationToken;
+        var a = new EdgeInvalidationTarget("a", provider.Name, "a", new Dictionary<string, string>());
+        var b = new EdgeInvalidationTarget("b", provider.Name, "b", new Dictionary<string, string>());
+        await worker.StartAsync(token);
+        await channel.Channel.Writer.WriteAsync(new EdgeInvalidationJob(a, ["a1"]), token);
+        await WaitUntilAsync(() => provider.Requests.Count == 1);
+        await channel.Channel.Writer.WriteAsync(new EdgeInvalidationJob(a, ["a2"]), token);
+        await channel.Channel.Writer.WriteAsync(new EdgeInvalidationJob(b, ["b1"]), token);
+        await WaitUntilAsync(() => provider.Requests.Count == 2);
+        await channel.Channel.Writer.WriteAsync(new EdgeInvalidationJob(b, ["b2"]), token);
+        await WaitUntilAsync(() => provider.Requests.Count == 3);
+        release.SetResult();
+        await worker.StopAsync(token).WaitAsync(TimeSpan.FromSeconds(5), token);
+        provider.Requests.SelectMany(request => request.Tags).Should().Equal("a1", "b1", "b2", "a2");
+    }
+
+    [Fact]
     public async Task Queue_timeout_does_not_replace_the_pending_job()
     {
         var channel = new EdgeInvalidationChannel(1);
@@ -125,7 +148,7 @@ public class EdgeInvalidationWorkerTests
 
     private sealed class RecordingProvider(
         int maxBatchSize,
-        IReadOnlyList<EdgeInvalidationResult>? results = null) : IEdgeInvalidationProvider
+        IReadOnlyList<EdgeInvalidationResult>? results = null, Task? firstGate = null) : IEdgeInvalidationProvider
     {
         private int _resultIndex;
 
@@ -143,17 +166,19 @@ public class EdgeInvalidationWorkerTests
         public EdgeInvalidationTarget CaptureTarget(string instanceName, IConfigurationSection instanceConfiguration) =>
             new(instanceName, Name, instanceName, new Dictionary<string, string>());
 
-        public ValueTask<EdgeInvalidationResult> InvalidateAsync(
+        public async ValueTask<EdgeInvalidationResult> InvalidateAsync(
             EdgeInvalidationRequest request,
             CancellationToken cancellationToken = default)
         {
             Requests.Enqueue(request);
 
             int index = Interlocked.Increment(ref _resultIndex) - 1;
+            if (index == 0 && firstGate is not null)
+                await firstGate.WaitAsync(cancellationToken);
             EdgeInvalidationResult result = results is not null && index < results.Count
                 ? results[index]
                 : EdgeInvalidationResult.Success;
-            return ValueTask.FromResult(result);
+            return result;
         }
     }
 }
