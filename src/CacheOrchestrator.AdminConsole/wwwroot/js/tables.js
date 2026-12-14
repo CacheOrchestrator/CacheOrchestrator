@@ -151,9 +151,11 @@ export function instanceRowHtml(i) {
     : "";
   const up = formatUptime(i.uptimeSeconds);
   const st = instanceStatus(i.status);
-  const reqCell = i.metricsAmbiguous ? noDataHtml("Ambiguous metrics label") : i.requests == null
-    ? noDataHtml("Connect metrics to see request counts")
-    : num(i.requests);
+  const reqCell = i.requests == null
+    ? noDataHtml(i.metricsAmbiguous ? "Ambiguous metrics label" : "Connect metrics to see request counts")
+    : i.metricsAmbiguous
+      ? `<span title="Additional traffic has an ambiguous metrics label">${num(i.requests)} (partial)</span>`
+      : num(i.requests);
   // URL / error keep ellipsis overflow tips (full value), not metric definitions.
   return `<tr class="clickable entity-row" data-entity="instance" data-id="${esc(i.id)}" data-started="${esc(started)}">
     <td class="col-name"><code>${esc(i.id)}</code></td>

@@ -297,3 +297,15 @@ test("late detail response cannot replace the active domain in an enlarged chart
   assert.match(ui.stats.innerHTML, /beta/);
   assert.doesNotMatch(ui.stats.innerHTML, /alpha/);
 });
+
+test("mixed scrape schemes keep exclusive rows and flag the unassigned shared label", async () => {
+  const { shared } = await setup();
+  const targets = [{ id: "a", reportedInstanceId: "b" }, { id: "b", reportedInstanceId: "c" }];
+  const instanceTotals = ["a", "b", "c"].map((instanceId, i) => ({ instanceId, requests: [120, 300, 180][i] }));
+  for (const list of [targets, [...targets].reverse()]) {
+    const rows = shared.withWindowInstanceTraffic(list, { status: "Connected", instanceTotals });
+    assert.equal(rows.find(r => r.id === "a").requests, 120);
+    assert.equal(rows.find(r => r.id === "b").requests, 180);
+    assert.ok(rows.every(r => r.metricsAmbiguous));
+  }
+});

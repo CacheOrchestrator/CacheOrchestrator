@@ -399,4 +399,33 @@ public class LiveStatsServiceTests
             Assert.Equal(7, live.Cluster.RequestRate);
         }
     }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task MixedSchemes_FlagUnassignedSharedTraffic(bool reverse)
+    {
+        Dictionary<string, string> aliases = new() { ["a"] = "b", ["b"] = "c" };
+        var samples = new List<PrometheusInstantSample>
+        {
+            Sample(2, ("instance_id", "a")), Sample(5, ("instance_id", "b")), Sample(3, ("instance_id", "c"))
+        };
+        if (reverse)
+        {
+            samples.Reverse();
+            aliases = aliases.Reverse().ToDictionary();
+        }
+        var client = new ScriptedMetricsClient
+        {
+            Probe = new() { Succeeded = true },
+            InstantHandler = q => q.Contains("instance_id") ? samples
+                : q.Contains("served_by") ? [Sample(10, ("result", "hit"))] : []
+        };
+        var service = CreateSut(new() { Enabled = true, BaseUrl = "http://localhost:9090" }, client, aliases: aliases);
+        var live = await service.GetAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(10, live.Cluster.RequestRate);
+        Assert.Equal(120, live.Instances.Single(i => i.Id == "a").Requests);
+        Assert.Equal(180, live.Instances.Single(i => i.Id == "b").Requests);
+        Assert.All(live.Instances, i => Assert.True(i.MetricsAmbiguous));
+    }
 }

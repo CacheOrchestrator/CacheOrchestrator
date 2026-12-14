@@ -133,6 +133,12 @@ public sealed class LiveStatsService
 
             Dictionary<string, double> instRps = ToMap(await instOc.ConfigureAwait(false), "instance_id");
             var labels = AssignLabels(instances, instRps);
+            var unassigned = instRps.Keys.ToHashSet(StringComparer.Ordinal);
+            foreach (string? id in labels.Values)
+            {
+                if (id is not null)
+                    unassigned.Remove(id);
+            }
             var liveInstances = instances.Select(i =>
             {
                 bool observed = labels.TryGetValue(i, out string? label);
@@ -148,7 +154,8 @@ public sealed class LiveStatsService
                     UptimeSeconds = i.UptimeSeconds,
                     Error = i.Error,
                     Requests = requests,
-                    MetricsAmbiguous = observed && label is null,
+                    MetricsAmbiguous = (observed && label is null) || unassigned.Contains(i.Id)
+                        || (i.ReportedInstanceId is not null && unassigned.Contains(i.ReportedInstanceId)),
                     HintSummary = i.HintSummary,
                 };
             }).ToList();

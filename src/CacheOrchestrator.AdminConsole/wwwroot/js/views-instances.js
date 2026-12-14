@@ -170,8 +170,8 @@ export async function renderInstanceDetail(id, params = new URLSearchParams(), o
     : (inst?.status === 2 || inst?.status === "Down") ? "Down"
     : (inst?.status || "unknown");
 
-  const promOk = windowStats?.status === "Connected" && !inst?.metricsAmbiguous;
-  const metricsId = inst?.metricsAmbiguous ? null : inst?.metricsId ?? id;
+  const metricsId = inst?.metricsId ?? (inst?.metricsAmbiguous ? null : id);
+  const promOk = windowStats?.status === "Connected" && !!metricsId;
   const stats = sliceWindowStatsForInstance(windowStats, metricsId);
   const showCharts = () => {
     const mount = $("#instMetricsMount");
@@ -256,7 +256,7 @@ export function instanceDetailHeadHtml(id, inst, stats, st, startedTitle, promOk
         <div class="kpi" title="${esc(METRIC_TITLES.uptime)}${startedTitle ? ` (${startedTitle})` : ""}"><div class="label">Uptime</div><div class="value col-uptime" style="font-size:1.05rem">${esc(formatUptime(inst?.uptimeSeconds))}</div></div>
         <div class="kpi" title="Started (UTC) - Process start time"><div class="label">Started (UTC)</div><div class="value" style="font-size:0.85rem">${esc(startedDisp)}</div></div>
         <div class="kpi"${tipAttr("latency")}><div class="label">Latency</div><div class="value" style="font-size:1.05rem">${formatLatencyMs(inst?.latencyMs)}</div></div>
-        <div class="kpi"${tipAttr("req")}><div class="label">Req</div><div class="value">${promOk ? num(reqFromDomains) : noDataHtml()}</div></div>
+        <div class="kpi"${tipAttr("req")}><div class="label">Req</div><div class="value">${promOk ? num(reqFromDomains) : noDataHtml()}${promOk && inst?.metricsAmbiguous ? " (partial)" : ""}</div></div>
       </div>
       ${pipelinePanelHtml(promOk ? stats.pipeline : null)}
     </div>`;

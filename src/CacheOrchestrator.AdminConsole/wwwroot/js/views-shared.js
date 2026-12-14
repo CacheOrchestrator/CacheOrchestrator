@@ -80,10 +80,12 @@ function assignMetricsLabels(instances, totals) {
     for (const target of candidates) assigned.set(target, null);
   }
 
+  const used = new Set(assigned.values());
   return instances.map((target) => {
     const metricsId = assigned.has(target) ? assigned.get(target) : target.id;
-    const metricsAmbiguous = metricsId === null;
-    const requests = metricsAmbiguous ? null : (totals.get(metricsId) ?? 0);
+    const metricsAmbiguous = metricsId === null || [target.id, target.reportedInstanceId]
+      .some(id => id && totals.has(id) && !used.has(id));
+    const requests = metricsId === null ? null : (totals.get(metricsId) ?? 0);
     return { ...target, metricsId, metricsAmbiguous, requests };
   });
 }
