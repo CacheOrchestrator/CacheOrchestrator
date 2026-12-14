@@ -93,6 +93,8 @@ The same fluent calls and attributes accept **GET** and **HEAD** in the method l
 
 ### Minimal API vs MVC
 
+Keep the default MVC convention enabled for controller attributes. It combines controller and action bindings during action discovery. Each method can appear only once across both levels, including inherited actions.
+
 | Intent | Minimal API | MVC |
 |--------|-------------|-----|
 | Ordinary GET (default) | `.CacheOutputWithDomain("catalog")` | `[CacheDomain("catalog")]` |
