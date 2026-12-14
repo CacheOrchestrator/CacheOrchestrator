@@ -215,7 +215,9 @@ public sealed class AdminFanOutService
         // Confirm every configured address directly when there is more than one.
         InstanceClusterProbeDto? preferred = probes.Count == 1 && probes[0].BusEnabled ? probes[0] : null;
         bool busAvailable = preferred is not null;
-        bool discoveryUnavailable = !busAvailable && outcomes.Any(o => o.StatusCode == StatusCodes.Status503ServiceUnavailable);
+        bool discoveryUnavailable = !busAvailable && outcomes.Any(o =>
+            o.StatusCode == StatusCodes.Status503ServiceUnavailable
+            || (outcomes.Count == 1 && (!o.Succeeded || string.IsNullOrWhiteSpace(o.Value?.Membership))));
 
         return new ClusterDistributionCapabilityDto
         {
@@ -262,7 +264,7 @@ public sealed class AdminFanOutService
         return new FanOutResultDto<object?>
         {
             Data = null,
-            Results = ExpandWriteResults(outcomes, plan.DiscoveryUnavailable),
+            Results = ExpandWriteResults(outcomes, plan.DiscoveryUnavailable, plan.Distribute),
             DistributionMode = plan.Mode,
             DistributionSummary = plan.Summary,
             BusOriginInstanceId = plan.BusOriginInstanceId,
@@ -295,13 +297,14 @@ public sealed class AdminFanOutService
                     cancellationToken,
                     skipKnownDown: true)
                 .ConfigureAwait(false);
+        ConfirmMutations(outcomes, domain, body.Version);
         RecordDataOutcomes(outcomes);
 
         return new FanOutResultDto<object?>
         {
             Data = outcomes.FirstOrDefault(o => o.LocalApplied && o.Value is not null)?.Value
                 ?? outcomes.FirstOrDefault(o => o.Succeeded)?.Value,
-            Results = ExpandWriteResults(outcomes, plan.DiscoveryUnavailable),
+            Results = ExpandWriteResults(outcomes, plan.DiscoveryUnavailable, plan.Distribute),
             DistributionMode = plan.Mode,
             DistributionSummary = plan.Summary,
             BusOriginInstanceId = plan.BusOriginInstanceId,
@@ -353,18 +356,47 @@ public sealed class AdminFanOutService
                     cancellationToken,
                     skipKnownDown: true)
                 .ConfigureAwait(false);
+        ConfirmMutations(outcomes, domain, null);
         RecordDataOutcomes(outcomes);
 
         return new FanOutResultDto<object?>
         {
             Data = outcomes.FirstOrDefault(o => o.LocalApplied && o.Value is not null)?.Value
                 ?? outcomes.FirstOrDefault(o => o.Succeeded)?.Value,
-            Results = ExpandWriteResults(outcomes, plan.DiscoveryUnavailable),
+            Results = ExpandWriteResults(outcomes, plan.DiscoveryUnavailable, plan.Distribute),
             DistributionMode = plan.Mode,
             DistributionSummary = plan.Summary,
             BusOriginInstanceId = plan.BusOriginInstanceId,
             Distribute = plan.Distribute
         }.WithWriteOutcome();
+    }
+
+    private static void ConfirmMutations(List<InstanceCallOutcome<AdminDomainMutationResultDto>> outcomes,
+        string domain, string? version)
+    {
+        string expected = DomainName.Normalize(domain);
+        for (int i = 0; i < outcomes.Count; i++)
+        {
+            InstanceCallOutcome<AdminDomainMutationResultDto> outcome = outcomes[i];
+            if (!outcome.Succeeded)
+                continue;
+
+            if (outcome.Value is { Effective: { } effective } result
+                && result.Domain == expected && effective.Name == expected
+                && !string.IsNullOrWhiteSpace(effective.Version)
+                && (string.IsNullOrWhiteSpace(version) || effective.Version == version.Trim()))
+            {
+                continue;
+            }
+
+            outcomes[i] = new InstanceCallOutcome<AdminDomainMutationResultDto>
+            {
+                InstanceId = outcome.InstanceId,
+                StatusCode = outcome.StatusCode,
+                Error = "Missing or inconsistent domain mutation confirmation.",
+                LatencyMs = outcome.LatencyMs
+            };
+        }
     }
 
     private string NextFanOutVersion()
@@ -396,11 +428,30 @@ public sealed class AdminFanOutService
         IEnumerable<InstanceCallOutcome<T>> outcomes) => ExpandWriteResults(outcomes, discoveryUnavailable: false);
 
     private static IReadOnlyList<InstanceCallResultDto> ExpandWriteResults<T>(
-        IEnumerable<InstanceCallOutcome<T>> outcomes, bool discoveryUnavailable)
+        IEnumerable<InstanceCallOutcome<T>> outcomes, bool discoveryUnavailable, bool distribute = false)
     {
         List<InstanceCallResultDto> results = [];
         foreach (InstanceCallOutcome<T> o in outcomes)
         {
+            if (distribute && o.Succeeded && o.Value is not null)
+            {
+                bool confirmed = o.Value switch
+                {
+                    AdminDomainMutationResultDto mutation => mutation.ClusterPublish?.AllSucceeded == true,
+                    CacheInvalidationResult eviction => eviction.ClusterPublish?.AllSucceeded == true,
+                    _ => false
+                };
+                if (!confirmed)
+                {
+                    results.Add(new InstanceCallResultDto
+                    {
+                        InstanceId = "(distribution)",
+                        Succeeded = false,
+                        Error = "The origin did not confirm delivery to the cluster."
+                    });
+                }
+            }
+
             // A reachable origin may have failed to evict one or both cache layers.
             bool peerFailure = o.LocalApplied && o.PeerFailures.Count > 0;
             string? localError = o.LocalApplied && o.StatusCode == StatusCodes.Status503ServiceUnavailable

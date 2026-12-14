@@ -220,11 +220,21 @@ public class AdminFanOutServiceTests
     [InlineData("full")]
     [InlineData("reload")]
     [InlineData("discovery")]
+    [InlineData("bad-gateway")]
+    [InlineData("disabled-before-write")]
+    [InlineData("unavailable")]
+    [InlineData("empty-version")]
+    [InlineData("null-version")]
+    [InlineData("wrong-version")]
+    [InlineData("wrong-domain")]
+    [InlineData("empty-settings")]
     public async Task KnownHosts_ApplySameVersionOnBothProcesses(string membership)
     {
         var token = TestContext.Current.CancellationToken;
         Dictionary<string, WebApplication> hosts = [];
         int writes = 0;
+        bool single = membership is "bad-gateway" or "unavailable" or "disabled-before-write";
+        bool invalidReceipt = membership.Contains('-') && !single;
         async Task<WebApplication> Start(string id)
         {
             var builder = WebApplication.CreateBuilder();
@@ -247,7 +257,7 @@ public class AdminFanOutServiceTests
                     .ToList());
             });
             var bus = Substitute.For<IClusterCommandBus>();
-            bus.IsEnabled.Returns(true);
+            bus.IsEnabled.Returns(_ => membership != "disabled-before-write" || Volatile.Read(ref writes) == 0);
             bus.PublishAsync(Arg.Any<ClusterCommand>(), Arg.Any<CancellationToken>()).Returns(async call =>
             {
                 foreach (var member in await members.GetPeersAsync(token))
@@ -264,6 +274,28 @@ public class AdminFanOutServiceTests
             // The probe sees both hosts. Reload static membership just before the write.
             app.Use(async (http, next) =>
             {
+                if (membership is "bad-gateway" or "unavailable" && http.Request.Path.Value!.EndsWith("/cluster/info"))
+                {
+                    http.Response.StatusCode = membership == "bad-gateway" ? 502 : 503;
+                    return;
+                }
+                if (id == "b" && invalidReceipt && http.Request.Method is "POST" or "PATCH")
+                {
+                    if (membership.StartsWith("empty"))
+                    {
+                        http.Response.StatusCode = 204;
+                        return;
+                    }
+                    http.Response.ContentType = "application/json";
+                    string domain = membership == "wrong-domain" ? "other" : "catalog";
+                    string json = membership == "null-version" ? "null" : System.Text.Json.JsonSerializer.Serialize(new
+                    {
+                        domain,
+                        effective = new { name = domain, version = "unexpected", dataCacheInstanceName = "default" }
+                    });
+                    await http.Response.Body.WriteAsync(System.Text.Encoding.UTF8.GetBytes(json), token);
+                    return;
+                }
                 if (http.Request.Method == "POST")
                     Interlocked.Increment(ref writes);
                 await next();
@@ -280,13 +312,32 @@ public class AdminFanOutServiceTests
         factory.CreateClient(Arg.Any<string>()).Returns(http);
         var client = new AdminApiClient(factory, Microsoft.Extensions.Options.Options.Create(
             new AdminConsoleOptions { ApiKey = "key" }));
-        var sut = CreateSut(client, hosts.Select(h => new AdminInstanceOptions { Id = h.Key, Url = h.Value.Urls.Single() }).ToArray());
-        var result = await sut.SetVersionAsync("catalog", new(), token);
-        Assert.Equal(WriteOutcomes.Success, result.Outcome);
+        var sut = CreateSut(client, hosts.Take(single ? 1 : 2).Select(h => new AdminInstanceOptions { Id = h.Key, Url = h.Value.Urls.Single() }).ToArray());
+        var result = membership == "empty-settings"
+            ? await sut.PatchSettingsAsync("catalog", new()
+            {
+                Settings = new Dictionary<string, System.Text.Json.JsonElement>
+                {
+                    ["outputCache.ttlSeconds"] = System.Text.Json.JsonSerializer.SerializeToElement(90)
+                }
+            }, token)
+            : await sut.SetVersionAsync("catalog", new(), token);
+        Assert.Equal(single || invalidReceipt ? WriteOutcomes.PartialFailure : WriteOutcomes.Success, result.Outcome);
         http.DefaultRequestHeaders.Add("X-CacheOrchestrator-Admin-Key", "key");
         async Task<string> Version(WebApplication host) => (await http.GetFromJsonAsync<AdminDomainConfigDto>(
             host.Urls.Single() + "/cache-admin/local/domains/catalog", token))!.Version;
         string version = await Version(a);
+        if (single || invalidReceipt)
+        {
+            Assert.NotNull(result.Data);
+            Assert.Equal("v1", await Version(b));
+            if (membership != "empty-settings")
+                Assert.NotEqual("v1", version);
+            Assert.Single(result.FailedInstanceIds);
+            if (invalidReceipt)
+                Assert.Contains("b", result.FailedInstanceIds);
+            return;
+        }
         Assert.NotEqual("v1", version);
         Assert.Equal(version, await Version(b));
         Assert.False(result.Distribute);
@@ -341,10 +392,13 @@ public class AdminFanOutServiceTests
         client.LastInvalidateBody!.Distribute.Should().BeTrue();
     }
 
-    [Fact]
-    public async Task DiscoveryOutage_DirectFanOutCannotConfirmClusterSuccess()
+    [Theory]
+    [InlineData(503)]
+    [InlineData(null)]
+    public async Task DiscoveryOutage_DirectFanOutCannotConfirmClusterSuccess(int? statusCode)
     {
         FakeAdminApiClient client = new();
+        client.ProbeFailureStatus = statusCode;
         client.DiscoveryUnavailable.Add("a");
         var sut = CreateSut(client, new AdminInstanceOptions { Id = "a", Url = "http://a" });
 
@@ -692,6 +746,7 @@ public class AdminFanOutServiceTests
         public HashSet<string> FailHealth { get; } = new(StringComparer.Ordinal);
         public HashSet<string> Unhealthy { get; } = new(StringComparer.Ordinal);
         public HashSet<string> FailCatalog { get; } = new(StringComparer.Ordinal);
+        public int? ProbeFailureStatus { get; set; } = 503;
         public HashSet<string> DiscoveryUnavailable { get; } = new(StringComparer.Ordinal);
         public Dictionary<string, int> HealthCallCountById { get; } = new(StringComparer.Ordinal);
         public List<string> InvalidateCalls { get; } = [];
@@ -746,7 +801,7 @@ public class AdminFanOutServiceTests
             InvalidateCalls.Add(instance.Id);
             LastInvalidateBody = body;
             if (!Invalidations.TryGetValue(instance.Id, out CacheInvalidationResult? result))
-                result = new("catalog", [], true, true);
+                result = new("catalog", [], true, true, clusterPublish: body.Distribute ? ClusterPublishResult.Empty : null);
             return Task.FromResult(Ok<CacheInvalidationResult>(instance.Id, result!));
         }
 
@@ -762,6 +817,7 @@ public class AdminFanOutServiceTests
             return Task.FromResult(Ok(instance.Id, new AdminDomainMutationResultDto
             {
                 Domain = domain,
+                ClusterPublish = body.Distribute ? ClusterPublishResult.Empty : null,
                 Effective = new AdminDomainConfigDto
                 {
                     Name = domain,
@@ -782,6 +838,7 @@ public class AdminFanOutServiceTests
             return Task.FromResult(Ok(instance.Id, new AdminDomainMutationResultDto
             {
                 Domain = domain,
+                ClusterPublish = body.Distribute ? ClusterPublishResult.Empty : null,
                 Effective = new AdminDomainConfigDto
                 {
                     Name = domain,
@@ -811,15 +868,17 @@ public class AdminFanOutServiceTests
                 return Task.FromResult(new InstanceCallOutcome<AdminApiClusterInfoDto>
                 {
                     InstanceId = instance.Id,
-                    StatusCode = 503,
+                    StatusCode = ProbeFailureStatus,
                     Error = "Cluster discovery unavailable."
                 });
             }
             if (ClusterInfo.TryGetValue(instance.Id, out AdminApiClusterInfoDto? info))
                 return Task.FromResult(Ok(instance.Id, info));
 
-            // Default: no bus endpoints (simulates bus disabled / not mapped).
-            return Task.FromResult(Fail<AdminApiClusterInfoDto>(instance.Id, "cluster info unavailable"));
+            return Task.FromResult(Ok(instance.Id, new AdminApiClusterInfoDto
+            {
+                InstanceId = instance.Id, BusEnabled = false, Membership = "Null"
+            }));
         }
 
         private static InstanceCallOutcome<T> Ok<T>(string id, T value) =>

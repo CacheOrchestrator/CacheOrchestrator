@@ -1,4 +1,5 @@
 using CacheOrchestrator.Cluster;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 
 namespace CacheOrchestrator.HttpBus;
@@ -9,14 +10,16 @@ namespace CacheOrchestrator.HttpBus;
 internal sealed class StaticClusterMembership : IClusterMembership
 {
     private readonly IOptionsMonitor<HttpBusOptions> _options;
+    private readonly ILogger<StaticClusterMembership>? _logger;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="StaticClusterMembership"/> class.
     /// </summary>
-    public StaticClusterMembership(IOptionsMonitor<HttpBusOptions> options)
+    public StaticClusterMembership(IOptionsMonitor<HttpBusOptions> options, ILogger<StaticClusterMembership>? logger = null)
     {
         ArgumentNullException.ThrowIfNull(options);
         _options = options;
+        _logger = logger;
     }
 
     /// <inheritdoc />
@@ -31,13 +34,13 @@ internal sealed class StaticClusterMembership : IClusterMembership
         List<ClusterPeer> peers = [];
         foreach (HttpBusStaticPeerOptions? entry in staticOpts.Instances)
         {
-            if (entry is null)
+            if (entry is null || string.IsNullOrWhiteSpace(entry.Id) || string.IsNullOrWhiteSpace(entry.Url)
+                || !Uri.TryCreate(entry.Url.Trim(), UriKind.Absolute, out Uri? uri)
+                || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
+            {
+                _logger?.LogWarning("Ignoring invalid static cluster member. Check the configured ID and absolute HTTP URL.");
                 continue;
-            if (string.IsNullOrWhiteSpace(entry.Id) || string.IsNullOrWhiteSpace(entry.Url))
-                continue;
-
-            if (!Uri.TryCreate(entry.Url.Trim(), UriKind.Absolute, out Uri? uri))
-                continue;
+            }
 
             peers.Add(new ClusterPeer(entry.Id.Trim(), uri));
         }
