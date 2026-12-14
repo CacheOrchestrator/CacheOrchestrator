@@ -1,5 +1,8 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.Net.Http.Headers;
+using System.Security.Claims;
+using System.Security.Cryptography;
+using System.Text;
 
 namespace CacheOrchestrator.Configuration;
 
@@ -64,7 +67,30 @@ public static class DomainAuthEvaluator
 
     private sealed class StrictRequestKeys
     {
-        public Dictionary<string, string?> Keys { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, StrictIdentity?> Keys { get; } = new(StringComparer.Ordinal);
+    }
+
+    private sealed class StrictIdentity(string[] types, List<(string Type, string Value)> claims)
+    {
+        public string Fingerprint { get; } = HashClaims(FormatClaims(claims));
+
+        public bool Matches(HttpContext http, DomainHttpCacheOptions options)
+        {
+            if (!options.VaryOutputCacheByUser
+                || !types.AsSpan().SequenceEqual(options.VaryByAuthClaimsArray)
+                || http.User.Identity is not ClaimsIdentity { IsAuthenticated: true } identity)
+            {
+                return false;
+            }
+
+            // Revalidate after user code without sorting, serializing or hashing again.
+            foreach ((string type, string value) in claims)
+            {
+                if (ReadSingleClaim(identity, type) != value)
+                    return false;
+            }
+            return true;
+        }
     }
 
     // Pin the verified key before user callbacks. A change disables caching for this domain
@@ -80,31 +106,56 @@ public static class DomainAuthEvaluator
             state = new StrictRequestKeys();
             http.Features.Set(state);
         }
-        string? claims = BypassesByMode(http, options) ? null : ReadRequiredClaims(http, options);
-        string? key = claims is null ? null : HashClaims(claims);
-        if (state.Keys.TryGetValue(options.Domain, out string? original) && original != key)
-            key = null;
-        state.Keys[options.Domain] = key;
-        return key is null;
+        if (state.Keys.TryGetValue(options.Domain, out StrictIdentity? pinned))
+        {
+            if (pinned is null)
+                return true;
+            if (!BypassesByMode(http, options) && pinned.Matches(http, options))
+                return false;
+        }
+        else if (!BypassesByMode(http, options) && ReadRequiredClaims(http, options) is { } claims)
+        {
+            state.Keys[options.Domain] = new StrictIdentity(options.VaryByAuthClaimsArray!, claims);
+            return false;
+        }
+
+        state.Keys[options.Domain] = null;
+        return true;
     }
 
     internal static string RequiredVaryKey(HttpContext http, DomainHttpCacheOptions options)
     {
         if (http.Features.Get<StrictRequestKeys>() is { } state
-            && state.Keys.TryGetValue(options.Domain, out string? pinned))
+            && state.Keys.TryGetValue(options.Domain, out StrictIdentity? pinned))
         {
-            return pinned ?? throw new InvalidOperationException("The authenticated cache identity is no longer valid.");
+            return pinned?.Fingerprint ?? throw new InvalidOperationException("The authenticated cache identity is no longer valid.");
         }
         return HashClaims(ResolveAuthenticatedVaryKey(http, options));
     }
 
-    private static string HashClaims(string claims) =>
-        Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(claims)));
+    private static string HashClaims(string claims)
+    {
+        int length = Encoding.UTF8.GetByteCount(claims);
+        Span<byte> bytes = length <= 512 ? stackalloc byte[length] : new byte[length];
+        Encoding.UTF8.GetBytes(claims, bytes);
+        Span<byte> hash = stackalloc byte[SHA256.HashSizeInBytes];
+        SHA256.HashData(bytes, hash);
+        return Convert.ToHexString(hash);
+    }
 
-    private static string? ReadRequiredClaims(HttpContext http, DomainHttpCacheOptions options)
+    private static string? ReadSingleClaim(ClaimsIdentity identity, string type)
+    {
+        using IEnumerator<Claim> claims = identity.FindAll(type).GetEnumerator();
+        if (!claims.MoveNext())
+            return null;
+        string value = claims.Current.Value;
+        return string.IsNullOrWhiteSpace(value) || claims.MoveNext() ? null : value;
+    }
+
+    private static List<(string Type, string Value)>? ReadRequiredClaims(HttpContext http, DomainHttpCacheOptions options)
     {
         if (!options.VaryOutputCacheByUser || options.VaryByAuthClaimsArray is not { Length: > 0 } types
-            || http.User.Identity is not System.Security.Claims.ClaimsIdentity { IsAuthenticated: true } identity)
+            || http.User.Identity is not ClaimsIdentity { IsAuthenticated: true } identity)
         {
             return null;
         }
@@ -115,15 +166,12 @@ public static class DomainAuthEvaluator
             if (string.IsNullOrWhiteSpace(type))
                 return null;
             string name = type.Trim();
-            using IEnumerator<System.Security.Claims.Claim> claims = identity.FindAll(name).GetEnumerator();
-            if (!claims.MoveNext())
-                return null;
-            string value = claims.Current.Value;
-            if (string.IsNullOrWhiteSpace(value) || claims.MoveNext())
+            string? value = ReadSingleClaim(identity, name);
+            if (value is null)
                 return null;
             parts.Add((name, value));
         }
-        return FormatClaims(parts);
+        return parts;
     }
 
     /// <summary>
@@ -137,8 +185,8 @@ public static class DomainAuthEvaluator
 
         if (options.RequireAllAuthClaims)
         {
-            return ReadRequiredClaims(http, options)
-                ?? throw new InvalidOperationException("A complete authenticated cache identity is required.");
+            return FormatClaims(ReadRequiredClaims(http, options)
+                ?? throw new InvalidOperationException("A complete authenticated cache identity is required."));
         }
 
         System.Security.Claims.ClaimsPrincipal? user = http.User;

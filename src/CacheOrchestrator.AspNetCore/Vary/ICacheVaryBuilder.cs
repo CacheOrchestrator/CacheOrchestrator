@@ -20,7 +20,8 @@ public interface ICacheVaryBuilder
     /// Add a named vary value. For Output Cache this becomes a <c>VaryByValues</c> entry;
     /// for Fusion it becomes a hashed key segment. The value must already be non-secret or hashed.
     /// </summary>
-    /// <param name="key">Stable vary key (e.g. <c>auth-user</c>).</param>
+    /// <param name="key">Stable application key such as <c>app-tenant</c>. Strict domains combine
+    /// contributions named <c>auth-user</c> with the required identity.</param>
     /// <param name="value">Non-secret value.</param>
     void AddValue(string key, string value);
 

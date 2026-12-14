@@ -7,6 +7,7 @@ using CacheOrchestrator.Edge.Tags;
 using CacheOrchestrator.DataCache;
 using CacheOrchestrator.DependencyInjection;
 using CacheOrchestrator.Entity;
+using CacheOrchestrator.Identity;
 using CacheOrchestrator.IntegrationTests.Infrastructure;
 using CacheOrchestrator.OutputCache;
 using Microsoft.AspNetCore.Builder;
@@ -17,6 +18,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using System.Collections.Concurrent;
+using System.Security.Claims;
 using System.Text.Json;
 
 namespace CacheOrchestrator.IntegrationTests.Edge;
@@ -279,7 +281,7 @@ public class CloudflareOutputCacheHttpTests
         queue.Jobs.Should().ContainSingle();
     }
 
-    private static WebApplication BuildCatalogApp()
+    private static WebApplication BuildCatalogApp(bool strict = false, bool authenticated = false)
     {
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
         builder.Logging.ClearProviders();
@@ -287,6 +289,9 @@ public class CloudflareOutputCacheHttpTests
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Cache:Namespace"] = "edge-test",
+            ["Cache:Domains:catalog:RequireAllAuthClaims"] = strict.ToString(),
+            ["Cache:Domains:catalog:AuthBypassMode"] = "Never",
+            ["Cache:Domains:catalog:VaryByAuthClaims:0"] = "sub",
             ["Cache:OutputCache:Provider"] = "InMemory",
             ["Cache:DataCacheInstances:default:Provider"] = "InMemory",
             ["Cache:EdgeInstances:edge:Provider"] = "Cloudflare",
@@ -307,8 +312,60 @@ public class CloudflareOutputCacheHttpTests
             edge => edge.AddCloudflare());
         builder.Services.AddSingleton(new RequestCounter());
         WebApplication app = builder.Build();
+        if (authenticated)
+        {
+            app.Use((HttpContext http, RequestDelegate next) =>
+            {
+                http.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", "alice")], "test"));
+                return next(http);
+            });
+        }
         app.UseCacheOrchestrator();
         return app;
+    }
+
+    [Theory]
+    [InlineData("GET", true, true)]
+    [InlineData("HEAD", true, true)]
+    [InlineData("GET", true, false)]
+    [InlineData("POST", true, true)]
+    [InlineData("POST", true, false)]
+    [InlineData("GET", false, true)]
+    [InlineData("POST", false, false)]
+    public async Task UnboundMethod_EnforcesStrictPrivacyOnlyWhenEnabled(string method, bool strict, bool authenticated)
+    {
+        await using WebApplication app = BuildCatalogApp(strict, authenticated);
+        var route = app.MapMethods("/unbound", ["GET", "HEAD", "POST"], (HttpContext http, RequestCounter calls) =>
+        {
+            calls.Increment();
+            http.Response.OnStarting(() =>
+            {
+                http.Response.Headers.CacheControl = "public, max-age=60";
+                return Task.CompletedTask;
+            });
+            return Results.Text("content");
+        }).CacheOutputWithDomain("catalog");
+        if (method != "POST")
+            route.WithCacheIdentity(["POST"], CacheIdentities.Url);
+
+        var token = TestContext.Current.CancellationToken;
+        await app.StartAsync(token);
+        using HttpClient client = app.GetTestClient();
+        for (int i = 0; i < 2; i++)
+        {
+            using var request = new HttpRequestMessage(new HttpMethod(method), "/unbound");
+            using var response = await client.SendAsync(request, token);
+            response.EnsureSuccessStatusCode();
+            response.Headers.CacheControl!.NoStore.Should().Be(strict);
+            response.Headers.CacheControl.Public.Should().Be(!strict);
+            response.Headers.Contains("Cache-Tag").Should().BeFalse();
+            if (strict)
+            {
+                response.Headers.GetValues("Cloudflare-CDN-Cache-Control").Single().Should().Be("no-store");
+                response.Headers.GetValues("X-CacheOrchestrator").Single().Should().Contain("oc=bypass");
+            }
+        }
+        app.Services.GetRequiredService<RequestCounter>().Value.Should().Be(2);
     }
 
     [Theory]

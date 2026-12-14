@@ -67,13 +67,13 @@ public sealed class CacheVaryMaterializer
         if (!options.RequireAllAuthClaims && _contributors.Length == 0 && HasNoVaryMaterial(http, options, surface))
             return EmptyMaterial;
 
-        Builder builder = new(http);
+        Builder builder = new(http, strict: options.RequireAllAuthClaims);
 
         ApplyBuiltIn(http, options, surface, builder);
         ApplyContributors(http, options, surface, builder);
         if (options.RequireAllAuthClaims)
         {
-            builder.AddValue("auth-user", DomainAuthEvaluator.RequiredVaryKey(http, options));
+            builder.AddRequiredIdentity(DomainAuthEvaluator.RequiredVaryKey(http, options));
         }
         return builder.ToMaterial();
     }
@@ -422,6 +422,7 @@ public sealed class CacheVaryMaterializer
             new ReadOnlyDictionary<string, string>(new Dictionary<string, string>(StringComparer.Ordinal));
 
         private readonly HttpContext _http;
+        private readonly bool _strict;
         private List<string>? _headers;
         private HashSet<string>? _headerSet;
         private Dictionary<string, string>? _values;
@@ -431,9 +432,10 @@ public sealed class CacheVaryMaterializer
         public bool ResponseOnly { get; }
         public IReadOnlyList<string> ResponseVaryHeaderNames => (IReadOnlyList<string>?)_responseVary ?? Array.Empty<string>();
 
-        public Builder(HttpContext http, bool responseOnly = false)
+        public Builder(HttpContext http, bool responseOnly = false, bool strict = false)
         {
             _http = http;
+            _strict = strict;
             ResponseOnly = responseOnly;
         }
 
@@ -490,7 +492,21 @@ public sealed class CacheVaryMaterializer
         {
             if (ResponseOnly || string.IsNullOrWhiteSpace(key))
                 return;
-            (_values ??= new Dictionary<string, string>(StringComparer.Ordinal))[key.Trim()] = value ?? string.Empty;
+            key = key.Trim();
+            if (_strict && string.Equals(key, "auth-user", StringComparison.OrdinalIgnoreCase))
+                key = "auth-user";
+            (_values ??= new Dictionary<string, string>(StringComparer.Ordinal))[key] = value ?? string.Empty;
+        }
+
+        public void AddRequiredIdentity(string fingerprint)
+        {
+            // Keep both dimensions in a single unambiguous value, even for an empty contribution.
+            if (_values is not null && _values.TryGetValue("auth-user", out string? extra))
+            {
+                byte[] digest = System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(extra));
+                fingerprint = string.Concat(fingerprint, ":", Convert.ToHexString(digest));
+            }
+            AddValue("auth-user", fingerprint);
         }
 
         public void AddHashedValue(string key, string raw)

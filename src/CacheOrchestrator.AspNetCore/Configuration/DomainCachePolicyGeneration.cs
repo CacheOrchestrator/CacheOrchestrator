@@ -20,7 +20,7 @@ internal static class DomainCachePolicyGeneration
         Add(value, "treatAuthorizationAsAuthSignal", options.TreatAuthorizationAsAuthSignal);
         Add(value, "authVaryIncludeAuthorizationHash", options.AuthVaryIncludeAuthorizationHash);
         if (options.RequireAllAuthClaims)
-            Add(value, "requireAllAuthClaims", true);
+            Add(value, "strictIdentityVersion", 2);
         Add(value, "varyByAuthClaims", options.VaryByAuthClaimsArray);
         Add(value, "varyByAccept", options.VaryByAccept);
         Add(value, "acceptNormalizationList", options.AcceptNormalizationListArray);

@@ -3,6 +3,7 @@ using CacheOrchestrator.DependencyInjection;
 using CacheOrchestrator.Invalidation;
 using CacheOrchestrator.Identity;
 using CacheOrchestrator.OutputCache;
+using CacheOrchestrator.Vary;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Routing;
@@ -300,6 +301,61 @@ public class CacheIdentityHttpTests
         using var missing = await first.GetAsync(path, cancellationToken);
         missing.Headers.GetValues("X-CacheOrchestrator").Single().Should().Contain("oc=bypass").And.Contain("dc=bypass");
         reads.Should().Be(6);
+    }
+
+    private sealed class TenantContributor(string key) : ICacheVaryContributor
+    {
+        public void Contribute(CacheVaryContext context, ICacheVaryBuilder builder) =>
+            builder.AddValue(key, context.HttpContext.Request.Headers["X-Tenant"].ToString());
+    }
+
+    [Theory]
+    [InlineData(true, "auth-user")]
+    [InlineData(false, "auth-user")]
+    [InlineData(true, "Auth-User")]
+    [InlineData(false, "Auth-User")]
+    public async Task StrictClaims_KeepBothContributorAndSubject(bool output, string key)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Logging.ClearProviders();
+        var settings = Base("catalog");
+        settings["Cache:Domains:catalog:OutputCache:Enabled"] = output.ToString();
+        settings["Cache:Domains:catalog:AuthBypassMode"] = "Never";
+        settings["Cache:Domains:catalog:RequireAllAuthClaims"] = "true";
+        settings["Cache:Domains:catalog:VaryByAuthClaims:0"] = "sub";
+        builder.Configuration.AddInMemoryCollection(settings);
+        builder.Services.AddSingleton<ICacheVaryContributor>(new TenantContributor(key));
+        builder.Services.AddCacheOrchestratorAspNetCore(builder.Configuration);
+        builder.Services.AddCacheOrchestratorFusionCache(builder.Configuration);
+        await using var app = builder.Build();
+        app.Use((HttpContext http, RequestDelegate next) =>
+        {
+            var subject = new Claim("sub", http.Request.Headers["X-Subject"].ToString());
+            http.User = new ClaimsPrincipal(new ClaimsIdentity([subject], "test"));
+            return next(http);
+        });
+        app.UseCacheOrchestrator();
+        int calls = 0;
+        app.MapGet("/account", (HttpContext http, IDomainDataCache cache) =>
+            cache.GetOrSetAsync(http, _ => Task.FromResult($"value-{++calls}"), http.RequestAborted))
+            .CacheOutputWithDomain("catalog");
+        await app.StartAsync(token);
+        using var client = app.GetTestClient();
+        async Task<string> ReadAsync(string subject, string tenant)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, "/account");
+            request.Headers.Add("X-Subject", subject);
+            request.Headers.Add("X-Tenant", tenant);
+            using var response = await client.SendAsync(request, token);
+            response.EnsureSuccessStatusCode();
+            return await response.Content.ReadAsStringAsync(token);
+        }
+        Assert.Equal("value-1", await ReadAsync("alice", "one"));
+        Assert.Equal("value-2", await ReadAsync("alice", "two"));
+        Assert.Equal("value-3", await ReadAsync("bob", "two"));
+        Assert.Equal("value-1", await ReadAsync("alice", "one"));
     }
 
     [Theory]

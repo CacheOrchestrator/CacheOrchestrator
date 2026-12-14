@@ -33,6 +33,29 @@ public class DomainAuthEvaluatorTests
     }
 
     [Fact]
+    public void Strict_snapshot_reuses_the_fingerprint_and_keeps_bypass_after_claim_restoration()
+    {
+        var identity = new ClaimsIdentity([new Claim("tenant", "org"), new Claim("sub", "alice")], "test");
+        var http = new DefaultHttpContext { User = new ClaimsPrincipal(identity) };
+        DomainHttpCacheOptions options = new()
+        {
+            AuthBypassMode = AuthBypassMode.Never,
+            RequireAllAuthClaims = true,
+            VaryByAuthClaims = ["tenant", "sub"]
+        };
+        DomainAuthEvaluator.ShouldBypassOutputCache(http, options).Should().BeFalse();
+        string key = DomainAuthEvaluator.RequiredVaryKey(http, options);
+        DomainAuthEvaluator.ShouldBypassDataCache(http, options).Should().BeFalse();
+        DomainAuthEvaluator.RequiredVaryKey(http, options).Should().BeSameAs(key);
+        var duplicate = new Claim("tenant", "org", ClaimValueTypes.String, "issuer", "issuer", identity);
+        identity.AddClaim(duplicate);
+        DomainAuthEvaluator.StrictIdentityChanged(http, options).Should().BeTrue();
+        identity.RemoveClaim(duplicate);
+        DomainAuthEvaluator.ShouldBypassDataCache(http, options).Should().BeTrue();
+        DomainAuthEvaluator.ShouldBypassOutputCache(http, options).Should().BeTrue();
+    }
+
+    [Fact]
     public void Strict_claims_reject_ambiguous_values_and_secondary_identities()
     {
         var identity = new ClaimsIdentity([new Claim("sub", "alice")], "test");

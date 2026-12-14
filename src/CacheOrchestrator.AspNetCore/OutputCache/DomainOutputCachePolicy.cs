@@ -265,18 +265,23 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
         CacheIdentityEndpointMetadata? identityMeta =
             endpoint?.Metadata.GetMetadata<CacheIdentityEndpointMetadata>();
         CacheIdentityBinding? identityBinding = null;
-        if (identityMeta is null)
-        {
-            if (!HttpMethods.IsGet(http.Request.Method) && !HttpMethods.IsHead(http.Request.Method))
-                return;
-        }
-        else
-        {
-            if (!identityMeta.IsResolved)
-                CacheIdentityEndpointResolver.EnsureResolved(endpoint!, http.RequestServices);
+        if (identityMeta is { IsResolved: false })
+            CacheIdentityEndpointResolver.EnsureResolved(endpoint!, http.RequestServices);
 
-            if (!identityMeta.TryGetBinding(http.Request.Method, out identityBinding))
-                return;
+        bool eligibleMethod = identityMeta is null
+            ? HttpMethods.IsGet(http.Request.Method) || HttpMethods.IsHead(http.Request.Method)
+            : identityMeta.TryGetBinding(http.Request.Method, out identityBinding);
+        if (!eligibleMethod)
+        {
+            // Method bindings decide OC eligibility. Strict response privacy applies to every method.
+            if (opts.RequireAllAuthClaims)
+            {
+                context.AllowCacheLookup = false;
+                context.AllowCacheStorage = false;
+                HttpHelper.ApplyNoCache(http.Response);
+                RegisterResponseHeaders(http, opts, OutputCacheResult.Bypass, forceClient: ClientCacheClass.NoStore);
+            }
+            return;
         }
 
         // Always respect request Cache-Control: no-store (HTTP semantics; token match, not substring).
