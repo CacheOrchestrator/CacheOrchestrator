@@ -400,8 +400,20 @@ public static class MetricsPanelCatalog
             increase = $"round({increase})";
 
         string last = $"last_over_time({m}[{rw}])";
-        return $"sum by ({by}) (({increase} and (resets({m}[{inclusive}]) > 0)) " +
-            $"or (({last} - {m} offset {rw}) >= 0) or {last})";
+        string baseline = $"{m} offset {rw}";
+        string resets = $"resets({m}[{inclusive}])";
+
+        // Without a baseline, increase() loses the first observation. Add each
+        // pre-reset value to the final one. For a single drop ending below the
+        // peak, the exact pre-reset value is available even on a coarse grid.
+        long seconds = MetricsRange.ParseStepSeconds(rw);
+        string step = MetricsRange.StepForDuration(TimeSpan.FromSeconds(Math.Min(seconds, 31L * 86400)));
+        string peak = $"((max_over_time({m}[{rw}]) > {last}) and ({resets} == 1))";
+        string drops = $"sum_over_time(({m} offset {step} > {m})[{rw}:{step}])";
+        string newSeries = $"(({last} + ({peak} or {drops})) unless {baseline})";
+
+        return $"sum by ({by}) ({newSeries} or ({increase} and ({resets} > 0)) " +
+            $"or (({last} - {baseline}) >= 0) or {last})";
     }
 
     /// <summary>Only allow safe label fragments (alnum, underscore, hyphen, dot).</summary>

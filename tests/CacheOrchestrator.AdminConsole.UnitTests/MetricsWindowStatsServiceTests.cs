@@ -34,7 +34,7 @@ public class MetricsWindowStatsServiceTests
             Probe = new MetricsProbeResult { Succeeded = true, LatencyMs = 1 },
             InstantHandler = promQl =>
             {
-                if (promQl.Contains("max_over_time", StringComparison.Ordinal))
+                if (promQl.StartsWith("max_over_time(", StringComparison.Ordinal))
                     return [];
 
                 // Domain tables roll up from per-instance series.
@@ -175,7 +175,7 @@ public class MetricsWindowStatsServiceTests
             Probe = new MetricsProbeResult { Succeeded = true },
             InstantHandler = query =>
             {
-                if (!query.Contains("sum by (domain,") || query.Contains("max_over_time"))
+                if (!query.Contains("sum by (domain,") || query.StartsWith("max_over_time(", StringComparison.Ordinal))
                     return [];
                 PrometheusInstantSample Row(string domain, int n, string result, string source = "") =>
                     Sample(n, ("domain", domain), ("instance_id", "a"), ("result", result), ("served_by", source));
