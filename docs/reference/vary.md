@@ -35,7 +35,7 @@ All under `Cache:Domains:{name}:` (and `DomainDefaults`).
 
 The layer-specific dimensions live in their nested sections: `DataCache.VaryOnEncoding`, `DataCache.VaryOnPublicAddress`, `OutputCache.EncodingNormalizationList`, and `OutputCache.VaryByHost`.
 
-Configured cookie and sensitive header dimensions force client `no-store` and Edge bypass on every variant, including missing values. Declaring a sensitive header via `AddHeader` also blocks downstream storage. Declare it unconditionally. These dimensions still partition server caches.
+Configured cookie and sensitive header dimensions force client `no-store` and Edge bypass on every variant, including missing values. Declaring a sensitive header via `AddHeader` also blocks downstream storage. Declare it unconditionally. These dimensions still partition server caches. Both Output Cache and Data Cache hash sensitive header values with their original order and boundaries. A single value containing a comma differs from two separate values.
 
 For raw, non-sensitive headers used in cache keys, Output Cache preserves the order and boundaries of the values received by ASP.NET Core. Two separate `X-Sort` values `name` and `date` select a different entry from the reverse order or a single `name,date` value. The handler sees the original order and the response still advertises `Vary: X-Sort` when enabled.
 

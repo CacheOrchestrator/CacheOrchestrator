@@ -240,6 +240,46 @@ public class CloudflareOutputCacheHttpTests
         await Check(null, mode == "client-only" ? 5 : 1, "hit");
     }
 
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task SensitiveHeader_PreservesBoundariesAndOrder(bool output, bool splitFirst)
+    {
+        await using var app = BuildCatalogApp(configure: config =>
+        {
+            config["Cache:Domains:catalog:OutputCache:Enabled"] = output.ToString();
+            config["Cache:Domains:catalog:VaryByHeaders:0"] = "X-Api-Key";
+        });
+        int calls = 0;
+        app.MapGet("/appearance", (HttpContext http, IDomainDataCache cache) =>
+            cache.GetOrSetAsync(http, _ => Task.FromResult(
+                string.Join("|", http.Request.Headers["X-Api-Key"].ToArray()) + "-" + ++calls), http.RequestAborted))
+            .CacheOutputWithDomain("catalog");
+        var token = TestContext.Current.CancellationToken;
+        await app.StartAsync(token);
+        using var client = app.GetTestClient();
+        string[][] variants = [["dark", "light"], ["dark,light"], ["light", "dark"], ["dark", "", "light"]];
+        if (!splitFirst)
+            (variants[0], variants[1]) = (variants[1], variants[0]);
+        for (int pass = 0; pass < 2; pass++)
+        {
+            for (int i = 0; i < variants.Length; i++)
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Get, "/appearance");
+                request.Headers.Add("X-Api-Key", variants[i]);
+                using var response = await client.SendAsync(request, token);
+                Assert.Equal(string.Join("|", variants[i]) + "-" + (i + 1), await response.Content.ReadAsStringAsync(token));
+                string diag = response.Headers.GetValues("X-CacheOrchestrator").Single();
+                Assert.Contains((output ? "oc=" : "dc=") + (pass == 0 ? "miss" : "hit"), diag);
+                Assert.True(response.Headers.CacheControl?.NoStore);
+                Assert.Equal("no-store", response.Headers.GetValues("Cloudflare-CDN-Cache-Control").Single());
+            }
+        }
+        Assert.Equal(variants.Length, calls);
+    }
+
     [Fact]
     public async Task ConfigurationReload_VersionAndDisable_QueueDomainPurges()
     {

@@ -456,7 +456,12 @@ public sealed class CacheVaryMaterializer
                 StringValues raw = _http.Request.Headers[headerName];
                 if (raw.Count == 0)
                     return;
-                AddBuiltInHash("hdr:" + headerName, raw.ToString());
+                // Separate both forms from legacy comma-joined hashes, even for one value.
+                // Repeated query parameters preserve ordering, empty values and delimiters.
+                string hash = raw.Count == 1
+                    ? "h:1:" + HashSegment(raw[0] ?? string.Empty)
+                    : "h:n:" + HashSegment(QueryString.Create([new KeyValuePair<string, StringValues>("v", raw)]).ToString());
+                SetValue("hdr:" + headerName, hash);
                 return;
             }
             if (ResponseOnly)
