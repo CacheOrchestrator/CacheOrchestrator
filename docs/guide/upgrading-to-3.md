@@ -11,6 +11,12 @@
 
 Upgrade readers and invalidators together. Data Cache uses the new `co31:` prefix and Output Cache changes its policy generation. Both start cold and skip old entries, including entries with incomplete dependency tags. Existing method signatures remain available, including the scalar generic overload selected by older binaries for arrays and lists.
 
+Budget for higher factory and database load while the new generation warms. URL-shaped data keys now include `PathBase`, even with public-address variation disabled. Check both the root URL and each mount. Before routing requests back to an older generation, invalidate its affected domains or use a fresh namespace and purge old Edge copies.
+
+Header tokens in domain templates now add the selector to response `Vary`. Sensitive selectors and templates with response variation disabled use `no-store`. Header-selected domains disable shared Edge reuse. An unresolved template keeps `no-store` through response startup.
+
+Check that each HttpBus origin receives JSON acknowledgements from the configured apply endpoint. A success status with an empty body or a fallback page now reports incomplete delivery. If Console cannot verify membership or distribution, check the per-target results and effective version before retrying.
+
 Use lowercase hex for binary IDs. Supply timestamps in the [same format as typed IDs](../reference/entity-footprint.md#typed-ids) when passing strings. During a rolling upgrade, older processes can still serve old entries and miss targeted invalidations. Drain those processes or isolate traffic and use domain-wide invalidation during the transition. Purge affected Edge domains after draining old writers and before allowing reuse. Account for old entries on rollback too.
 
 Domains with `VaryByCookies` or sensitive `VaryByHeaders` and methods with custom named identity contracts now send `Cache-Control: no-store` and disable Edge reuse, even if a cookie or header is missing or a contract returns material. Server caching remains available. The built-in revision contract retains the configured client policy. Changing cookie variation queues a domain purge on Edge reload. A deployment alone cannot recall old public responses. Purge Edge after draining older hosts and allow previous browser lifetimes to expire or change the URL before serving sensitive variants.

@@ -5,6 +5,7 @@ using CacheOrchestrator.Identity;
 using CacheOrchestrator.Invalidation;
 using CacheOrchestrator.OutputCache;
 using CacheOrchestrator.Sample.Data;
+using CacheOrchestrator.Sample.Identity;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.Extensions.Primitives;
 using System.Diagnostics;
@@ -74,29 +75,22 @@ public static class DemoEndpoints
         app.MapPost("/api/demo/search", async (HttpContext http, IDomainDataCache cache) =>
         {
             var sw = Stopwatch.StartNew();
-            var data = await cache.GetOrSetAsync(http, async ct =>
-            {
-                await Task.Delay(delayMs, ct);
-                using StreamReader reader = new(http.Request.Body);
-                string raw = await reader.ReadToEndAsync(ct);
-                using var doc = JsonDocument.Parse(string.IsNullOrWhiteSpace(raw) ? "{}" : raw);
-                JsonElement root = doc.RootElement;
-                string q = root.TryGetProperty("q", out JsonElement qEl) ? qEl.GetString() ?? "" : "";
-                string sort = root.TryGetProperty("sort", out JsonElement sEl) ? sEl.GetString() ?? "relevance" : "relevance";
-                int page = root.TryGetProperty("page", out JsonElement pEl) && pEl.TryGetInt32(out int p) ? p : 1;
-                string? uiHint = root.TryGetProperty("uiHint", out JsonElement uEl) ? uEl.GetString() : null;
+            var search = await ProductSearchIdentityContract.ReadAsync(http.Request, http.RequestAborted);
+            if (search is null)
+                return Results.BadRequest();
 
+            var data = await cache.GetOrSetAsync(http, async cancellationToken =>
+            {
+                await Task.Delay(delayMs, cancellationToken);
                 return new
                 {
                     domain,
-                    q,
-                    sort,
-                    page,
-                    uiHint,
-                    note = "Identity is q+sort+page (normalized). uiHint is echoed but ignored by the contract.",
-                    generatedAt = DateTimeOffset.UtcNow,
+                    q = search.Q,
+                    sort = search.Sort,
+                    page = search.Page,
+                    generatedAt = DateTimeOffset.UtcNow
                 };
-            });
+            }, http.RequestAborted);
             sw.Stop();
             http.Response.Headers["X-Demo-Elapsed-Ms"] = sw.ElapsedMilliseconds.ToString();
             return Results.Json(data);
@@ -271,6 +265,8 @@ public static class DemoEndpoints
             string id,
             ICacheOrchestratorInvalidator inv) =>
         {
+            if (DomainName.Normalize(domain) == "product-crud" && DomainName.NormalizeEntityKind(entityKind) == "products")
+                id = ProductCache.CanonicalId(id);
             CacheInvalidationResult result = await inv.InvalidateEntityAsync(domain, entityKind, id);
             return Results.Ok(new
             {
@@ -306,7 +302,8 @@ public static class DemoEndpoints
             });
 
             return product is null ? Results.NotFound() : Results.Json(product);
-        }).CacheOutputWithDomain("product-crud", resourceRouteKey: "id", entityKind: "products");
+        }).WithMetadata(new ProductCache.SqliteIdentity())
+          .CacheOutputWithDomain("product-crud", resourceRouteKey: "id", entityKind: "products");
 
         app.MapPut("/api/crud/products/{id}", async (
             string id,
@@ -328,9 +325,9 @@ public static class DemoEndpoints
                 updated.UpdatedAt,
                 cancellationToken).ConfigureAwait(false);
 
-            // Same Version — only this entity is purged from OC + FC.
-            await inv.InvalidateEntityAsync("product-crud", "products", id, cancellationToken)
-                .ConfigureAwait(false);
+            if (!await ProductCache.InvalidateAsync(inv, id, app.Logger).ConfigureAwait(false))
+                return ProductCache.Incomplete();
+
             return Results.Json(new
             {
                 saved = true,

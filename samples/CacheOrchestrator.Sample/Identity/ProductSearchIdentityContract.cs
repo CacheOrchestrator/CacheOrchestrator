@@ -23,7 +23,22 @@ public sealed class ProductSearchIdentityContract : ICacheIdentityContract
         CacheIdentityContext context,
         CancellationToken cancellationToken)
     {
-        HttpRequest request = context.HttpContext.Request;
+        Search? search = await ReadAsync(context.HttpContext.Request, cancellationToken).ConfigureAwait(false);
+        if (search is null || search.Q.Length == 0)
+            return null;
+
+        return new CacheIdentityMaterial(
+        [
+            new("q", search.Q),
+            new("sort", search.Sort),
+            new("page", search.Page.ToString(CultureInfo.InvariantCulture)),
+        ]);
+    }
+
+    internal sealed record Search(string Q, string Sort, int Page);
+
+    internal static async ValueTask<Search?> ReadAsync(HttpRequest request, CancellationToken cancellationToken)
+    {
         request.EnableBuffering();
 
         SearchBody? body;
@@ -43,19 +58,12 @@ public sealed class ProductSearchIdentityContract : ICacheIdentityContract
                 request.Body.Position = 0;
         }
 
-        string? q = body?.Q;
-        if (string.IsNullOrWhiteSpace(q))
+        if (body is null)
             return null;
-
-        string sort = string.IsNullOrWhiteSpace(body?.Sort) ? "relevance" : body.Sort;
-        int page = body?.Page is > 0 ? body.Page.Value : 1;
-
-        return new CacheIdentityMaterial(
-        [
-            new("q", q.Trim().ToLowerInvariant()),
-            new("sort", sort.Trim().ToLowerInvariant()),
-            new("page", page.ToString(CultureInfo.InvariantCulture)),
-        ]);
+        return new Search(
+            body.Q?.Trim().ToLowerInvariant() ?? string.Empty,
+            string.IsNullOrWhiteSpace(body.Sort) ? "relevance" : body.Sort.Trim().ToLowerInvariant(),
+            body.Page is > 0 ? body.Page.Value : 1);
     }
 
     private sealed class SearchBody
@@ -68,8 +76,5 @@ public sealed class ProductSearchIdentityContract : ICacheIdentityContract
 
         [JsonPropertyName("page")]
         public int? Page { get; set; }
-
-        [JsonPropertyName("uiHint")]
-        public string? UiHint { get; set; }
     }
 }

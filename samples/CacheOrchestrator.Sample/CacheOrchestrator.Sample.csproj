@@ -26,4 +26,8 @@
 		<PackageReference Include="OpenTelemetry.Extensions.Hosting" Version="1.15.3" />
 	</ItemGroup>
 
+	<ItemGroup>
+		<InternalsVisibleTo Include="CacheOrchestrator.IntegrationTests" />
+	</ItemGroup>
+
 </Project>

@@ -113,7 +113,7 @@ In an Edge-enabled deployment such as Lab 06, these POST requests are still cach
 | Control | Role |
 |---------|------|
 | `q`, `sort`, `page` | Part of cache identity (normalized by the contract) |
-| `uiHint` | Sent in the JSON body but **ignored** by identity — changing it alone should still HIT |
+| `uiHint` | Excluded from both the identity and the cached response. Changing it alone should still HIT. |
 | **Search once / twice** | `POST /api/demo/search` + `GetOrSetAsync` |
 | **Create (no identity)** | `POST /api/demo/products` — same domain `product-search`, **no** identity binding → not Output Cached |
 
@@ -150,3 +150,7 @@ Minimal sample has a simpler content-hash demo: `POST /echo` in [CacheOrchestrat
 ## Revision-aware reads
 
 Read `GET /api/revisioned-products/42` twice, update the row through the usual `PUT /api/products/42`, then repeat the GET. The revisioned route uses its own domain and detects the new snapshot even without an eviction of that domain. For demonstration, the resolver reads the entire row, hashes it and shares the row with the handler. A production resolver should use a cheaper authoritative revision. See [concurrent reads](../../docs/reference/invalidation.md#isolating-concurrent-entity-reads).
+
+### Shared product rows
+
+The integer and CRUD examples share SQLite rows but cache separate projections. Both writes invalidate both entity tags for a canonical integer ID. A text ID such as `042` is a distinct SQLite row. The CRUD route uses SQLite NOCASE rules for cache identity and manual eviction, folding only ASCII letters. If either purge fails after a save, the response reports HTTP 503 with `saved=true`. Invalidate the affected domains before reading again. Previously issued browser responses remain valid until their own TTL expires.

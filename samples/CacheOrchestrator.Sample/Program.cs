@@ -87,6 +87,8 @@ app.Use(async (http, next) =>
     await next(http);
 });
 
+app.UseRouting();
+app.UseProductIdentity();
 app.UseCacheOrchestrator();
 
 app.MapCacheOrchestratorAdmin(); // no-op unless Cache:Admin:Enabled
