@@ -146,6 +146,13 @@ internal sealed class HttpClusterCommandBus : IClusterCommandBus
 
             if (response.IsSuccessStatusCode)
             {
+                Receipt? receipt = await response.Content.ReadFromJsonAsync<Receipt>(JsonOptions, linked.Token)
+                    .ConfigureAwait(false);
+                if (receipt is null || !receipt.Confirms(command))
+                {
+                    CacheOrchestratorMetrics.RecordClusterPublishFailure("invalid_receipt");
+                    return new ClusterPeerPublishOutcome { PeerId = peer.Id, Succeeded = false, Error = "Invalid cluster acknowledgement." };
+                }
                 return new ClusterPeerPublishOutcome { PeerId = peer.Id, Succeeded = true };
             }
 
@@ -186,6 +193,26 @@ internal sealed class HttpClusterCommandBus : IClusterCommandBus
         finally
         {
             gate.Release();
+        }
+    }
+
+    private sealed record Receipt(
+        string? Status, bool? Applied, bool? Succeeded, string? Reason, Guid? CommandId, string? CommandType)
+    {
+        public bool Confirms(ClusterCommand command)
+        {
+            if ((CommandId.HasValue && CommandId != command.CommandId)
+                || (CommandType is not null && CommandType != command.GetType().Name))
+            {
+                return false;
+            }
+
+            return (Status, Applied, Succeeded) switch
+            {
+                ("Applied", true, true) or ("AlreadyApplied", false, true) => true,
+                (null, false, null) => Reason == "origin-is-self",
+                _ => false
+            };
         }
     }
 

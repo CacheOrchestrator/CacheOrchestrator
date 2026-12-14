@@ -362,14 +362,63 @@ public class HttpClusterCommandBusTests
             throw new HttpRequestException("boom");
     }
 
-    private sealed class RecordingHandler(List<HttpRequestMessage> seen, HttpStatusCode status) : HttpMessageHandler
+    private sealed class RecordingHandler(List<HttpRequestMessage> seen, HttpStatusCode status,
+        string body = """{"status":"Applied","applied":true,"succeeded":true}""") : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request,
             CancellationToken cancellationToken)
         {
             seen.Add(request);
-            return Task.FromResult(new HttpResponseMessage(status));
+            return Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent(body) });
+        }
+    }
+
+    [Theory]
+    [InlineData("", false)]
+    [InlineData("<html>fallback</html>", false)]
+    [InlineData("{}", false)]
+    [InlineData("null", false)]
+    [InlineData("""{"status":"Failed","applied":false,"succeeded":false}""", false)]
+    [InlineData("""{"status":"Applied","applied":false,"succeeded":true}""", false)]
+    [InlineData("""{"status":"Applied","applied":true,"succeeded":true,"commandId":"00000000-0000-0000-0000-000000000000"}""", false)]
+    [InlineData("""{"status":"Applied","applied":true,"succeeded":true,"commandType":"Other"}""", false)]
+    [InlineData("""{"status":"AlreadyApplied","applied":false,"succeeded":true}""", true)]
+    [InlineData("""{"applied":false,"reason":"origin-is-self"}""", true)]
+    public async Task PublishAsync_RequiresAcknowledgement(string body, bool expected)
+    {
+        IClusterMembership membership = Substitute.For<IClusterMembership>();
+        membership.GetPeersAsync(Arg.Any<CancellationToken>()).Returns(
+            [new ClusterPeer("b", new Uri("http://127.0.0.1:5002"))]);
+        var bus = CreateBus(membership, "a", true, new RecordingHandler([],
+            body.Length == 0 ? HttpStatusCode.NoContent : HttpStatusCode.OK, body));
+        var result = await bus.PublishAsync(CreateCommand("a"), TestContext.Current.CancellationToken);
+        result.AllSucceeded.Should().Be(expected);
+    }
+
+    [Fact]
+    public async Task PublishAsync_IncompleteBodyHonorsPeerTimeout()
+    {
+        IClusterMembership membership = Substitute.For<IClusterMembership>();
+        membership.GetPeersAsync(Arg.Any<CancellationToken>()).Returns(
+            [new ClusterPeer("b", new Uri("http://127.0.0.1:5002"))]);
+        var bus = CreateBus(membership, "a", true, new IncompleteHandler());
+        var result = await bus.PublishAsync(CreateCommand("a"), TestContext.Current.CancellationToken);
+        result.Peers.Single().Error.Should().Contain("Timed out");
+    }
+
+    private sealed class IncompleteHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new StalledStream()) });
+    }
+
+    private sealed class StalledStream : MemoryStream
+    {
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(10), cancellationToken);
+            return 0;
         }
     }
 }
