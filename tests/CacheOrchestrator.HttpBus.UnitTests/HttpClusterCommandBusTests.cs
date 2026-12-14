@@ -394,6 +394,12 @@ public class HttpClusterCommandBusTests
     [InlineData("""{"status":"Applied","applied":true,"succeeded":true,"invalidation":{"parts":[{"isSkipped":true}]}}""", false)]
     [InlineData("""{"status":"AlreadyApplied","succeeded":true,"reason":"already-applied"}""", true)]
     [InlineData("""{"reason":"origin-is-self"}""", true)]
+    [InlineData("""{"status":"Applied","applied":true,"succeeded":false,"Succeeded":true}""", false)]
+    [InlineData("""{"status":"Applied","applied":true,"Succeeded":true,"succeeded":false}""", false)]
+    [InlineData("""{"status":"Failed","Status":"Applied","applied":true,"succeeded":true}""", false)]
+    [InlineData("""{"status":"Applied","applied":true,"succeeded":true,"invalidation":{"succeeded":false,"succeeded":true}}""", false)]
+    [InlineData("""{"status":"Applied","applied":true,"succeeded":true,"invalidation":{"parts":[{"isSkipped":true,"IsSkipped":false}]}}""", false)]
+    [InlineData("""{"Status":"Applied","Applied":true,"Succeeded":true,"Invalidation":{"Succeeded":true,"Parts":[{"Succeeded":true},{"Succeeded":true}]}}""", true)]
     public async Task PublishAsync_RequiresAcknowledgement(string body, bool expected)
     {
         IClusterMembership membership = Substitute.For<IClusterMembership>();

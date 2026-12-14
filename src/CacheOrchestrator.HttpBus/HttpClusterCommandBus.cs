@@ -153,8 +153,9 @@ internal sealed class HttpClusterCommandBus : IClusterCommandBus
 
             if (response.IsSuccessStatusCode)
             {
-                Receipt? receipt = await response.Content.ReadFromJsonAsync<Receipt>(JsonOptions, linked.Token)
+                JsonElement payload = await response.Content.ReadFromJsonAsync<JsonElement>(JsonOptions, linked.Token)
                     .ConfigureAwait(false);
+                Receipt? receipt = HasUniqueProperties(payload) ? payload.Deserialize<Receipt>(JsonOptions) : null;
                 if (receipt is null || !receipt.Confirms(command))
                 {
                     CacheOrchestratorMetrics.RecordClusterPublishFailure("invalid_receipt");
@@ -201,6 +202,23 @@ internal sealed class HttpClusterCommandBus : IClusterCommandBus
         {
             gate.Release();
         }
+    }
+
+    // Check before case-insensitive binding can overwrite a negative acknowledgement.
+    private static bool HasUniqueProperties(JsonElement element)
+    {
+        if (element.ValueKind == JsonValueKind.Array)
+            return element.EnumerateArray().All(HasUniqueProperties);
+        if (element.ValueKind != JsonValueKind.Object)
+            return true;
+
+        HashSet<string> names = new(StringComparer.OrdinalIgnoreCase);
+        foreach (JsonProperty property in element.EnumerateObject())
+        {
+            if (!names.Add(property.Name) || !HasUniqueProperties(property.Value))
+                return false;
+        }
+        return true;
     }
 
     private sealed record InvalidationReceipt(
