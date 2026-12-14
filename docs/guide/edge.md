@@ -105,9 +105,9 @@ Canonical IDs are never written directly. The stable `coe1-...` projection hashe
 
 Edge storage is limited to `GET` and `HEAD`. `CacheIdentity` can opt a read-only `POST` into ASP.NET Core Output Cache, but it does not make that response edge-cacheable; POST and all other methods receive provider-specific bypass metadata and no edge tags.
 
-Authenticated/private/no-store responses, responses with `Set-Cookie` or `Authorization`, and non-cacheable status codes also receive provider-specific edge bypass metadata and no tags. If the complete tag set would exceed the provider header limit, edge storage is disabled for that response. Partial or domain-only tagging would make later entity invalidation incomplete, so the implementation fails closed instead.
+Private and no-store responses, responses with `Set-Cookie` or `Authorization`, and non-cacheable status codes receive provider-specific bypass metadata and no tags. By default an authentication signal also prevents sharing, even with server caching enabled. [Endpoint restrictions](../reference/output-cache.md) cover immediate revalidation and unsupported `Vary` fields. If the complete tag set would exceed the provider header limit, edge storage is disabled for that response.
 
-CacheOrchestrator stores internal staged footprint metadata with an Output Cache entry. On a hit it removes that internal header before sending the response and regenerates the provider headers from the original complete tag set, rather than rebuilding a smaller footprint from endpoint metadata alone.
+CacheOrchestrator stores the original route identity together with related entity tags, including when a handler switches to a related entity before the first Data Cache read. On a hit it removes the internal staging header and regenerates the provider headers from the stored tag set. Response tags belong to the endpoint domain. If a dependency lives in a different domain, invalidate the dependent response in its own domain too.
 
 ## Invalidation and delivery
 

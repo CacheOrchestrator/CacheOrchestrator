@@ -304,7 +304,7 @@ Same JSON object as portable `DataCache`; bound by `CacheOrchestrator.AspNetCore
 | `TtlMinSeconds` | `60` | Floor max-age near/at update and during hold; also the enabled Edge fresh-TTL floor, clamped to the Edge maximum; `0` is valid and the value is ignored when `TtlSeconds` is `0` |
 | `ScheduledUpdateUtc` | null | Planned cutover; linear ramp of client and enabled Edge fresh TTLs toward min; changes normally apply to subsequent responses; moving the schedule earlier with `ApplyImmediately` also purges Edge |
 | `MustRevalidateNearUpdate` | false | Append `must-revalidate` at min floor |
-| `ForcePrivateWhenAuthenticated` | true | Force client Private for signed-in Identity + Public |
+| `ForcePrivateWhenAuthenticated` | true | Force a public response private for a signed-in identity or an `Authorization` header when `TreatAuthorizationAsAuthSignal` is enabled. |
 
 See **[Client Cache Schedule](../guide/client-cache-schedule.md)** for phases, formula, and operational playbook.
 

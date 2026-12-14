@@ -496,6 +496,36 @@ public class OutputCacheHttpLifecycleTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task EndpointVary_ContributorPartitionsBothServerCaches(bool output)
+    {
+        int calls = 0;
+        var config = BaseConfig("catalog", d => d["Cache:Domains:catalog:OutputCache:Enabled"] = output.ToString());
+        var (client, app) = await StartAsync(config, a =>
+        {
+            a.MapGet("/view", (HttpContext http, IDomainDataCache cache) =>
+            {
+                http.Response.Headers.Vary = "X-View";
+                return cache.GetOrSetAsync(http, _ => Task.FromResult($"response-{++calls}"));
+            }).CacheOutputWithDomain("catalog");
+        }, varyContributor: new TestHeaderContributor());
+        await using var host = app;
+        using var httpClient = client;
+        foreach (int view in new[] { 1, 2, 1, 2 })
+        {
+            var (response, diagnostic, body) = await GetAsync(client, "/view", new() { ["X-View"] = $"view-{view}" });
+            using (response)
+            {
+                body.Should().Be($"response-{view}");
+                if (calls == 2 && view == 1)
+                    diagnostic.Should().Contain(output ? "oc=hit" : "dc=hit");
+            }
+        }
+        calls.Should().Be(2);
+    }
+
+    [Theory]
     [InlineData(true, true)]
     [InlineData(true, false)]
     [InlineData(false, true)]

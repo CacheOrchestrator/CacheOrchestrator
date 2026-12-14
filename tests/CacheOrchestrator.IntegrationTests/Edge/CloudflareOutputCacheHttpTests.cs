@@ -4,10 +4,12 @@ using CacheOrchestrator.Edge.Cloudflare;
 using CacheOrchestrator.Edge.DependencyInjection;
 using CacheOrchestrator.Edge.Invalidation;
 using CacheOrchestrator.Edge.Tags;
+using CacheOrchestrator.Edge.Varnish;
 using CacheOrchestrator.DataCache;
 using CacheOrchestrator.DependencyInjection;
 using CacheOrchestrator.Entity;
 using CacheOrchestrator.Identity;
+using CacheOrchestrator.Invalidation;
 using CacheOrchestrator.IntegrationTests.Infrastructure;
 using CacheOrchestrator.OutputCache;
 using Microsoft.AspNetCore.Builder;
@@ -281,7 +283,8 @@ public class CloudflareOutputCacheHttpTests
         queue.Jobs.Should().ContainSingle();
     }
 
-    private static WebApplication BuildCatalogApp(bool strict = false, bool authenticated = false)
+    private static WebApplication BuildCatalogApp(bool strict = false, bool authenticated = false,
+        Action<ConfigurationManager>? configure = null, IEdgeInvalidationQueue? queue = null)
     {
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
         builder.Logging.ClearProviders();
@@ -306,10 +309,13 @@ public class CloudflareOutputCacheHttpTests
             ["Cache:Domains:catalog:Edge:Instance"] = "edge",
             ["Cache:Domains:catalog:Edge:TtlSeconds"] = "600"
         });
+        configure?.Invoke(builder.Configuration);
+        if (queue is not null)
+            builder.Services.AddSingleton(queue);
         builder.Services.AddCacheOrchestrator(builder.Configuration);
         builder.Services.AddCacheOrchestratorEdge(
             builder.Configuration,
-            edge => edge.AddCloudflare());
+            edge => edge.AddCloudflare().AddVarnish());
         builder.Services.AddSingleton(new RequestCounter());
         WebApplication app = builder.Build();
         if (authenticated)
@@ -369,6 +375,101 @@ public class CloudflareOutputCacheHttpTests
     }
 
     [Theory]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true, true)]
+    [InlineData(false, true, true)]
+    [InlineData(true, false, true)]
+    public async Task AuthorizationSignal_ProtectsClientAndEdgeUnlessExplicitlyPublic(
+        bool output, bool signal, bool varnish = false)
+    {
+        await using var app = BuildCatalogApp(configure: config =>
+        {
+            config["Cache:Domains:catalog:OutputCache:Enabled"] = output.ToString();
+            config["Cache:Domains:catalog:TreatAuthorizationAsAuthSignal"] = signal.ToString();
+            config["Cache:Domains:catalog:VaryOutputCacheByUser"] = signal.ToString();
+            if (varnish)
+            {
+                config["Cache:EdgeInstances:edge:Provider"] = "Varnish";
+                config["Cache:EdgeInstances:edge:Varnish:PurgeUrl"] = "http://localhost/purge";
+                config["Cache:EdgeInstances:edge:Varnish:ApiKey"] = "test";
+            }
+        });
+        app.MapGet("/authorized", (RequestCounter calls) => calls.Increment()).CacheOutputWithDomain("catalog");
+        var token = TestContext.Current.CancellationToken;
+        await app.StartAsync(token);
+        using var client = app.GetTestClient();
+        foreach (string value in new[] { "one", "two", "one" })
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, "/authorized");
+            request.Headers.Add("Authorization", "Test " + value);
+            using var response = await client.SendAsync(request, token);
+            response.EnsureSuccessStatusCode();
+            response.Headers.CacheControl!.Private.Should().Be(signal);
+            response.Headers.Contains(varnish ? "xkey" : "Cache-Tag").Should().Be(!signal);
+            if (varnish)
+                response.Headers.GetValues("X-CacheOrchestrator-Edge-Cacheable").Single().Should().Be(signal ? "0" : "1");
+            else if (signal)
+                response.Headers.GetValues("Cloudflare-CDN-Cache-Control").Single().Should().Be("no-store");
+        }
+        app.Services.GetRequiredService<RequestCounter>().Value.Should().Be(output ? signal ? 2 : 1 : 3);
+    }
+
+    [Theory]
+    [InlineData("*", false, false)]
+    [InlineData("*", true, true)]
+    [InlineData("x-VIEW", false, true)]
+    [InlineData("x-VIEW", true, false)]
+    [InlineData("x-VIEW", true, true)]
+    [InlineData("x-VIEW", true, true, true)]
+    [InlineData("x-VIEW", false, false, true)]
+    public async Task EndpointVary_OnlyReusesCoveredDimensions(string vary, bool covered, bool late, bool disableEmit = false)
+    {
+        await using var app = BuildCatalogApp(configure: config =>
+        {
+            if (covered)
+                config["Cache:Domains:catalog:VaryByHeaders:0"] = "X-View";
+            config["Cache:Domains:catalog:EmitResponseVary"] = (!disableEmit).ToString();
+        });
+        app.MapGet("/view", (HttpContext http, RequestCounter calls) =>
+        {
+            calls.Increment();
+            Task WriteVary()
+            {
+                http.Response.Headers.Vary = new Microsoft.Extensions.Primitives.StringValues(["Accept, Accept-Encoding", vary]);
+                return Task.CompletedTask;
+            }
+            if (late)
+                http.Response.OnStarting(WriteVary);
+            else
+                _ = WriteVary();
+            return Results.Text(http.Request.Headers["X-View"].FirstOrDefault() ?? "absent");
+        }).CacheOutputWithDomain("catalog");
+        var token = TestContext.Current.CancellationToken;
+        await app.StartAsync(token);
+        using var client = app.GetTestClient();
+        bool edgeEligible = covered && vary != "*";
+        foreach (string? value in new[] { "a", "b", null, "a", "b", null })
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, "/view");
+            if (value is not null)
+                request.Headers.Add("X-View", value);
+            using var response = await client.SendAsync(request, token);
+            (await response.Content.ReadAsStringAsync(token)).Should().Be(value ?? "absent");
+            response.Headers.Vary.Should().Contain(name => name.Equals(vary, StringComparison.OrdinalIgnoreCase));
+            response.Headers.Contains("Cache-Tag").Should().Be(edgeEligible);
+            if (!edgeEligible)
+                response.Headers.GetValues("Cloudflare-CDN-Cache-Control").Single().Should().Be("no-store");
+        }
+        app.Services.GetRequiredService<RequestCounter>().Value.Should().Be(edgeEligible && !disableEmit ? 3 : 6);
+    }
+
+    [Theory]
+    [InlineData("no-cache", "no-store", true)]
+    [InlineData("public, no-cache", "no-store", true, true)]
+    [InlineData("public, max-age=0", "no-store", true)]
+    [InlineData("s-maxage=0, max-age=30", "no-store", true, true)]
     [InlineData("private, no-store", "no-store", true)]
     [InlineData("No-Store", "no-store", false)]
     [InlineData("private, max-age=5", "private", true)]
@@ -409,7 +510,7 @@ public class CloudflareOutputCacheHttpTests
                 response.Headers.CacheControl.Private.Should().BeTrue();
             else
                 response.Headers.CacheControl.NoStore.Should().BeTrue();
-            if (directives.Contains("max-age", StringComparison.Ordinal))
+            if (expected == "private" && directives.Contains("max-age", StringComparison.Ordinal))
                 response.Headers.CacheControl.MaxAge.Should().Be(TimeSpan.FromSeconds(5));
             response.Headers.GetValues("X-CacheOrchestrator").Single().Should()
                 .Contain("client=" + expected).And.Contain("oc=miss");
@@ -417,6 +518,64 @@ public class CloudflareOutputCacheHttpTests
             response.Headers.Contains("Cache-Tag").Should().BeFalse();
         }
         app.Services.GetRequiredService<RequestCounter>().Value.Should().Be(2);
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    [InlineData(true, true, false)]
+    [InlineData(false, false, false)]
+    [InlineData(true, true, true, true)]
+    public async Task EntitySwitch_PreservesRouteAndRelatedEdgeTags(
+        bool detail, bool data, bool output = true, bool changeDomain = false)
+    {
+        var queue = new RecordingEdgeInvalidationQueue();
+        await using var app = BuildCatalogApp(configure: config =>
+        {
+            config["Cache:Domains:catalog:DataCache:Enabled"] = data.ToString();
+            config["Cache:Domains:catalog:OutputCache:Enabled"] = output.ToString();
+            config["Cache:Domains:other:Version"] = "v1";
+        }, queue: queue);
+        var route = app.MapGet("/original/{id}", async (HttpContext http, IDomainDataCache cache, RequestCounter calls) =>
+        {
+            calls.Increment();
+            if (changeDomain)
+                http.RequestServices.GetRequiredService<IRequestDomainCacheOptions>().EnsureDomainOptions(http, "other");
+            cache.SetEntityIdentity(http, "categories", "7");
+            return await cache.GetOrSetEntityAsync<string>(http, _ => Task.FromResult<string?>("category"));
+        });
+        if (detail)
+            route.CacheOutputWithDomain("catalog", "id", "products");
+        else
+            route.CacheOutputWithDomain("catalog", "products");
+        var token = TestContext.Current.CancellationToken;
+        await app.StartAsync(token);
+        using var client = app.GetTestClient();
+        var projector = new EdgeTagProjector();
+        foreach (int id in new[] { 1, 1, 2, 2 })
+        {
+            using var response = await client.GetAsync("/original/" + id, token);
+            response.EnsureSuccessStatusCode();
+            string tags = string.Join(',', response.Headers.GetValues("Cache-Tag"));
+            tags.Should().Contain(projector.Project("edge-test-edge-edge", "entitykind:catalog:products"));
+            if (detail)
+                tags.Should().Contain(projector.Project("edge-test-edge-edge", "entity:catalog:products:" + id));
+            tags.Should().Contain(projector.Project("edge-test-edge-edge", "entity:catalog:categories:7"));
+            response.Headers.Contains("X-CacheOrchestrator-Staged-Tags").Should().BeFalse();
+        }
+        app.Services.GetRequiredService<RequestCounter>().Value.Should().Be(output ? 2 : 4);
+        var invalidator = app.Services.GetRequiredService<ICacheOrchestratorInvalidator>();
+        if (detail)
+        {
+            await invalidator.InvalidateEntityAsync("catalog", "products", 1, token);
+            queue.Jobs.Should().Contain(job => job.Tags.Contains(
+                projector.Project("edge-test-edge-edge", "entity:catalog:products:1")));
+        }
+        await invalidator.InvalidateEntityAsync("catalog", "categories", 7, token);
+        queue.Jobs.Should().Contain(job => job.Tags.Contains(
+            projector.Project("edge-test-edge-edge", "entity:catalog:categories:7")));
     }
 
     [Fact]

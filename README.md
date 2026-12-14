@@ -252,7 +252,9 @@ The library is **modular**. `CacheOrchestrator.Core` provides the foundational p
 
 ## Upgrading from 3.0 to 3.1
 
-Upgrade the packages together and plan for a cold Output Cache. A new key generation keeps responses stored under the earlier policy separate. Explicit endpoint `private` and `no-store` directives now prevent server response storage and shared Edge caching. Drain older hosts and purge affected Edge copies when tightening access. Browser copies retain their original lifetime.
+Upgrade the packages together and plan for a cold Output Cache. A new key generation separates older responses. [Endpoint restrictions](docs/reference/output-cache.md) now prevent unsafe reuse of private responses, responses requiring immediate revalidation and responses with uncovered `Vary` headers. Applications contributing [reserved vary names](docs/reference/vary.md#reserved-vary-names) may also see cold Data Cache reads.
+
+With the default privacy settings, an `Authorization` header keeps responses private even when server caching is explicitly allowed. Drain older hosts and purge affected Edge copies when tightening access. Browser copies retain their original lifetime.
 
 Existing API calls remain valid. Opt in to [integer entity IDs](docs/reference/cache-keys.md), [revision-aware reads](docs/reference/invalidation.md#isolating-concurrent-entity-reads), [required identity claims](docs/reference/vary.md) and [concurrent Edge delivery](docs/guide/edge.md) per use case.
 

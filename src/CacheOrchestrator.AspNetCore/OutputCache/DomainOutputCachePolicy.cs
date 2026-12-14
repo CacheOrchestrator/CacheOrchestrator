@@ -36,7 +36,7 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
     private const string PolicyKey = "cache-policy";
 
     private static readonly object LoggerItemsKey = new();
-    private static readonly object EndpointRestrictionKey = new();
+    private static readonly object EndpointStorageBlockedKey = new();
     private static readonly object OutputOptionsKey = new();
     private static readonly object PendingRestrictionKey = new();
     private readonly Func<HttpContext, string> _domainProvider;
@@ -398,8 +398,6 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
             context.Tags.Add(CacheTags.EntityKind(opts.Domain, entityKind));
         }
 
-        if (http.RequestServices.GetService<ICacheResponseContributor>() is not null)
-            CacheResponseTagStaging.Initialize(http, opts.Domain);
         RegisterResponseHeaders(http, opts, OutputCacheResult.Miss, vary: vary);
     }
 
@@ -419,12 +417,22 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
         return key;
     }
 
-    private static void AppendResponseVary(HttpResponse response, IReadOnlyList<string> headerNames)
+    private static bool ApplyResponseVary(HttpResponse response, IReadOnlyList<string>? headerNames, bool emit)
     {
         StringValues existing = response.Headers.Vary;
         string[] tokens = existing.Count == 0 ? [] : response.Headers.GetCommaSeparatedValues(HeaderNames.Vary);
-        if (tokens.Length > 0 && tokens.Contains("*"))
-            return;
+        // An endpoint can reveal a new dimension after lookup, too late to change the storage key.
+        bool covered = true;
+        foreach (string token in tokens)
+        {
+            if (token == "*")
+                return false;
+            if (headerNames is null || !headerNames.Contains(token, StringComparer.OrdinalIgnoreCase))
+                covered = false;
+        }
+
+        if (!emit || headerNames is not { Count: > 0 })
+            return covered;
 
         for (int i = 0; i < headerNames.Count; i++)
         {
@@ -435,6 +443,7 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
         }
 
         response.Headers.Vary = existing;
+        return covered;
     }
 
     private string? TryResolveEntityKind(HttpContext http)
@@ -558,14 +567,16 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
 
         // A bodyless or buffered response may reach storage before endpoint OnStarting callbacks.
         // Never commit that response based on provisional headers or force the response to start.
-        bool finalized = http.Items.TryGetValue(EndpointRestrictionKey, out object? captured);
-        ClientCacheClass? restriction = finalized ? (ClientCacheClass?)captured : ReadRestriction(http.Response);
-        if (!finalized && restriction is not null)
+        bool finalized = http.Items.TryGetValue(EndpointStorageBlockedKey, out object? blocked);
+        if (!finalized && ReadRestriction(http.Response) is { } restriction)
+        {
             http.Items[PendingRestrictionKey] = restriction;
+            blocked = true;
+        }
 
         if ((registered && !finalized)
             || DomainAuthEvaluator.StrictIdentityChanged(http, opts)
-            || restriction is not null
+            || blocked is true
             || !IsCacheableStatusCode(http.Response.StatusCode, opts.CacheableStatusCodesArray)
             || http.Response.Headers.ContainsKey(HeaderNames.SetCookie)
             || http.Response.Headers.ContainsKey(HeaderNames.Authorization))
@@ -617,10 +628,25 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
     private static ClientCacheClass? ReadRestriction(HttpResponse response)
     {
         StringValues directives = response.Headers.CacheControl;
-        return HttpHelper.ContainsCacheDirective(directives, "no-store")
-            ? ClientCacheClass.NoStore
-            : HttpHelper.ContainsCacheDirective(directives, "private") ? ClientCacheClass.Private : null;
+        if (StringValues.IsNullOrEmpty(directives))
+            return null;
+        if (HttpHelper.ContainsCacheDirective(directives, "no-store"))
+            return ClientCacheClass.NoStore;
+        if (HttpHelper.ContainsCacheDirective(directives, "private"))
+            return ClientCacheClass.Private;
+
+        // OC cannot revalidate a stored response with the endpoint before serving it.
+        if (!CacheControlHeaderValue.TryParse(directives.ToString(), out CacheControlHeaderValue? policy)
+            || policy.NoCache || policy.MaxAge == TimeSpan.Zero || policy.SharedMaxAge == TimeSpan.Zero)
+        {
+            return ClientCacheClass.NoStore;
+        }
+        return null;
     }
+
+    private static bool ShouldForcePrivate(HttpContext http, DomainHttpCacheOptions options) =>
+        options.ClientForcePrivateWhenAuthenticated && options.ClientCacheability == ClientCacheability.Public
+        && DomainAuthEvaluator.HasAuthSignal(http, options);
 
     private static void RegisterResponseHeaders(
         HttpContext http,
@@ -629,13 +655,17 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
         ClientCacheClass? forceClient = null,
         CacheVaryMaterial? vary = null)
     {
-        IReadOnlyList<string>? varyNames = null;
-        if (opts.EmitResponseVary && forceClient is null)
+        if (forceClient is null && http.RequestServices.GetService<ICacheResponseContributor>() is not null)
+            CacheResponseTagStaging.Initialize(http, opts.Domain);
+        IReadOnlyList<string>? varyNames = vary?.ResponseVaryHeaderNames;
+        if (opts.EmitResponseVary && forceClient is null && varyNames is null)
         {
             // Responses can still be cached downstream when OC is off or identity resolution bypasses it.
-            varyNames = vary?.ResponseVaryHeaderNames ?? http.RequestServices
+            varyNames = http.RequestServices
                 .GetRequiredService<CacheVaryMaterializer>().BuildResponseVary(http, opts);
         }
+        if (forceClient is null && ShouldForcePrivate(http, opts))
+            forceClient = ClientCacheClass.Private;
         http.Response.OnStarting(ApplyHeadersAsync, (http, opts, defaultOutput, forceClient, varyNames));
     }
 
@@ -647,15 +677,18 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
 
         HttpResponse response = httpContext.Response;
         ClientCacheClass? restriction = ReadRestriction(response);
+        if (!ApplyResponseVary(response, varyNames, config.EmitResponseVary))
+            restriction = ClientCacheClass.NoStore;
         if (httpContext.Items.TryGetValue(PendingRestrictionKey, out object? pending)
             && (restriction is null || (pending is ClientCacheClass.NoStore && restriction != ClientCacheClass.NoStore)))
         {
             HttpHelper.ApplyNoCache(response);
             restriction = ClientCacheClass.NoStore;
         }
-        httpContext.Items[EndpointRestrictionKey] = restriction;
-        if (varyNames is { Count: > 0 })
-            AppendResponseVary(response, varyNames);
+        // ASP.NET Core can snapshot headers before OnStarting. If automatic replay is disabled,
+        // an endpoint-supplied Vary (including a late one) could disappear on an OC hit.
+        bool cannotReplayVary = !config.EmitResponseVary && response.Headers.Vary.Count != 0;
+        httpContext.Items[EndpointStorageBlockedKey] = restriction is not null || cannotReplayVary ? true : null;
         int sc = response.StatusCode;
         IReadOnlyList<string>? storedResponseTags = CacheResponseTagStaging.Take(httpContext);
 
@@ -721,6 +754,8 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
         }
         else if (restriction == ClientCacheClass.NoStore)
         {
+            if (!HttpHelper.ContainsCacheDirective(response.Headers.CacheControl, "no-store"))
+                HttpHelper.ApplyNoCache(response);
             client = ClientCacheClass.NoStore;
         }
         else if (restriction == ClientCacheClass.Private && cacheableStatus
@@ -732,15 +767,9 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
         else if (cacheableStatus)
         {
             TimeProvider timeProvider = httpContext.RequestServices.GetService<TimeProvider>() ?? TimeProvider.System;
-            // Cookie/session identity + Public is unsafe for shared browser/CDN caches → force Private.
-            // API-key-only traffic (Authorization without IsAuthenticated) may still use Public.
-            ClientCacheability? cacheabilityOverride = null;
-            if (config.ClientForcePrivateWhenAuthenticated
-                && httpContext.User?.Identity?.IsAuthenticated == true
-                && config.ClientCacheability == ClientCacheability.Public)
-            {
-                cacheabilityOverride = ClientCacheability.Private;
-            }
+            // Protect signals observed either at lookup or when the response starts.
+            ClientCacheability? cacheabilityOverride = forcedClient == ClientCacheClass.Private
+                || ShouldForcePrivate(httpContext, config) ? ClientCacheability.Private : null;
 
             ClientCacheHeaderGenerator.Result built = ClientCacheHeaderGenerator.Build(
                 config,

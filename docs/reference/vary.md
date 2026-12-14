@@ -86,7 +86,7 @@ The normalization lists do **not** negotiate a representation or enumerate every
 | `AuthVaryIncludeAuthorizationHash` | `true` | Fallback hash of `Authorization` when no identity |
 | `TreatAuthorizationAsAuthSignal` | `true` | `Authorization` counts for OR-mode / vary (API keys / gateways) |
 | `DataCacheRespectAuthBypass` | **`true`** | Data Cache skips when Output Cache would bypass for authentication. Set `false` only for [shared Data Cache under Output Cache auth bypass](#shared-data-cache-under-output-cache-auth-bypass). |
-| `ClientCache.ForcePrivateWhenAuthenticated` | `true` | Changes a configured public Client Cache policy to private for a signed-in identity. |
+| `ClientCache.ForcePrivateWhenAuthenticated` | `true` | Changes a public client policy to private for a signed-in identity or an `Authorization` header counted as an authentication signal. |
 
 There is no inverse “Output Cache respects Data Cache” setting: Output Cache owns the request bypass through `AuthBypassMode`. `DataCacheRespectAuthBypass` only decides whether Data Cache follows the same signal.
 

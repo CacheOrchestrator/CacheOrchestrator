@@ -68,7 +68,7 @@ public sealed class DomainHttpCacheOptions
     /// <summary>Whether HTTP Data Cache calls respect the same authentication bypass as Output Cache.</summary>
     public bool DataCacheRespectAuthBypass { get; init; } = true;
 
-    /// <summary>Whether public Client Cache policy is forced private for authenticated users.</summary>
+    /// <summary>Whether a public client policy becomes private on an authentication signal, including configured Authorization headers.</summary>
     public bool ClientForcePrivateWhenAuthenticated { get; init; } = true;
 
     /// <summary>Whether HTTP cache identity varies by Accept.</summary>

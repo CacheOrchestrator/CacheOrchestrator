@@ -35,7 +35,7 @@ internal static class DomainCachePolicyGeneration
         if (outputCache)
         {
             // Entries stored before endpoint cache restrictions were enforced may be unsafe to replay.
-            Add(value, "responsePolicy", 3);
+            Add(value, "responsePolicy", 4);
             Add(value, "varyByHost", options.OutputCacheVaryByHost);
         }
         else
