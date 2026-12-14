@@ -18,6 +18,10 @@ public enum InstanceHealthStatus
 /// <summary>Instance row for Admin Console App listings.</summary>
 public sealed class InstanceStatusDto
 {
+    [System.Text.Json.Serialization.JsonInclude]
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    internal bool MetricsAmbiguous { get; init; }
+
     /// <summary>Configured instance id.</summary>
     public required string Id { get; init; }
 

@@ -490,4 +490,30 @@ public class MetricsWindowStatsServiceTests
         Assert.Equal(10, Assert.Single(window.Endpoints).Requests);
         Assert.Equal(10, Assert.Single(window.Domains).ByInstance!.Sum(x => x.Requests));
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task WindowLabels_KeepDistinctScrapeCasing(bool reverse)
+    {
+        var client = new ScriptedMetricsClient
+        {
+            Probe = new() { Succeeded = true },
+            InstantHandler = query =>
+            {
+                if (!query.Contains("served_by"))
+                    return [];
+                PrometheusInstantSample Row(string id, int n) =>
+                    Sample(n, ("domain", "catalog"), ("route", "GET /"), ("result", "hit"), ("instance_id", id));
+                return reverse ? [Row("A", 5), Row("a", 2)] : [Row("a", 2), Row("A", 5)];
+            }
+        };
+        var service = CreateSut(new() { Enabled = true, BaseUrl = "http://localhost:9090" }, client);
+        var window = await service.GetAsync("1h", null, null, cancellationToken: TestContext.Current.CancellationToken);
+        var rows = Assert.Single(window.Domains).ByInstance!;
+        Assert.Equal(2, rows.Single(r => r.InstanceId == "a").Requests);
+        Assert.Equal(5, rows.Single(r => r.InstanceId == "A").Requests);
+        Assert.Equal(2, Assert.Single(window.Endpoints).ByInstance!.Count);
+        Assert.Equal(7, window.TotalRequests);
+    }
 }

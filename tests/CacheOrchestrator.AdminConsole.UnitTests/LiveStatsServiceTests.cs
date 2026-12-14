@@ -192,16 +192,18 @@ public class LiveStatsServiceTests
     private static LiveStatsService CreateSut(
         MetricsStoreOptions metrics,
         ScriptedMetricsClient client,
-        IReadOnlyList<AdminDomainConfigDto>? domains = null)
+        IReadOnlyList<AdminDomainConfigDto>? domains = null,
+        Dictionary<string, string>? aliases = null)
     {
         AdminConsoleOptions opts = new()
         {
             Metrics = metrics,
-            Instances = [new AdminInstanceOptions { Id = "app-1", Url = "http://app-1" }],
+            Instances = (aliases?.Keys.AsEnumerable() ?? ["app-1"])
+                .Select(id => new AdminInstanceOptions { Id = id, Url = "http://" + id }).ToList(),
         };
         IOptions<AdminConsoleOptions> options = Microsoft.Extensions.Options.Options.Create(opts);
         MetricsQueryService metricsSvc = new(client, options, TimeProvider.System);
-        FakeLocal local = new(domains ?? []);
+        FakeLocal local = new(domains ?? [], aliases);
         InstanceReachabilityCache reachability = new(options, TimeProvider.System);
         AdminFanOutService fanOut = new(local, options, reachability, TimeProvider.System);
         HintEngine hints = TestHintEngine.Create(opts);
@@ -238,7 +240,7 @@ public class LiveStatsServiceTests
             Task.FromResult(InstantHandler(promQl));
     }
 
-    private sealed class FakeLocal(IReadOnlyList<AdminDomainConfigDto> domains) : IAdminApiClient
+    private sealed class FakeLocal(IReadOnlyList<AdminDomainConfigDto> domains, Dictionary<string, string>? aliases) : IAdminApiClient
     {
         public Task<InstanceCallOutcome<AdminHealthDto>> GetHealthAsync(
             AdminInstanceOptions instance,
@@ -252,7 +254,7 @@ public class LiveStatsServiceTests
                 Value = new AdminHealthDto
                 {
                     Healthy = true,
-                    InstanceId = instance.Id,
+                    InstanceId = aliases?.GetValueOrDefault(instance.Id) ?? instance.Id,
                     UtcNow = DateTimeOffset.UtcNow,
                     AdminEnabled = true,
                 },
@@ -355,5 +357,46 @@ public class LiveStatsServiceTests
             throw new OperationCanceledException(cancel.Token);
         };
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() => service.GetAsync(cancel.Token));
+    }
+
+    [Theory]
+    [InlineData("a", "b", "b", "c")]
+    [InlineData("b", "c", "b", "c")]
+    [InlineData("A", "B", "A", "B")]
+    [InlineData("x", "X", "x", "X")]
+    [InlineData("b", null, "b", "c")]
+    [InlineData("a", "b", "b", "a")]
+    public async Task LiveLabels_AssignEachSeriesOnce(string first, string? second, string reportedA, string reportedB)
+    {
+        foreach (bool reverse in new[] { false, true })
+        {
+            Dictionary<string, string> aliases = new() { ["a"] = reportedA, ["b"] = reportedB };
+            if (reverse)
+                aliases = aliases.Reverse().ToDictionary();
+            var samples = new List<PrometheusInstantSample> { Sample(2, ("instance_id", first)) };
+            if (second is not null)
+                samples.Add(Sample(5, ("instance_id", second)));
+            if (reverse)
+                samples.Reverse();
+            var client = new ScriptedMetricsClient
+            {
+                Probe = new() { Succeeded = true },
+                InstantHandler = q => q.Contains("instance_id") ? samples
+                    : q.Contains("served_by") ? [Sample(second is null ? 2 : 7, ("result", "hit"))] : []
+            };
+            var service = CreateSut(new() { Enabled = true, BaseUrl = "http://localhost:9090" }, client, aliases: aliases);
+            var live = await service.GetAsync(TestContext.Current.CancellationToken);
+            Assert.Equal(2, live.Instances.Count);
+            if (second is null || reportedB == "a")
+            {
+                Assert.All(live.Instances, i => Assert.Null(i.Requests));
+                var json = System.Text.Json.JsonSerializer.SerializeToElement(live.Instances, System.Text.Json.JsonSerializerOptions.Web);
+                Assert.All(json.EnumerateArray(), i => Assert.True(i.GetProperty("metricsAmbiguous").GetBoolean()));
+                continue;
+            }
+            Assert.Equal(120, live.Instances.Single(i => i.Id == "a").Requests);
+            Assert.Equal(300, live.Instances.Single(i => i.Id == "b").Requests);
+            Assert.Equal(7, live.Cluster.RequestRate);
+        }
     }
 }

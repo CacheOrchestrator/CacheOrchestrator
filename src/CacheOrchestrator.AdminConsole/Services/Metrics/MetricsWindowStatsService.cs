@@ -225,7 +225,7 @@ public sealed class MetricsWindowStatsService
                 if (domainInst.TryGetValue(name, out Dictionary<string, LayerBucket>? instMap) && instMap.Count > 0)
                 {
                     byInstance = instMap
-                        .OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase)
+                        .OrderBy(kv => kv.Key, StringComparer.Ordinal)
                         .Where(kv => ShowDomain(kv.Value))
                         .Select(kv => ToDomain(name, kv.Value, instanceId: kv.Key))
                         .ToList();
@@ -268,7 +268,7 @@ public sealed class MetricsWindowStatsService
                 if (routeInst.TryGetValue(route, out Dictionary<string, LayerBucket>? instMap) && instMap.Count > 0)
                 {
                     byInstance = instMap
-                        .OrderBy(kv => kv.Key, StringComparer.OrdinalIgnoreCase)
+                        .OrderBy(kv => kv.Key, StringComparer.Ordinal)
                         .Where(kv => kv.Value.Requests > 0)
                         .Select(kv => ToEndpoint(route, dom, kv.Value, instanceId: kv.Key))
                         .ToList();
@@ -470,13 +470,7 @@ public sealed class MetricsWindowStatsService
             if (key.Length == 0)
                 continue;
             string inst = InstanceId(s.Metric);
-            if (!map.TryGetValue(key, out Dictionary<string, LayerBucket>? instMap))
-            {
-                instMap = new Dictionary<string, LayerBucket>(StringComparer.OrdinalIgnoreCase);
-                map[key] = instMap;
-            }
-
-            ApplyResult(GetOrAdd(instMap, inst), s, isOc);
+            ApplyResult(GetOrAddNested(map, key, inst), s, isOc);
         }
     }
 
@@ -492,13 +486,7 @@ public sealed class MetricsWindowStatsService
             if (key.Length == 0 || s.Value is not double v || v <= 0)
                 continue;
             string inst = InstanceId(s.Metric);
-            if (!map.TryGetValue(key, out Dictionary<string, LayerBucket>? instMap))
-            {
-                instMap = new Dictionary<string, LayerBucket>(StringComparer.OrdinalIgnoreCase);
-                map[key] = instMap;
-            }
-
-            GetOrAdd(instMap, inst).FactoryDurationSumMs += v;
+            GetOrAddNested(map, key, inst).FactoryDurationSumMs += v;
         }
 
         foreach (PrometheusInstantSample s in counts)
@@ -510,13 +498,7 @@ public sealed class MetricsWindowStatsService
             if (n == 0)
                 continue;
             string inst = InstanceId(s.Metric);
-            if (!map.TryGetValue(key, out Dictionary<string, LayerBucket>? instMap))
-            {
-                instMap = new Dictionary<string, LayerBucket>(StringComparer.OrdinalIgnoreCase);
-                map[key] = instMap;
-            }
-
-            GetOrAdd(instMap, inst).FactoryDurationCount += n;
+            GetOrAddNested(map, key, inst).FactoryDurationCount += n;
         }
     }
 
@@ -549,13 +531,7 @@ public sealed class MetricsWindowStatsService
             long n = ToCount(s.Value);
             if (n == 0)
                 continue;
-            if (!map.TryGetValue(domain, out Dictionary<string, LayerBucket>? instMap))
-            {
-                instMap = new Dictionary<string, LayerBucket>(StringComparer.OrdinalIgnoreCase);
-                map[domain] = instMap;
-            }
-
-            GetOrAdd(instMap, inst).Invalidations += n;
+            GetOrAddNested(map, domain, inst).Invalidations += n;
         }
     }
 
@@ -683,7 +659,7 @@ public sealed class MetricsWindowStatsService
     {
         if (!map.TryGetValue(key, out Dictionary<string, LayerBucket>? instances))
         {
-            instances = new Dictionary<string, LayerBucket>(StringComparer.OrdinalIgnoreCase);
+            instances = new Dictionary<string, LayerBucket>(StringComparer.Ordinal);
             map[key] = instances;
         }
 

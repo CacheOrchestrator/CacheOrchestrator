@@ -132,12 +132,11 @@ public sealed class LiveStatsService
             };
 
             Dictionary<string, double> instRps = ToMap(await instOc.ConfigureAwait(false), "instance_id");
+            var labels = AssignLabels(instances, instRps);
             var liveInstances = instances.Select(i =>
             {
-                string key = i.ReportedInstanceId ?? i.Id;
-                long? requests = null;
-                if (instRps.TryGetValue(key, out double v) || instRps.TryGetValue(i.Id, out v))
-                    requests = LiveHintProjector.EstimateRequests(v);
+                bool observed = labels.TryGetValue(i, out string? label);
+                long? requests = label is null ? null : LiveHintProjector.EstimateRequests(instRps[label]);
                 return new InstanceStatusDto
                 {
                     Id = i.Id,
@@ -149,6 +148,7 @@ public sealed class LiveStatsService
                     UptimeSeconds = i.UptimeSeconds,
                     Error = i.Error,
                     Requests = requests,
+                    MetricsAmbiguous = observed && label is null,
                     HintSummary = i.HintSummary,
                 };
             }).ToList();
@@ -286,11 +286,51 @@ public sealed class LiveStatsService
     private static double? FirstValue(IReadOnlyList<PrometheusInstantSample> samples) =>
         PrometheusSampleHelpers.FirstValue(samples);
 
+    // Match the window view. An exclusive scrape label resolves its owner first,
+    // leaving fewer candidates for overlapping configured and reported IDs.
+    private static Dictionary<InstanceStatusDto, string?> AssignLabels(
+        IReadOnlyList<InstanceStatusDto> instances, Dictionary<string, double> rates)
+    {
+        Dictionary<string, HashSet<InstanceStatusDto>> owners = new(StringComparer.Ordinal);
+        foreach (InstanceStatusDto instance in instances)
+        {
+            foreach (string? id in new[] { instance.Id, instance.ReportedInstanceId })
+            {
+                if (id is null || !rates.ContainsKey(id))
+                    continue;
+                if (!owners.TryGetValue(id, out var candidates))
+                    owners[id] = candidates = [];
+                candidates.Add(instance);
+            }
+        }
+
+        Dictionary<InstanceStatusDto, string?> assigned = [];
+        while (owners.Count > 0)
+        {
+            var exclusive = owners.Where(pair => pair.Value.Count == 1)
+                .GroupBy(pair => pair.Value.Single(), pair => pair.Key).ToArray();
+            if (exclusive.Length == 0)
+                break;
+
+            foreach (var group in exclusive)
+                assigned[group.Key] = group.Count() == 1 ? group.Single() : null;
+            foreach ((string id, var candidates) in owners)
+            {
+                candidates.RemoveWhere(assigned.ContainsKey);
+                if (candidates.Count == 0)
+                    owners.Remove(id);
+            }
+        }
+        foreach (var candidate in owners.Values.SelectMany(set => set))
+            assigned[candidate] = null;
+        return assigned;
+    }
+
     private static Dictionary<string, double> ToMap(
         IReadOnlyList<PrometheusInstantSample> samples,
         string label)
     {
-        Dictionary<string, double> map = new(StringComparer.OrdinalIgnoreCase);
+        Dictionary<string, double> map = new(StringComparer.Ordinal);
         foreach (PrometheusInstantSample s in samples)
         {
             string key = PrometheusSampleHelpers.Label(s.Metric, label);
