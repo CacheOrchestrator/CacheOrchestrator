@@ -5,6 +5,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 using System.Collections.Concurrent;
+using System.Diagnostics.Metrics;
 
 namespace CacheOrchestrator.Edge.UnitTests;
 
@@ -70,6 +71,56 @@ public class EdgeInvalidationWorkerTests
         provider.Requests.Last().Tags.Should().Equal("second");
         await worker.StopAsync(new CancellationToken(canceled: true));
         await worker.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(5), token);
+    }
+
+    [Fact]
+    public async Task Live_metrics_distinguish_buffered_jobs_pending_groups_and_active_targets()
+    {
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var provider = new RecordingProvider(1, firstGate: release.Task);
+        var (worker, channel) = CreateWorker(provider, 0, capacity: 2, parallelism: 2);
+        using var lifetime = worker;
+        var token = TestContext.Current.CancellationToken;
+        var a = new EdgeInvalidationTarget("a", provider.Name, "a", new Dictionary<string, string>());
+        var b = new EdgeInvalidationTarget("b", provider.Name, "b", new Dictionary<string, string>());
+        await worker.StartAsync(token);
+        await channel.Channel.Writer.WriteAsync(new EdgeInvalidationJob(a, ["first"]), token);
+        await WaitUntilAsync(() => provider.Requests.Count == 1);
+        await channel.Channel.Writer.WriteAsync(new EdgeInvalidationJob(a, ["repeat"]), token);
+        await channel.Channel.Writer.WriteAsync(new EdgeInvalidationJob(a, ["repeat"]), token);
+        await WaitUntilAsync(() => channel.Channel.Reader.Count == 0);
+        await channel.Channel.Writer.WriteAsync(new EdgeInvalidationJob(b, ["later"]), token);
+
+        // A listener attaching after the stall must see existing work, even without another enqueue.
+        using var listener = new MeterListener();
+        var samples = new Dictionary<string, double>(StringComparer.Ordinal);
+        listener.InstrumentPublished = (instrument, source) =>
+        {
+            if (instrument.Meter == worker.Metrics.Meter)
+                source.EnableMeasurementEvents(instrument);
+        };
+        listener.SetMeasurementEventCallback<int>((instrument, value, _, _) => samples[instrument.Name] = value);
+        listener.SetMeasurementEventCallback<long>((instrument, value, _, _) => samples[instrument.Name] = value);
+        listener.SetMeasurementEventCallback<double>((instrument, value, _, _) => samples[instrument.Name] = value);
+        listener.Start();
+        const string prefix = "cache_orchestrator.edge.";
+        await WaitUntilAsync(() =>
+        {
+            listener.RecordObservableInstruments();
+            return samples.GetValueOrDefault(prefix + "worker.pending.jobs") == 2;
+        });
+        samples[prefix + "worker.pending.targets"].Should().Be(1);
+        samples[prefix + "worker.active.targets"].Should().Be(1);
+        samples[prefix + "queue.pending"].Should().Be(3);
+        samples[prefix + "queue.pending.oldest"].Should().BePositive();
+
+        release.SetResult();
+        await worker.StopAsync(token).WaitAsync(TimeSpan.FromSeconds(5), token);
+        samples.Clear();
+        listener.RecordObservableInstruments();
+        samples.Should().HaveCount(5);
+        samples.Values.Should().OnlyContain(value => value == 0);
+        provider.Requests.SelectMany(request => request.Tags).Should().BeEquivalentTo(["first", "repeat", "later"]);
     }
 
     [Fact]

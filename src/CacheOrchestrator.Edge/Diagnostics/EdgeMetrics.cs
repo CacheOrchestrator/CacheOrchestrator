@@ -7,7 +7,8 @@ namespace CacheOrchestrator.Edge.Diagnostics;
 
 internal static class EdgeMetrics
 {
-    private static readonly Meter Meter = new("CacheOrchestrator.Edge");
+    internal const string MeterName = "CacheOrchestrator.Edge";
+    private static readonly Meter Meter = new(MeterName);
     private static readonly Counter<long> Queued = Meter.CreateCounter<long>("cache_orchestrator.edge.invalidation.queued");
     private static readonly Counter<long> Purged = Meter.CreateCounter<long>("cache_orchestrator.edge.invalidation.keys");
     private static readonly Counter<long> Failures = Meter.CreateCounter<long>("cache_orchestrator.edge.invalidation.failures");

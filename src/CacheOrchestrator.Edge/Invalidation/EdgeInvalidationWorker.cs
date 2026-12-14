@@ -18,6 +18,7 @@ internal sealed class EdgeInvalidationWorker : BackgroundService
     private readonly CancellationToken _abortToken;
     private int _disposed;
     private readonly TaskCompletionSource _started = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    internal EdgeWorkerMetrics Metrics { get; }
 
     public EdgeInvalidationWorker(
         EdgeInvalidationChannel channel,
@@ -30,6 +31,7 @@ internal sealed class EdgeInvalidationWorker : BackgroundService
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(logger);
         _channel = channel;
+        Metrics = new(channel.Channel.Reader);
         _providers = providers;
         _options = options;
         _logger = logger;
@@ -68,6 +70,7 @@ internal sealed class EdgeInvalidationWorker : BackgroundService
             return;
         _abort.Cancel();
         base.Dispose();
+        Metrics.Dispose();
         _abort.Dispose();
     }
 
@@ -94,16 +97,19 @@ internal sealed class EdgeInvalidationWorker : BackgroundService
                 }
 
                 EdgeQueueOptions options = _options.CurrentValue.EdgeQueue;
+                long oldestPending = long.MaxValue;
                 foreach ((EdgeInvalidationTarget target, PendingGroup group) in groups.ToArray())
                 {
-                    if (active.Count >= options.MaxParallelism)
-                        break;
-                    if (active.ContainsKey(target))
+                    if (active.Count >= options.MaxParallelism || active.ContainsKey(target))
+                    {
+                        oldestPending = Math.Min(oldestPending, group.Oldest);
                         continue;
+                    }
                     active.Add(target, new Delivery(group.Tags, DeliverAsync(target, group.Tags, _abortToken)));
                     pendingJobs -= group.Jobs;
                     groups.Remove(target);
                 }
+                Metrics.SetPending(pendingJobs, groups.Count, oldestPending);
 
                 // Bound the look-ahead even when all queued jobs belong to a retrying target.
                 if (!closed && active.Count < options.MaxParallelism && pendingJobs < _channel.Capacity)
@@ -126,6 +132,7 @@ internal sealed class EdgeInvalidationWorker : BackgroundService
 
                 Add(first, groups);
                 pendingJobs++;
+                Metrics.SetPending(pendingJobs, groups.Count, Math.Min(oldestPending, first.CreatedAt));
                 if (options.FlushIntervalSeconds > 0 && !stoppingToken.IsCancellationRequested)
                 {
                     try
@@ -166,18 +173,30 @@ internal sealed class EdgeInvalidationWorker : BackgroundService
                     tags.Count, target.InstanceName, target.ProviderName);
             }
         }
+        finally
+        {
+            Metrics.SetPending(0, 0, long.MaxValue);
+        }
     }
 
     private sealed record Delivery(HashSet<string> Tags, Task Work);
 
     private async Task DeliverAsync(EdgeInvalidationTarget target, HashSet<string> tags, CancellationToken cancellationToken)
     {
-        IEdgeInvalidationProvider provider = _providers.ResolveInvalidation(target.ProviderName);
-        foreach (string[] batch in tags.ToArray().Chunk(provider.Capabilities.MaxInvalidationBatchSize))
+        Metrics.StartDelivery();
+        try
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            await InvalidateBatchAsync(provider, target, batch, cancellationToken).ConfigureAwait(false);
-            tags.ExceptWith(batch);
+            IEdgeInvalidationProvider provider = _providers.ResolveInvalidation(target.ProviderName);
+            foreach (string[] batch in tags.ToArray().Chunk(provider.Capabilities.MaxInvalidationBatchSize))
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                await InvalidateBatchAsync(provider, target, batch, cancellationToken).ConfigureAwait(false);
+                tags.ExceptWith(batch);
+            }
+        }
+        finally
+        {
+            Metrics.EndDelivery();
         }
     }
 
@@ -185,6 +204,7 @@ internal sealed class EdgeInvalidationWorker : BackgroundService
     {
         public HashSet<string> Tags { get; } = new(StringComparer.Ordinal);
         public int Jobs { get; set; }
+        public long Oldest { get; set; } = long.MaxValue;
     }
 
     private static PendingGroup GetGroup(Dictionary<EdgeInvalidationTarget, PendingGroup> groups, EdgeInvalidationTarget target)
@@ -201,6 +221,7 @@ internal sealed class EdgeInvalidationWorker : BackgroundService
     {
         PendingGroup group = GetGroup(groups, job.Target);
         group.Jobs++;
+        group.Oldest = Math.Min(group.Oldest, job.CreatedAt);
         group.Tags.UnionWith(job.Tags);
     }
 

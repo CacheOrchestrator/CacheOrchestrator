@@ -393,9 +393,21 @@ For an interactive version of the same flow, run [Playground Lab 06](../../sampl
 
 ## Operational signals
 
-The `CacheOrchestrator.Edge` meter emits:
+The `CacheOrchestrator.Edge` meter exposes five live gauges for the built-in queue and worker. Collectors can attach during a stall and see pending work without waiting for another enqueue.
 
-- `cache_orchestrator.edge.queue.wait`, `.depth` and `.oldest` sample enqueue duration (seconds), buffered jobs and age of the oldest buffered job (seconds since creation) at enqueue completion. They exclude in-flight batches.
+| Gauge | Meaning |
+|---|---|
+| `cache_orchestrator.edge.queue.pending` | Jobs waiting in the channel plus jobs grouped by the worker, before tag deduplication. Excludes active deliveries. |
+| `cache_orchestrator.edge.queue.pending.oldest` | Seconds since creation of the older of the channel head and the oldest job grouped by the worker. Zero when empty. |
+| `cache_orchestrator.edge.worker.pending.jobs` | Jobs already read from the channel and awaiting dispatch, including the coalescing interval. |
+| `cache_orchestrator.edge.worker.pending.targets` | Distinct captured destinations for those grouped jobs. |
+| `cache_orchestrator.edge.worker.active.targets` | Current deliveries, including targets waiting for a retry. |
+
+For example, two jobs for a busy destination can wait in one worker group while a third job remains in the channel. The total pending count is three, the worker reports two pending jobs and one pending target, and the original delivery remains active. Values are sampled independently and can briefly differ during handoff. Check the failure counter as well, since an empty queue alone cannot confirm successful delivery.
+
+The same meter also emits these histograms and counters.
+
+- `cache_orchestrator.edge.queue.wait`, `.depth` and `.oldest` sample enqueue duration (seconds), channel depth and age of the channel head (seconds since creation) at enqueue completion. They exclude worker groups and active deliveries.
 - `cache_orchestrator.edge.invalidation.queued`;
 - `cache_orchestrator.edge.invalidation.keys`;
 - `cache_orchestrator.edge.invalidation.failures`;
