@@ -59,7 +59,7 @@ public sealed class EntityCache<T>
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(entityKind);
         ArgumentNullException.ThrowIfNull(resourceIds);
-        return WithFootprint(Footprint.WithMembers(ToRefs(entityKind, resourceIds.Select(FormatId))));
+        return WithFootprint(Footprint.WithMembers(ToRefs(entityKind, resourceIds.Select(ResourceId.Format))));
     }
 
     /// <summary>Adds a single dependency.</summary>
@@ -70,11 +70,11 @@ public sealed class EntityCache<T>
         return WithFootprint(Footprint.WithDependsOn([new EntityRef(entityKind, resourceId)]));
     }
 
-    /// <summary>Adds a single dependency.</summary>
+    /// <summary>Adds one dependency or expands a sequence of IDs. Strings and byte arrays are single IDs.</summary>
     public EntityCache<T> DependsOn<TId>(string entityKind, TId resourceId) where TId : notnull
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(entityKind);
-        return WithFootprint(Footprint.WithDependsOn([new EntityRef(entityKind, FormatId(resourceId))]));
+        return WithFootprint(Footprint.WithDependsOn(ResourceId.Dependencies(entityKind, resourceId)));
     }
 
     /// <summary>Adds dependency ids of the given kind.</summary>
@@ -90,7 +90,7 @@ public sealed class EntityCache<T>
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(entityKind);
         ArgumentNullException.ThrowIfNull(resourceIds);
-        return WithFootprint(Footprint.WithDependsOn(ToRefs(entityKind, resourceIds.Select(FormatId))));
+        return WithFootprint(Footprint.WithDependsOn(ToRefs(entityKind, resourceIds.Select(ResourceId.Format))));
     }
 
     /// <summary>Adds an alternate identity tag (e.g. SKU).</summary>
@@ -105,7 +105,7 @@ public sealed class EntityCache<T>
     public EntityCache<T> Alias<TId>(string entityKind, TId resourceId) where TId : notnull
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(entityKind);
-        return WithFootprint(Footprint.WithAliases([new EntityRef(entityKind, FormatId(resourceId))]));
+        return WithFootprint(Footprint.WithAliases([new EntityRef(entityKind, ResourceId.Format(resourceId))]));
     }
 
     private EntityCache<T> WithFootprint(EntityFootprint footprint)
@@ -118,14 +118,5 @@ public sealed class EntityCache<T>
             if (!string.IsNullOrWhiteSpace(id))
                 yield return new EntityRef(entityKind, id);
         }
-    }
-
-    private static string FormatId<TId>(TId id) where TId : notnull
-    {
-        return id switch
-        {
-            IFormattable f => f.ToString(null, System.Globalization.CultureInfo.InvariantCulture),
-            _ => id.ToString() ?? string.Empty
-        };
     }
 }

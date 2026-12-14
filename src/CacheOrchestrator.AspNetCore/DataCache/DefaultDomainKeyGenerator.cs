@@ -90,7 +90,7 @@ public sealed class DefaultDomainKeyGenerator : IDomainKeyGenerator
                 lowercase: false);
 
             // 0. Entity identity (CRUD) — both kind and id are required; no id-only key shape.
-            // Lookup string is co3:…:e:{hash}; kind/id are hash material only (tags carry them for purge).
+            // Lookup string is co31:…:e:{hash}; kind/id are hash material only (tags carry them for purge).
             ICacheOrchestratorFeature? feature = http.Features.Get<ICacheOrchestratorFeature>();
             if (shape != DomainCacheKeyShape.Url
                 && feature?.EntityKind is { Length: > 0 } entityKind

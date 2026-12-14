@@ -1,5 +1,5 @@
 using Microsoft.AspNetCore.Http;
-using System.Globalization;
+using CacheOrchestrator.Entity;
 
 namespace CacheOrchestrator.DataCache;
 
@@ -18,15 +18,6 @@ public static class IDomainDataCacheExtensions
         TId resourceId) where TId : notnull
     {
         ArgumentNullException.ThrowIfNull(cache);
-        cache.SetEntityIdentity(http, entityKind, FormatId(resourceId));
-    }
-
-    private static string FormatId<TId>(TId id) where TId : notnull
-    {
-        return id switch
-        {
-            IFormattable f => f.ToString(null, CultureInfo.InvariantCulture),
-            _ => id.ToString() ?? string.Empty
-        };
+        cache.SetEntityIdentity(http, entityKind, ResourceId.Format(resourceId));
     }
 }

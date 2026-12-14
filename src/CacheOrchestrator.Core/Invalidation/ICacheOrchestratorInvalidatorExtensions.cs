@@ -1,4 +1,4 @@
-using System.Globalization;
+using CacheOrchestrator.Entity;
 
 namespace CacheOrchestrator.Invalidation;
 
@@ -18,7 +18,7 @@ public static class ICacheOrchestratorInvalidatorExtensions
         CancellationToken cancellationToken = default) where TId : notnull
     {
         ArgumentNullException.ThrowIfNull(invalidator);
-        return invalidator.InvalidateEntityAsync(domain, entityKind, FormatId(resourceId), cancellationToken);
+        return invalidator.InvalidateEntityAsync(domain, entityKind, ResourceId.Format(resourceId), cancellationToken);
     }
 
     /// <summary>
@@ -33,15 +33,6 @@ public static class ICacheOrchestratorInvalidatorExtensions
     {
         ArgumentNullException.ThrowIfNull(invalidator);
         ArgumentNullException.ThrowIfNull(resourceIds);
-        return invalidator.InvalidateEntitiesAsync(domain, entityKind, resourceIds.Select(FormatId), cancellationToken);
-    }
-
-    private static string FormatId<TId>(TId id) where TId : notnull
-    {
-        return id switch
-        {
-            IFormattable f => f.ToString(null, CultureInfo.InvariantCulture),
-            _ => id.ToString() ?? string.Empty
-        };
+        return invalidator.InvalidateEntitiesAsync(domain, entityKind, resourceIds.Select(ResourceId.Format), cancellationToken);
     }
 }

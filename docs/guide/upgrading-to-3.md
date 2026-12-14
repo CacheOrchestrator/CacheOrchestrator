@@ -7,6 +7,12 @@
 
 3.0 establishes a new package and extension contract. Upgrade the application and all CacheOrchestrator satellite packages together. This guide applies both to 2.x applications and to applications running an earlier 3.0 beta; beta cache entries and custom implementations are not a compatibility baseline for the final contract.
 
+## Moving from 3.0 to 3.1
+
+Upgrade readers and invalidators together. Data Cache uses the new `co31:` prefix and Output Cache changes its policy generation. Both start cold and skip old entries, including entries with incomplete dependency tags. Existing method signatures remain available, including the scalar generic overload selected by older binaries for arrays and lists.
+
+Use lowercase hex for binary IDs. Supply timestamps in the [same format as typed IDs](../reference/entity-footprint.md#typed-ids) when passing strings. During a rolling upgrade, older processes can still serve old entries and miss targeted invalidations. Drain those processes or isolate traffic and use domain-wide invalidation during the transition. Purge affected Edge domains after draining old writers and before allowing reuse. Account for old entries on rollback too.
+
 ## Choose the application composition
 
 Libraries target .NET 8 and .NET 10. Use a serviced .NET 10 runtime for production. The net8.0 asset remains available for compatibility with existing applications. Microsoft ended .NET 8 servicing on November 10, 2026. See the [.NET support policy](https://dotnet.microsoft.com/en-us/platform/support/policy/dotnet-core). Admin Console is a separate .NET 10 application. The [composition recipes](../how-to/composition.md) show complete registrations for web applications, HTTP-free workers, FusionCache, HybridCache, Redis and EF invalidation.
@@ -53,7 +59,7 @@ Low-level store `Update` is an advanced primitive: direct callers own effective-
 
 ## Cache, wire and diagnostic compatibility
 
-Cache keys, serialized provider envelopes, cluster messages and public CLR interfaces are separate contracts. The `co3:` provider-key prefix, `coe1-` Edge tags, HttpBus protocol version 1 and Edge target format version 1 describe different formats. A matching prefix or wire version does not establish compatibility with older beta behavior.
+Cache keys, serialized provider envelopes, cluster messages and public CLR interfaces are separate contracts. The `co31:` provider-key prefix, `coe1-` Edge tags, HttpBus protocol version 1 and Edge target format version 1 describe different formats. A matching prefix or wire version does not establish compatibility with older beta behavior.
 
 Fusion footprint materializations assign tags before native publication. Hybrid footprint envelopes also contain a tagged validity-marker reference; readers must honor that marker. Do not share a data-cache namespace between older beta envelope readers and 3.0 readers. Ordinary and footprint APIs can share entries within the compatible 3.0 deployment.
 

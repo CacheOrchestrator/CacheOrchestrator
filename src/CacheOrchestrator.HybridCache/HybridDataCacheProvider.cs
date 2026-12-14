@@ -148,7 +148,7 @@ internal sealed class HybridDataCacheProvider :
                     T value = await f(token).ConfigureAwait(false);
                     IReadOnlyList<string> finalTags = tagSelector(value);
                     ArgumentNullException.ThrowIfNull(finalTags);
-                    string validationKey = Prefix(prepared.NamespacePrefix, "co3:footprint-tags:" + Guid.NewGuid().ToString("N"));
+                    string validationKey = Prefix(prepared.NamespacePrefix, "co31:footprint-tags:" + Guid.NewGuid().ToString("N"));
                     string[] validationTags = PrefixTags(prepared.NamespacePrefix, finalTags);
                     await _cache.SetAsync(
                         validationKey, true, prepared.EntryOptions,

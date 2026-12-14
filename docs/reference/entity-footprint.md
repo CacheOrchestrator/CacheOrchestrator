@@ -41,6 +41,12 @@ Every materialization includes its complete footprint, including Fusion eager re
 
 ---
 
+## Typed IDs
+
+Core, HTTP, EF key parts and invalidation use the same invariant formatting. `byte[]` is one lowercase hexadecimal ID. Normal resource ID rules still apply, including GUID normalization. `DateTime` uses `yyyy-MM-ddTHH:mm:ss.fffffff` with no zone conversion or Kind suffix, matching database wall-clock ticks. `DateTimeOffset` uses the corresponding UTC time with a trailing `Z`. `DateOnly` and `TimeOnly` use the invariant round-trip format. Use a stable explicit string for custom IDs without a unique invariant representation. Use the same representation in routes.
+
+`DependsOn("tags", row.TagIds)` expands arrays, lists and enumerable sequences, including per-row selectors on sets. Strings and binary IDs stay scalar. For several binary IDs pass a sequence of byte arrays. To treat bytes as individual numbers, call the explicit collection overload `DependsOn<byte>("tags", bytes)`.
+
 ## Detail (primary only)
 
 **Situation.** A storefront exposes `GET /api/products/{id}`. The payload is one **Product** row (id, name, price, …). It does not embed other entities’ data that can change independently. When an admin updates product `42`, only that product’s cache entry should miss — not every product and not the whole `store` domain.

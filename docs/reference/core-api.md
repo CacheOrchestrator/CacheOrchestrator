@@ -10,7 +10,7 @@ The caller supplies a **domain** and a stable **logical key**. CacheOrchestrator
 application logical key
   → ICacheOrchestrator
       → resolve DomainCacheOptions
-      → build co3:{escapedDomain}:{versionHex}:{logicalKey}
+      → build co31:{escapedDomain}:{versionHex}:{logicalKey}
       → attach domain/entity tags
       → IDataCacheProvider
 ```
@@ -123,7 +123,7 @@ public sealed class CatalogReader(ICacheOrchestrator cache)
 The physical key is:
 
 ```text
-co3:{escapedDomain}:{versionHex}:{logicalKey}
+co31:{escapedDomain}:{versionHex}:{logicalKey}
 ```
 
 The logical key must be deterministic, stable across processes, and free of secrets. Core does not derive keys from routes, query strings, headers, or users; those are ASP.NET concerns handled by `IDomainDataCache`.

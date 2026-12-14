@@ -1,5 +1,6 @@
 using CacheOrchestrator.DataCache;
 using CacheOrchestrator.DependencyInjection;
+using CacheOrchestrator.Entity;
 using CacheOrchestrator.Invalidation;
 using CacheOrchestrator.Identity;
 using CacheOrchestrator.OutputCache;
@@ -556,6 +557,73 @@ public class CacheIdentityHttpTests
         revision = "fresh";
         Assert.Equal("fresh", await client.GetStringAsync("/products", token));
         Assert.Equal(["42", "43", "42", "43", "42", "43"], reads);
+    }
+
+    [Theory]
+    [InlineData("binary")]
+    [InlineData("time")]
+    [InlineData("number")]
+    [InlineData("text")]
+    public async Task TypedIds_HaveIndependentHitsAndEvictions(string kind)
+    {
+        object Id(int i) => kind switch
+        {
+            "binary" => new byte[] { 0, (byte)i },
+            "time" => DateTime.UnixEpoch.AddTicks(i),
+            "number" => i,
+            _ => $"id-{i}"
+        };
+        var token = TestContext.Current.CancellationToken;
+        int calls = 0;
+        await using var app = await CreateAppAsync("catalog", map =>
+        {
+            map.MapGet("/items/{id:int}", (HttpContext http, IDomainDataCache cache, int id) =>
+            {
+                cache.SetEntityIdentity(http, kind, Id(id));
+                return cache.GetOrSetEntityAsync<string>(http,
+                    _ => Task.FromResult<string?>($"{id}/{++calls}"), http.RequestAborted);
+            }).CacheOutputWithDomain("catalog");
+        }, outputEnabled: false);
+        using var client = app.GetTestClient();
+        var invalidator = app.Services.GetRequiredService<ICacheOrchestratorInvalidator>();
+        Task<string> Read(int i) => client.GetStringAsync($"/items/{i}", token);
+        Assert.Equal("1/1", await Read(1));
+        Assert.Equal("2/2", await Read(2));
+        Assert.Equal("1/1", await Read(1));
+        await invalidator.InvalidateEntityAsync("catalog", kind, Id(1), token);
+        Assert.Equal("2/2", await Read(2));
+        Assert.Equal("1/3", await Read(1));
+        await invalidator.InvalidateEntitiesAsync("catalog", kind, new[] { Id(2) }, token);
+        Assert.Equal("1/3", await Read(1));
+        Assert.Equal("2/4", await Read(2));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ArrayDependency_EvictsBothLayers(bool output)
+    {
+        int calls = 0, requests = 0;
+        var token = TestContext.Current.CancellationToken;
+        await using var app = await CreateAppAsync("catalog", map =>
+        {
+            map.MapGet("/items/{id}", (HttpContext http, IDomainDataCache cache) =>
+            {
+                requests++;
+                return cache.GetOrSetEntityAsync<string>(http, _ => Task.FromResult(
+                    EntityCache.Create($"value-{++calls}").DependsOn("tags", new[] { 7, 19 })), http.RequestAborted);
+            }).CacheOutputWithDomain("catalog", resourceRouteKey: "id", entityKind: "items");
+        }, output);
+        using var client = app.GetTestClient();
+        var invalidator = app.Services.GetRequiredService<ICacheOrchestratorInvalidator>();
+        Task<string> Read() => client.GetStringAsync("/items/42", token);
+        Assert.Equal("value-1", await Read());
+        Assert.Equal("value-1", await Read());
+        Assert.Equal(output ? 1 : 2, requests);
+        await invalidator.InvalidateEntityAsync("catalog", "tags", 7, token);
+        Assert.Equal("value-2", await Read());
+        await invalidator.InvalidateEntityAsync("catalog", "tags", 19, token);
+        Assert.Equal("value-3", await Read());
     }
 
     private static async Task<WebApplication> CreateAppAsync(

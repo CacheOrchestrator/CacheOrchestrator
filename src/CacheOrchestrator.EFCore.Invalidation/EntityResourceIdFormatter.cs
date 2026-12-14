@@ -1,7 +1,7 @@
 using CacheOrchestrator.Configuration;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Metadata;
-using System.Globalization;
+using CacheOrchestrator.Entity;
 using System.Text;
 
 namespace CacheOrchestrator.EFCore;
@@ -59,10 +59,7 @@ internal static class EntityResourceIdFormatter
         if (value is null)
             return null;
 
-        if (value is byte[] bytes)
-            return Convert.ToHexString(bytes).ToLowerInvariant();
-
-        string? text = Convert.ToString(value, CultureInfo.InvariantCulture);
+        string text = ResourceId.Format(value);
         return string.IsNullOrEmpty(text) ? null : text;
     }
 }

@@ -73,7 +73,7 @@ public sealed class DomainCacheOptions
                 return cached;
 
             string created = string.Concat(
-                "co3:",
+                "co31:",
                 Uri.EscapeDataString(Domain),
                 ":",
                 VersionHex,

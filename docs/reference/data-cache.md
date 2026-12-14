@@ -145,13 +145,13 @@ await cache.GetOrSetEntityAsync(http, factory, cancellationToken);
 With entity identity (`GetOrSetEntityAsync`):
 
 ```text
-co3:{escapedDomain}:{versionHex}:e:{hash}
+co31:{escapedDomain}:{versionHex}:e:{hash}
 ```
 
 URL-shaped (`GetOrSetAsync` / collections):
 
 ```text
-co3:{escapedDomain}:{versionHex}:u:{hash}
+co31:{escapedDomain}:{versionHex}:u:{hash}
 ```
 
 Hash material for URL-shaped keys includes:
