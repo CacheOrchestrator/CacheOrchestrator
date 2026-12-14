@@ -119,6 +119,49 @@ public class OutputCacheHttpLifecycleTests
     }
 
     [Theory]
+    [InlineData("Accept", "text/html", "application/json")]
+    [InlineData("X-Sort", "name", "date")]
+    public async Task RepeatedHeaderValues_PreserveOrderAndBoundaries(string header, string first, string second)
+    {
+        var config = BaseConfig("catalog");
+        if (header != "Accept")
+            config["Cache:Domains:catalog:VaryByHeaders:0"] = header;
+
+        var (client, app) = await StartAsync(config, host =>
+        {
+            host.MapGet("/ordered", async (HttpContext http, IDomainDataCache cache) =>
+                await cache.GetOrSetAsync<string>(http, _ => Task.FromResult(
+                    string.Join("|", http.Request.Headers[header].ToArray()))))
+                .CacheOutputWithDomain("catalog");
+        });
+        await using var lifetime = app;
+        using var httpClient = client;
+
+        async Task CheckAsync(string[] values, string status)
+        {
+            string expected = string.Join("|", values);
+            // HttpClient parses a comma-separated Accept value into separate values.
+            var context = await app.GetTestServer().SendAsync(http =>
+            {
+                http.Request.Method = HttpMethods.Get;
+                http.Request.Path = "/ordered";
+                http.Request.Headers[header] = values;
+            }, TestContext.Current.CancellationToken);
+            context.Response.StatusCode.Should().Be(StatusCodes.Status200OK);
+            using var reader = new StreamReader(context.Response.Body);
+            (await reader.ReadToEndAsync(TestContext.Current.CancellationToken)).Should().Be(expected);
+            context.Response.Headers.GetCommaSeparatedValues("Vary").Should().Contain(header);
+            context.Response.Headers["X-CacheOrchestrator"].Single().Should().Contain("oc=" + status);
+        }
+
+        await CheckAsync([first, second], "miss");
+        await CheckAsync([second, first], "miss");
+        await CheckAsync([second, first], "hit");
+        await CheckAsync([first + "," + second], "miss");
+        await CheckAsync([first, second], "hit");
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task RepeatedQueryValues_PreserveOrderAndBoundaries(bool allowlist)

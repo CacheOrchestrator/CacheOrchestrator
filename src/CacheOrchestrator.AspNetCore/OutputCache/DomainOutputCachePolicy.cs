@@ -372,7 +372,10 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
             for (int i = 0; i < vary.HeaderNames.Count; i++)
             {
                 string headerName = vary.HeaderNames[i];
-                if (!currentHeaders.Contains(headerName))
+                StringValues values = http.Request.Headers[headerName];
+                if (values.Count > 1)
+                    currentHeaders = ApplyRepeatedHeaderVary(context, currentHeaders, headerName, values);
+                else if (!currentHeaders.Contains(headerName))
                     currentHeaders = StringValues.Concat(currentHeaders, headerName);
             }
 
@@ -400,6 +403,21 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
         }
 
         RegisterResponseHeaders(http, opts, OutputCacheResult.Miss, vary: vary);
+    }
+
+    private static StringValues ApplyRepeatedHeaderVary(
+        OutputCacheContext context, StringValues nativeHeaders, string name, StringValues values)
+    {
+        // Native OC sorts multi-value headers in place. Encode each value separately so
+        // order and boundaries survive, including empty values and embedded delimiters.
+        string canonical = QueryString.Create([new KeyValuePair<string, StringValues>("v", values)]).ToString();
+        context.CacheVaryByRules.VaryByValues["co-vary:header:" + name.ToUpperInvariant()] =
+            Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
+
+        // An earlier policy may already have registered this name with the native provider.
+        if (nativeHeaders.Count == 0)
+            return nativeHeaders;
+        return new StringValues(nativeHeaders.Where(h => !string.Equals(h, name, StringComparison.OrdinalIgnoreCase)).ToArray());
     }
 
     private static void ApplyQueryVary(OutputCacheContext context, IReadOnlyList<string> keys)

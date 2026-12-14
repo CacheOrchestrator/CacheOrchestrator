@@ -44,7 +44,7 @@ Contract   → reusable named extractor (DI); instance stored on endpoint metada
 >
 > When that is clear, the feature set fits the case: named contracts for structured body fields, content-hash for opaque documents, or Url when path/query alone identify the read.
 >
-> **Content-hash cost:** `.WithContentHashCacheIdentity` / `[ContentHashCacheIdentity]` **buffers** the request body (up to `maxBodyBytes`) and hashes it on the identity path. That adds CPU and temporary memory versus Url-only GET/HEAD. Prefer a named contract when you can extract a few stable fields; use content-hash when the body is opaque (typical GraphQL) and keep `maxBodyBytes` as tight as your largest legitimate query allows. Oversized bodies bypass caching (no silent truncation) and are logged at **Warning**.
+> **Content-hash cost.** `.WithContentHashCacheIdentity` and `[ContentHashCacheIdentity]` use `maxBodyBytes` to limit identity hashing. Rewind buffering can use memory and temporary disk space as the endpoint reads the full body. Configure request size limits on the server. Prefer a named contract when you can extract a few stable fields. For opaque bodies such as GraphQL documents, choose a limit that covers the largest query you want to cache. Oversized bodies bypass caching and are logged at **Warning**.
 
 ---
 

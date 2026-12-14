@@ -35,6 +35,8 @@ All under `Cache:Domains:{name}:` (and `DomainDefaults`).
 
 The layer-specific dimensions live in their nested sections: `DataCache.VaryOnEncoding`, `DataCache.VaryOnPublicAddress`, `OutputCache.EncodingNormalizationList`, and `OutputCache.VaryByHost`.
 
+For raw, non-sensitive headers used in cache keys, Output Cache preserves the order and boundaries of the values received by ASP.NET Core. Two separate `X-Sort` values `name` and `date` select a different entry from the reverse order or a single `name,date` value. The handler sees the original order and the response still advertises `Vary: X-Sort` when enabled.
+
 When Output Cache is off or a cache identity contract returns no material, a cacheable client response still needs `Vary`. With `EmitResponseVary` enabled, the policy merges non-sensitive header names from the domain and `ICacheVaryBuilder.AddHeader` calls with the endpoint's existing `Vary` tokens. Contributors run with the Output Cache surface even when only response header names are needed. The policy skips built-in query, cookie and user key generation on that path.
 
 Normalization changes cache identity, not the request. CacheOrchestrator stores the canonical single token or complete original negotiation as named vary material for both Output Cache and Data Cache while the endpoint handler continues to see the original `Accept`, `Accept-Language`, and `Accept-Encoding` headers. The response `Vary` header advertises configured non-secret header dimensions even when the request omits them, so intermediate caches do not pin a default representation.
