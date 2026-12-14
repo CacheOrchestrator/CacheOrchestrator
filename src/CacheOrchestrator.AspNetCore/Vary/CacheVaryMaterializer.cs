@@ -78,13 +78,13 @@ public sealed class CacheVaryMaterializer
         return builder.ToMaterial();
     }
 
-    internal IReadOnlyList<string> BuildResponseVary(HttpContext http, DomainHttpCacheOptions options)
+    internal (IReadOnlyList<string> Names, bool HasSensitiveHeader) BuildResponseVary(HttpContext http, DomainHttpCacheOptions options)
     {
         // An OC bypass needs header names only. Skip key material, cookies, claims and query parsing.
         Builder builder = new(http, responseOnly: true);
         ApplyBuiltIn(http, options, CacheVarySurface.OutputCache, builder);
         ApplyContributors(http, options, CacheVarySurface.OutputCache, builder);
-        return builder.ResponseVaryHeaderNames;
+        return (builder.ResponseVaryHeaderNames, builder.HasSensitiveHeader);
     }
 
     private void ApplyContributors(HttpContext http, DomainHttpCacheOptions options, CacheVarySurface surface, Builder builder)
@@ -439,26 +439,29 @@ public sealed class CacheVaryMaterializer
             ResponseOnly = responseOnly;
         }
 
+        public bool HasSensitiveHeader { get; private set; }
+
         public void AddHeader(string headerName)
         {
             if (string.IsNullOrWhiteSpace(headerName))
                 return;
             headerName = headerName.Trim();
 
-            if (ResponseOnly)
-            {
-                if (!IsSensitiveHeader(headerName))
-                    AddResponseVaryHeader(headerName);
-                return;
-            }
-
-            // Sensitive headers must never enter OC HeaderNames (framework would store raw values).
+            // Contributors can declare a sensitive dimension even on requests without a value.
             if (IsSensitiveHeader(headerName))
             {
+                HasSensitiveHeader = true;
+                if (ResponseOnly)
+                    return;
                 StringValues raw = _http.Request.Headers[headerName];
                 if (raw.Count == 0)
                     return;
                 AddBuiltInHash("hdr:" + headerName, raw.ToString());
+                return;
+            }
+            if (ResponseOnly)
+            {
+                AddResponseVaryHeader(headerName);
                 return;
             }
 
@@ -558,6 +561,7 @@ public sealed class CacheVaryMaterializer
             HeaderNames = (IReadOnlyList<string>?)_headers ?? Array.Empty<string>(),
             Values = _values ?? EmptyValues,
             QueryKeys = _queryKeys,
+            HasSensitiveHeader = HasSensitiveHeader,
             ResponseVaryHeaderNames = ResponseVaryHeaderNames,
         };
     }

@@ -157,6 +157,89 @@ public class CloudflareOutputCacheHttpTests
             new EdgeTagProjector().Project("edge-test-edge-edge", CacheTags.Domain("catalog")));
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task MissingRevision_LeavesExplicitClientAndEdgePolicyIntact(bool output)
+    {
+        await using var app = BuildCatalogApp(revision: true, configure: config =>
+            config["Cache:Domains:catalog:OutputCache:Enabled"] = output.ToString());
+        app.MapGet("/row", () => "ok").CacheOutputWithDomain("catalog").WithCacheIdentity(["GET"], "row");
+        var token = TestContext.Current.CancellationToken;
+        await app.StartAsync(token);
+        using var client = app.GetTestClient();
+        using var response = await client.GetAsync("/row", token);
+        Assert.Contains(output ? "oc=bypass" : "oc=off", response.Headers.GetValues("X-CacheOrchestrator").Single());
+        Assert.True(response.Headers.CacheControl?.Public);
+        Assert.Equal(600, GetCloudflareMaxAge(response));
+    }
+
+    private sealed class DraftContract : ICacheIdentityContract
+    {
+        public string Name => "draft";
+        public ValueTask<CacheIdentityMaterial?> BuildAsync(CacheIdentityContext context, CancellationToken cancellationToken)
+            => ValueTask.FromResult(context.HttpContext.Request.Headers.ContainsKey("X-Draft")
+                ? null : CacheIdentityMaterial.Empty);
+    }
+
+    [Theory]
+    [InlineData(true, false, "cookie")]
+    [InlineData(false, true, "cookie")]
+    [InlineData(false, false, "header")]
+    [InlineData(true, true, "header")]
+    [InlineData(true, true, "contract")]
+    [InlineData(false, false, "contract")]
+    [InlineData(false, true, "client-only")]
+    public async Task ServerOnlyVariants_BlockExternalReuse(bool output, bool varnish, string mode)
+    {
+        bool named = mode is "contract" or "client-only";
+        await using var app = BuildCatalogApp(configure: config =>
+        {
+            config["Cache:Domains:catalog:OutputCache:Enabled"] = output.ToString();
+            if (mode == "cookie")
+                config["Cache:Domains:catalog:VaryByCookies:0"] = "theme";
+            if (mode == "header")
+                config["Cache:Domains:catalog:VaryByHeaders:0"] = "X-Api-Key";
+            if (varnish)
+            {
+                config["Cache:EdgeInstances:edge:Provider"] = "Varnish";
+                config["Cache:EdgeInstances:edge:Varnish:PurgeUrl"] = "http://localhost/purge";
+                config["Cache:EdgeInstances:edge:Varnish:ApiKey"] = "test";
+            }
+        }, contract: new DraftContract());
+        int calls = 0;
+        string header = named ? "X-Draft" : mode == "header" ? "X-Api-Key" : "Cookie";
+        var route = app.MapGet("/theme", async (HttpContext http, IDomainDataCache cache) =>
+        {
+            string Read() => $"{http.Request.Headers[header]}-{++calls}";
+            return mode == "client-only" ? Read() :
+                await cache.GetOrSetAsync(http, _ => Task.FromResult(Read()), http.RequestAborted);
+        }).CacheOutputWithDomain("catalog");
+        if (named)
+            route.WithCacheIdentity(["GET"], "draft");
+        var token = TestContext.Current.CancellationToken;
+        await app.StartAsync(token);
+        using var client = app.GetTestClient();
+        async Task Check(string? value, int expected, string status)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, "/theme");
+            if (value is not null)
+                request.Headers.Add(header, value);
+            using var response = await client.SendAsync(request, token);
+            Assert.Equal($"{value}-{expected}", await response.Content.ReadAsStringAsync(token));
+            Assert.Contains("oc=" + (output ? status : "off"), response.Headers.GetValues("X-CacheOrchestrator").Single());
+            Assert.True(response.Headers.CacheControl?.NoStore);
+            Assert.False(response.Headers.Contains(varnish ? "xkey" : "Cache-Tag"));
+            Assert.Equal(varnish ? "0" : "no-store", response.Headers.GetValues(
+                varnish ? "X-CacheOrchestrator-Edge-Cacheable" : "Cloudflare-CDN-Cache-Control").Single());
+        }
+        await Check(null, 1, "miss");
+        await Check("theme=dark", 2, named ? "bypass" : "miss");
+        await Check("theme=light", 3, named ? "bypass" : "miss");
+        await Check("theme=dark", named ? 4 : 2, named ? "bypass" : "hit");
+        await Check(null, mode == "client-only" ? 5 : 1, "hit");
+    }
+
     [Fact]
     public async Task ConfigurationReload_VersionAndDisable_QueueDomainPurges()
     {
@@ -193,10 +276,12 @@ public class CloudflareOutputCacheHttpTests
         await WaitForJobsAsync(queue, 1);
         reload.Provider.SetAndReload("Cache:Domains:catalog:VaryByHeaders:0", "X-Tenant");
         await WaitForJobsAsync(queue, 2);
-        reload.Provider.SetAndReload("Cache:Domains:catalog:Edge:Enabled", "false");
+        reload.Provider.SetAndReload("Cache:Domains:catalog:VaryByCookies:0", "theme");
         await WaitForJobsAsync(queue, 3);
+        reload.Provider.SetAndReload("Cache:Domains:catalog:Edge:Enabled", "false");
+        await WaitForJobsAsync(queue, 4);
 
-        queue.Jobs.Should().HaveCount(3);
+        queue.Jobs.Should().HaveCount(4);
         queue.Jobs.Should().OnlyContain(job => job.Tags.Single() ==
             new EdgeTagProjector().Project("edge-reload-edge-edge", CacheTags.Domain("catalog")));
     }
@@ -284,7 +369,7 @@ public class CloudflareOutputCacheHttpTests
     }
 
     private static WebApplication BuildCatalogApp(bool strict = false, bool authenticated = false,
-        Action<ConfigurationManager>? configure = null, IEdgeInvalidationQueue? queue = null)
+        Action<ConfigurationManager>? configure = null, IEdgeInvalidationQueue? queue = null, ICacheIdentityContract? contract = null, bool revision = false)
     {
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
         builder.Logging.ClearProviders();
@@ -310,6 +395,10 @@ public class CloudflareOutputCacheHttpTests
             ["Cache:Domains:catalog:Edge:TtlSeconds"] = "600"
         });
         configure?.Invoke(builder.Configuration);
+        if (revision)
+            builder.Services.AddEntityRevisionContract("row", (_, _) => ValueTask.FromResult<string?>(null));
+        if (contract is not null)
+            builder.Services.AddSingleton(contract);
         if (queue is not null)
             builder.Services.AddSingleton(queue);
         builder.Services.AddCacheOrchestrator(builder.Configuration);

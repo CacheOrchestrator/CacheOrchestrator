@@ -13,6 +13,8 @@ Upgrade readers and invalidators together. Data Cache uses the new `co31:` prefi
 
 Use lowercase hex for binary IDs. Supply timestamps in the [same format as typed IDs](../reference/entity-footprint.md#typed-ids) when passing strings. During a rolling upgrade, older processes can still serve old entries and miss targeted invalidations. Drain those processes or isolate traffic and use domain-wide invalidation during the transition. Purge affected Edge domains after draining old writers and before allowing reuse. Account for old entries on rollback too.
 
+Domains with `VaryByCookies` or sensitive `VaryByHeaders` and methods with custom named identity contracts now send `Cache-Control: no-store` and disable Edge reuse, even if a cookie or header is missing or a contract returns material. Server caching remains available. The built-in revision contract retains the configured client policy. Changing cookie variation queues a domain purge on Edge reload. A deployment alone cannot recall old public responses. Purge Edge after draining older hosts and allow previous browser lifetimes to expire or change the URL before serving sensitive variants.
+
 ## Choose the application composition
 
 Libraries target .NET 8 and .NET 10. Use a serviced .NET 10 runtime for production. The net8.0 asset remains available for compatibility with existing applications. Microsoft ended .NET 8 servicing on November 10, 2026. See the [.NET support policy](https://dotnet.microsoft.com/en-us/platform/support/policy/dotnet-core). Admin Console is a separate .NET 10 application. The [composition recipes](../how-to/composition.md) show complete registrations for web applications, HTTP-free workers, FusionCache, HybridCache, Redis and EF invalidation.

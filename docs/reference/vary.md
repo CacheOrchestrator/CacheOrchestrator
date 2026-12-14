@@ -35,6 +35,8 @@ All under `Cache:Domains:{name}:` (and `DomainDefaults`).
 
 The layer-specific dimensions live in their nested sections: `DataCache.VaryOnEncoding`, `DataCache.VaryOnPublicAddress`, `OutputCache.EncodingNormalizationList`, and `OutputCache.VaryByHost`.
 
+Configured cookie and sensitive header dimensions force client `no-store` and Edge bypass on every variant, including missing values. Declaring a sensitive header via `AddHeader` also blocks downstream storage. Declare it unconditionally. These dimensions still partition server caches.
+
 For raw, non-sensitive headers used in cache keys, Output Cache preserves the order and boundaries of the values received by ASP.NET Core. Two separate `X-Sort` values `name` and `date` select a different entry from the reverse order or a single `name,date` value. The handler sees the original order and the response still advertises `Vary: X-Sort` when enabled.
 
 When Output Cache is off or a cache identity contract returns no material, a cacheable client response still needs `Vary`. With `EmitResponseVary` enabled, the policy merges non-sensitive header names from the domain and `ICacheVaryBuilder.AddHeader` calls with the endpoint's existing `Vary` tokens. Contributors run with the Output Cache surface even when only response header names are needed. The policy skips built-in query, cookie and user key generation on that path.

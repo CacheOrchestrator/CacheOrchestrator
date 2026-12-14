@@ -367,6 +367,7 @@ internal sealed class EdgeDomainChangeMonitor : BackgroundService,
         "varyByAccept",
         "varyByAcceptLanguage",
         "varyByHeaders",
+        "varyByCookies",
         "emitResponseVary",
         "clientCache.cacheability",
         "clientCache.forcePrivateWhenAuthenticated"
@@ -397,6 +398,8 @@ internal sealed class EdgeDomainChangeMonitor : BackgroundService,
                     ?? Pick(domain.VaryByAcceptLanguage, defaults.VaryByAcceptLanguage, false)),
             ["varyByHeaders"] = JsonSerializer.SerializeToElement(
                 overlay?.VaryByHeaders ?? domain.VaryByHeaders ?? defaults.VaryByHeaders ?? []),
+            ["varyByCookies"] = JsonSerializer.SerializeToElement(
+                overlay?.VaryByCookies ?? domain.VaryByCookies ?? defaults.VaryByCookies ?? []),
             ["emitResponseVary"] = JsonSerializer.SerializeToElement(
                 overlay?.EmitResponseVary ?? Pick(domain.EmitResponseVary, defaults.EmitResponseVary, true)),
             ["clientCache.cacheability"] = JsonSerializer.SerializeToElement(

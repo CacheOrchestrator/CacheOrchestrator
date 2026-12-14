@@ -277,10 +277,17 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
         bool eligibleMethod = identityMeta is null
             ? HttpMethods.IsGet(http.Request.Method) || HttpMethods.IsHead(http.Request.Method)
             : identityMeta.TryGetBinding(http.Request.Method, out identityBinding);
+        // Browser and Edge lookups happen before a custom contract can reject a draft.
+        // Revision contracts only isolate server entries and keep their client policy.
+        bool serverOnly = opts.VaryByCookiesArray is { Length: > 0 }
+            || (opts.VaryByHeadersArray is { } headers
+                && Array.Exists(headers, static name => CacheVaryMaterializer.IsSensitiveHeader(name?.Trim() ?? string.Empty)))
+            || identityBinding?.Contract is not (null or CacheIdentityServiceCollectionExtensions.RevisionContract);
+        ClientCacheClass? clientPolicy = serverOnly ? ClientCacheClass.NoStore : null;
         if (!eligibleMethod)
         {
             // Method bindings decide OC eligibility. Strict response privacy applies to every method.
-            if (opts.RequireAllAuthClaims)
+            if (opts.RequireAllAuthClaims || serverOnly)
             {
                 context.AllowCacheLookup = false;
                 context.AllowCacheStorage = false;
@@ -307,12 +314,12 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
         }
 
         // A domain version and resource ID can outlive many revisions, even with OC disabled.
-        if (identityBinding?.Contract is not CacheIdentityServiceCollectionExtensions.RevisionContract)
+        if (!serverOnly && identityBinding?.Contract is not CacheIdentityServiceCollectionExtensions.RevisionContract)
             ApplyETag(http, opts, entityKind, resourceId);
 
         if (!opts.OutputCacheEnabled)
         {
-            RegisterResponseHeaders(http, opts, OutputCacheResult.Off);
+            RegisterResponseHeaders(http, opts, OutputCacheResult.Off, clientPolicy);
             return;
         }
 
@@ -328,7 +335,7 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
             if (identityMaterial is null)
             {
                 CacheIdentityApplicator.StoreOnFeature(http, material: null, bypass: true, logger);
-                RegisterResponseHeaders(http, opts, OutputCacheResult.Bypass);
+                RegisterResponseHeaders(http, opts, OutputCacheResult.Bypass, clientPolicy);
                 return;
             }
 
@@ -402,7 +409,7 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
             context.Tags.Add(CacheTags.EntityKind(opts.Domain, entityKind));
         }
 
-        RegisterResponseHeaders(http, opts, OutputCacheResult.Miss, vary: vary);
+        RegisterResponseHeaders(http, opts, OutputCacheResult.Miss, clientPolicy, vary);
     }
 
     private static StringValues ApplyRepeatedHeaderVary(
@@ -711,12 +718,15 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
         if (forceClient is null && http.RequestServices.GetService<ICacheResponseContributor>() is not null)
             CacheResponseTagStaging.Initialize(http, opts.Domain);
         IReadOnlyList<string>? varyNames = vary?.ResponseVaryHeaderNames;
-        if (opts.EmitResponseVary && forceClient is null && varyNames is null)
+        bool sensitive = vary?.HasSensitiveHeader == true;
+        if (forceClient is null && varyNames is null)
         {
             // Responses can still be cached downstream when OC is off or identity resolution bypasses it.
-            varyNames = http.RequestServices
+            (varyNames, sensitive) = http.RequestServices
                 .GetRequiredService<CacheVaryMaterializer>().BuildResponseVary(http, opts);
         }
+        if (sensitive)
+            forceClient = ClientCacheClass.NoStore;
         if (forceClient is null && ShouldForcePrivate(http, opts))
             forceClient = ClientCacheClass.Private;
         http.Response.OnStarting(ApplyHeadersAsync, (http, opts, defaultOutput, forceClient, varyNames));

@@ -20,7 +20,8 @@ internal static class DomainSettingsInvalidationPlanner
         "treatAuthorizationAsAuthSignal",
         "varyByAccept",
         "varyByAcceptLanguage",
-        "varyByHeaders"
+        "varyByHeaders",
+        "varyByCookies"
     };
 
     private static readonly HashSet<string> ImmediateDataDecreaseSettings = new(StringComparer.OrdinalIgnoreCase)

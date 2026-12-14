@@ -142,6 +142,8 @@ Use a contract when **Url or raw body hash is the wrong cache key** for your bus
 - Only a **subset** of body fields matters (e.g. `q` + `sort` + `page`). UI-only fields must not fragment the cache.
 - Some requests must **not** be cached (empty query, drafts) — return `null`.
 
+A custom named contract makes the bound method server-cache-only. The response policy sends `no-store` and bypasses Edge on both hits and misses, including requests where the contract returns material. Otherwise an external cache could answer the next draft request before the contract runs. With Output Cache off, Data Cache evaluates the contract on demand. A client-only response needs no contract execution. The built-in `AddEntityRevisionContract` only controls server entries and suppresses generated ETags. Set client and Edge policy separately for revisioned data.
+
 Content-hash keys on the entire raw body (good for opaque GraphQL documents). A contract encodes *your* notion of “same search”.
 
 ### Contract registration

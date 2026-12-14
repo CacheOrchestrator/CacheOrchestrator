@@ -207,7 +207,7 @@ The Admin settings PATCH accepts `applyImmediately: true` for the optional actio
 | `RequireAllAuthClaims` | New OC/DC generation and Edge domain purge on configuration reload | Configuration only |
 | `Version` | New OC/DC generation; enabled Edge domain purged | Same; the flag is not needed |
 | `AuthBypassMode`, `VaryOutputCacheByUser`, `TreatAuthorizationAsAuthSignal`, `AuthVaryIncludeAuthorizationHash`, `VaryByAuthClaims` | New OC/DC key-policy generation; stricter bypass also takes effect on new requests | Same; Edge is additionally purged where the change is an Edge safety rule |
-| `VaryByAccept`, `AcceptNormalizationList`, `VaryByAcceptLanguage`, `AcceptLanguageNormalizationList`, `VaryByHeaders`, `VaryByQueryKeys`, `IgnoreQueryKeys`, `VaryByCookies` | New OC/DC key-policy generation. Edge is automatically purged for changed native header-vary dimensions (`VaryByAccept`, `VaryByAcceptLanguage`, `VaryByHeaders`) | Same |
+| `VaryByAccept`, `AcceptNormalizationList`, `VaryByAcceptLanguage`, `AcceptLanguageNormalizationList`, `VaryByHeaders`, `VaryByQueryKeys`, `IgnoreQueryKeys`, `VaryByCookies` | New OC/DC key-policy generation. Edge is automatically purged for changed header or cookie dimensions (`VaryByAccept`, `VaryByAcceptLanguage`, `VaryByHeaders`, `VaryByCookies`) | Same |
 | `EmitResponseVary` | `false → true` automatically purges enabled Edge; other changes affect new responses | Same |
 | `DataCache.RespectAuthBypass`, `DataCache.VaryOnPublicAddress`, `DataCache.VaryOnEncoding` | Relevant DC bypass/key-policy changes apply immediately; old key generation expires naturally | Same |
 | `OutputCache.VaryByHost`, `OutputCache.EncodingNormalizationList` | New OC key-policy generation; old generation expires naturally | Same |

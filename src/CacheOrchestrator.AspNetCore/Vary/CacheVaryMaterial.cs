@@ -5,6 +5,8 @@ namespace CacheOrchestrator.Vary;
 /// </summary>
 public sealed class CacheVaryMaterial
 {
+    internal bool HasSensitiveHeader { get; init; }
+
     /// <summary>Request header names to vary on (Output Cache <c>HeaderNames</c> / Fusion hash).</summary>
     public IReadOnlyList<string> HeaderNames { get; init; } = [];
 
