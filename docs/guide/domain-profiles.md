@@ -228,9 +228,12 @@ CacheOrchestrator-generated ETags are based on the domain generation, not a hash
 
 | `ETagMode` | Behaviour | Use it for |
 |------------|-----------|------------|
+| `Auto` (default) | `Version` for domain-only endpoints, `None` for entity details and collections | Domains with mixed endpoint scopes |
 | `Version` | One generation ETag shared by the domain | Immutable snapshot domains |
 | `Resource` | A distinct ETag per resource identity, still derived from domain `Version` | Snapshot resources when intermediaries require distinct validators |
 | `None` | CacheOrchestrator emits no ETag | Dynamic resources invalidated under a stable version |
+
+The policy resolves `Auto` per endpoint using the entity kind available when Output Cache runs. For a domain-only endpoint that changes within a version, set `None` explicitly. For an immutable entity snapshot, choose `Version` or `Resource` explicitly.
 
 `Resource` makes validators distinct, but it does not make them change when one row is invalidated under the same domain version. For dynamic data, use `None` or implement a true application-owned ETag from a row version or update timestamp, including conditional request handling.
 

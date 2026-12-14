@@ -66,7 +66,7 @@ public class DefaultDomainKeyGeneratorTests
 
         string key = _sut.Generate(cfg, http);
 
-        key.Should().MatchRegex($"^co31:catalog:{cfg.VersionHex}:u:[0-9a-f]{{16}}$");
+        key.Should().MatchRegex($"^co3[.]1:catalog:{cfg.VersionHex}:u:[0-9a-f]{{16}}$");
     }
 
     [Fact]
@@ -80,7 +80,7 @@ public class DefaultDomainKeyGeneratorTests
         string key2 = _sut.Generate(cfg, http);
 
         key1.Should().Be(key2);
-        key1.Should().MatchRegex($"^co31:products:{cfg.VersionHex}:e:[0-9a-f]{{16}}$");
+        key1.Should().MatchRegex($"^co3[.]1:products:{cfg.VersionHex}:e:[0-9a-f]{{16}}$");
     }
 
     [Fact]
@@ -111,7 +111,7 @@ public class DefaultDomainKeyGeneratorTests
 
         string key = _sut.Generate(cfg, http);
 
-        key.Should().MatchRegex($"^co31:products:{cfg.VersionHex}:u:[0-9a-f]{{16}}$");
+        key.Should().MatchRegex($"^co3[.]1:products:{cfg.VersionHex}:u:[0-9a-f]{{16}}$");
     }
 
     [Fact]

@@ -24,6 +24,7 @@ The path deliberately chooses the domain policy before infrastructure. The endpo
 | Goal | Page |
 |------|------|
 | See a working miss, hit, and invalidation | [Getting started](getting-started.md) |
+| Upgrade an existing application | [Upgrading to 3.x](upgrading-to-3.md) |
 | Understand what CacheOrchestrator coordinates | [Concepts](concepts.md) |
 | Design a snapshot or CRUD domain | [Domain profiles](domain-profiles.md) |
 | Decide which NuGet packages to install | [Packages](packages.md) |

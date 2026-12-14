@@ -1,8 +1,6 @@
 using CacheOrchestrator.Utilities;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
-using System.Globalization;
-using System.Numerics;
 
 namespace CacheOrchestrator.OutputCache;
 
@@ -11,22 +9,6 @@ namespace CacheOrchestrator.OutputCache;
 /// </summary>
 public static class EndpointConventionBuilderExtensions
 {
-    /// <summary>
-    /// Canonicalizes a detail endpoint's integer route ID before tagging and Data Cache lookup.
-    /// Use the handler's integer type and a matching route constraint. Other IDs retain their text.
-    /// </summary>
-    public static RouteHandlerBuilder WithIntegerEntityId<TId>(this RouteHandlerBuilder builder)
-        where TId : struct, IBinaryInteger<TId>
-    {
-        ArgumentNullException.ThrowIfNull(builder);
-        return builder.WithMetadata(new IntegerEntityId(static raw =>
-            TId.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out TId id)
-                ? id.ToString(null, CultureInfo.InvariantCulture)
-                : raw));
-    }
-
-    internal sealed record IntegerEntityId(Func<string, string> Format);
-
     /// <summary>
     /// Binds a fixed cache domain to this endpoint's output cache policy (domain tag only).
     /// </summary>

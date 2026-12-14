@@ -162,7 +162,7 @@ Declare representation headers in `VaryByHeaders` or call `AddHeader` in a contr
 
 **Upgrading from 3.0.** The new Output Cache policy generation makes existing OC entries unreachable to upgraded instances. Expect cold OC reads during rollout. Data Cache keys change for contributions using [reserved materializer names](vary.md#reserved-vary-names). Drain old instances and purge affected Edge copies when tightening visibility. Previously delivered browser copies follow their original freshness policy.
 
-**ETag** modes are `Version` (generation), `Resource` (per URL or id) and `None`. [Revision-bound methods](invalidation.md#isolating-concurrent-entity-reads) and strict domains suppress generated ETags. See [domain-profiles.md](../guide/domain-profiles.md).
+**ETag** defaults to `Auto`. A domain-only endpoint uses `Version` (generation). An endpoint with an entity kind uses `None`, including collections. Explicit `Version`, `Resource` (per URL or ID) and `None` override this selection. [Revision-bound methods](invalidation.md#isolating-concurrent-entity-reads) and strict domains suppress generated ETags. See [domain-profiles.md](../guide/domain-profiles.md).
 
 **Request lifetime.** Route identity is available to entity helpers even when authentication or a request directive bypasses caching. An explicit Data Cache domain changes subsequent data operations. The endpoint keeps its original Output Cache status policy, response tags and client headers. Each HTTP data operation passes the snapshot used to build its key through to Core, including when configuration reloads during the request.
 

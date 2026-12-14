@@ -102,6 +102,46 @@ public class HttpConfigurationOwnershipTests
         result.Failures.Should().Contain(message => message.Contains("Redis", StringComparison.Ordinal));
     }
 
+    [Theory]
+    [InlineData(0, 0)]
+    [InlineData(1, 1)]
+    [InlineData(30, 30)]
+    [InlineData(60, 60)]
+    [InlineData(120, 60)]
+    public void ClientTtl_OmittedMinimumFollowsEffectiveTtl(int ttl, int expected)
+    {
+        DomainClientCacheSettings defaults = new() { TtlSeconds = 15 };
+        DomainClientCacheSettings domain = new() { TtlSeconds = ttl };
+        CacheOrchestratorHttpOptions options = new()
+        {
+            DomainDefaults = new() { ClientCache = defaults },
+            Domains = { ["products"] = new() { ClientCache = domain } }
+        };
+
+        new CacheOrchestratorHttpOptionsValidator().Validate(null, options).Succeeded.Should().BeTrue();
+        DomainClientCacheSettings.ResolveTtls(null, defaults).Minimum.Should().Be(15);
+        DomainClientCacheSettings.ResolveTtls(domain, defaults).Minimum.Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData(null, 60, false)]
+    [InlineData(60, null, false)]
+    [InlineData(0, 60, true)]
+    [InlineData(5, 60, true)]
+    public void HttpValidator_PreservesExplicitClientMinimum(int? minimum, int? inherited, bool valid)
+    {
+        CacheOrchestratorHttpOptions options = new()
+        {
+            DomainDefaults = new() { ClientCache = new() { TtlMinSeconds = inherited } },
+            Domains =
+            {
+                ["products"] = new() { ClientCache = new() { TtlSeconds = 30, TtlMinSeconds = minimum } }
+            }
+        };
+
+        new CacheOrchestratorHttpOptionsValidator().Validate(null, options).Succeeded.Should().Be(valid);
+    }
+
     [Fact]
     public void HttpValidator_RejectsInheritedClientTtlRelationship()
     {

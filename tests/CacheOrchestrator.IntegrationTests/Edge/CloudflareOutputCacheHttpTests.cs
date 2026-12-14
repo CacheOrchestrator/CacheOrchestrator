@@ -112,6 +112,40 @@ public class CloudflareOutputCacheHttpTests
         queue.Jobs.Should().ContainSingle();
     }
 
+    [Theory]
+    [InlineData(30, 30, 1)]
+    [InlineData(120, 60, 0)]
+    [InlineData(0, 600, 0)]
+    public async Task ImmediateTtlPatch_PurgesEdgeOnlyWhenImplicitScheduleFloorShortensFreshness(
+        int ttl, int expectedEdgeTtl, int purges)
+    {
+        var queue = new RecordingEdgeInvalidationQueue();
+        await using var app = BuildCatalogApp(queue: queue, configure: config =>
+            config["Cache:Domains:catalog:ClientCache:ScheduledUpdateUtc"] = "2000-01-01T00:00:00Z");
+        app.MapGet("/catalog", () => "catalog").CacheOutputWithDomain("catalog");
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await app.StartAsync(cancellationToken);
+        using var client = app.GetTestClient();
+        using var initial = await client.GetAsync("/catalog", cancellationToken);
+        GetCloudflareMaxAge(initial).Should().Be(60);
+
+        await app.Services.GetRequiredService<ICacheOrchestratorManagement>().PatchSettingsAsync(
+            "catalog",
+            new AdminSettingsPatchRequest
+            {
+                Settings = new Dictionary<string, JsonElement>
+                {
+                    ["clientCache.ttlSeconds"] = JsonSerializer.SerializeToElement(ttl)
+                },
+                ApplyImmediately = true
+            },
+            cancellationToken);
+
+        using var updated = await client.GetAsync("/catalog", cancellationToken);
+        GetCloudflareMaxAge(updated).Should().Be(expectedEdgeTtl);
+        queue.Jobs.Should().HaveCount(purges);
+    }
+
     [Fact]
     public async Task RuntimeVersionChange_QueuesPurgeOnlyForEdgeEnabledDomain()
     {
@@ -424,6 +458,8 @@ public class CloudflareOutputCacheHttpTests
             builder.WebHost.UseUrls("http://127.0.0.1:0");
         else
             builder.WebHost.UseTestServer();
+        // The net10 test output includes the sample appsettings.json with explicit catalog TTLs.
+        builder.Configuration.Sources.Clear();
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Cache:Namespace"] = "edge-test",

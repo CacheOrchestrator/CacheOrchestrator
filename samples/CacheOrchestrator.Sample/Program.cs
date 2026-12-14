@@ -107,7 +107,6 @@ app.MapGet("/api/revisioned-products/{id:int}", async (
             : store.GetAsync(id.ToString(System.Globalization.CultureInfo.InvariantCulture), token), cancellationToken);
     return product is null ? Results.NotFound() : Results.Json(product);
 }).CacheOutputWithDomain("revisioned-products", resourceRouteKey: "id", entityKind: "products")
-  .WithIntegerEntityId<int>()
   .WithCacheIdentity(["GET", "HEAD"], "product-revision");
 app.MapVaryDemoEndpoint();
 app.MapPostIdentityDemoEndpoints();

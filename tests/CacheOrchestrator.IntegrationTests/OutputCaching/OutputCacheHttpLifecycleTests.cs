@@ -493,33 +493,69 @@ public class OutputCacheHttpLifecycleTests
     }
 
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task NumericAliases_OnlyShareTagsAndDataWhenOptedIn(bool numeric)
+    [InlineData("/items/{id:int}", "004", "4", true)]
+    [InlineData("/items/{id:long:min(1)}", "004294967296", "4294967296", true)]
+    [InlineData("/items/{id}", "004", "4", false)]
+    [InlineData("/items/{id:length(1,3)}", "004", "4", false)]
+    public async Task EntityRoute_OnlyIntegerConstraintsShareTagsAndData(
+        string route, string alias, string canonical, bool numeric)
     {
         var (client, app) = await StartAsync(BaseConfig("catalog"), a =>
-        {
-            var endpoint = a.MapGet("/items/{id:int}", (HttpContext http, IDomainDataCache cache) =>
+            a.MapGet(route, (HttpContext http, IDomainDataCache cache) =>
                 cache.GetOrSetEntityAsync<string>(http, _ => Task.FromResult<string?>("item")))
-                .CacheOutputWithDomain("catalog", resourceRouteKey: "id", entityKind: "items");
-            if (numeric)
-                endpoint.WithIntegerEntityId<int>();
+                .CacheOutputWithDomain("catalog", resourceRouteKey: "id", entityKind: "items"));
+        await using var host = app;
+        using var httpClient = client;
+        await GetAsync(client, $"/items/{alias}");
+        var (_, first, _) = await GetAsync(client, $"/items/{canonical}");
+        first.Should().Contain("oc=miss").And.Contain(numeric ? "dc=hit" : "dc=miss");
+        await app.Services.GetRequiredService<ICacheOrchestratorInvalidator>()
+            .InvalidateEntityAsync("catalog", "items", long.Parse(canonical, System.Globalization.CultureInfo.InvariantCulture),
+                TestContext.Current.CancellationToken);
+        var (_, after, _) = await GetAsync(client, $"/items/{alias}");
+        after.Should().Contain(numeric ? "oc=miss" : "oc=hit");
+        if (numeric)
+            after.Should().Contain("dc=miss");
+    }
+
+    [Theory]
+    [InlineData(null)]
+    [InlineData("Auto")]
+    public async Task AutoETag_UsesScopeWithinOneDomain_OnMissAndHit(string? mode)
+    {
+        var config = BaseConfig("catalog");
+        if (mode is not null)
+            config["Cache:Domains:catalog:OutputCache:ETagMode"] = mode;
+        var (client, app) = await StartAsync(config, a =>
+        {
+            a.MapGet("/summary", () => "summary").CacheOutputWithDomain("catalog");
+            a.MapGet("/items", () => "all").CacheOutputWithDomain("catalog", "items");
+            a.MapGet("/items/{id:int}", () => "item").CacheOutputWithDomain("catalog", "id", "items");
         });
         await using var host = app;
         using var httpClient = client;
-        await GetAsync(client, "/items/004");
-        var (_, canonical, _) = await GetAsync(client, "/items/4");
-        canonical.Should().Contain(numeric ? "dc=hit" : "dc=miss");
-        await app.Services.GetRequiredService<ICacheOrchestratorInvalidator>()
-            .InvalidateEntityAsync("catalog", "items", 4, TestContext.Current.CancellationToken);
-        var (_, alias, _) = await GetAsync(client, "/items/004");
-        alias.Should().Contain(numeric ? "oc=miss" : "oc=hit");
+
+        foreach (string status in new[] { "oc=miss", "oc=hit" })
+        {
+            foreach (string path in new[] { "/summary", "/items", "/items/4" })
+            {
+                var (response, diagnostic, _) = await GetAsync(client, path);
+                using (response)
+                {
+                    diagnostic.Should().Contain(status);
+                    if (path == "/summary")
+                        ETag(response).Should().NotBeNullOrEmpty();
+                    else
+                        ETag(response).Should().BeNull();
+                }
+            }
+        }
     }
 
     [Fact]
     public async Task MutableProduct_ConditionalGetAfterRefresh_ReturnsUpdatedBody()
     {
-        var config = BaseConfig("catalog", d => d["Cache:Domains:catalog:OutputCache:ETagMode"] = "None");
+        var config = BaseConfig("catalog");
         string value = "old";
         var (client, app) = await StartAsync(config, a =>
             a.MapGet("/items/{id:int}", () => value)

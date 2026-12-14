@@ -39,8 +39,7 @@ public static class GettingStartedEndpoints
         .CacheOutputWithDomain(
             "catalog",
             entityKind: "products",
-            resourceRouteKey: "id")
-        .WithIntegerEntityId<int>();
+            resourceRouteKey: "id");
 
         app.MapPut("/api/products/{id:int}", async (
             int id,

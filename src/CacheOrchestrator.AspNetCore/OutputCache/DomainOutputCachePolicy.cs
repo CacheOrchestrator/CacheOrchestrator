@@ -8,12 +8,16 @@ using CacheOrchestrator.Vary;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.AspNetCore.OutputCaching;
+using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.Routing.Constraints;
+using Microsoft.AspNetCore.Routing.Patterns;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
 using Microsoft.Net.Http.Headers;
 using System.Diagnostics;
+using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Security.Cryptography;
 using System.Text;
@@ -538,8 +542,8 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
             return null;
 
         string text = raw.ToString() ?? string.Empty;
-        if (http.GetEndpoint()?.Metadata.GetMetadata<EndpointConventionBuilderExtensions.IntegerEntityId>() is { } integer)
-            text = integer.Format(text);
+        if (http.GetEndpoint() is RouteEndpoint route)
+            text = FormatRouteId(route, ResourceRouteKey, text);
         string normalized = DomainName.NormalizeResourceId(text);
         if (string.IsNullOrEmpty(normalized))
             return null;
@@ -549,10 +553,41 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
         return normalized;
     }
 
+    private static string FormatRouteId(RouteEndpoint route, string key, string text)
+    {
+        // Use the matched route's parsed policies. An MVC action can have multiple route templates.
+        if (!route.RoutePattern.ParameterPolicies.TryGetValue(key,
+            out IReadOnlyList<RoutePatternParameterPolicyReference>? policies))
+        {
+            return text;
+        }
+
+        for (int i = 0; i < policies.Count; i++)
+        {
+            RoutePatternParameterPolicyReference policy = policies[i];
+            if (policy.ParameterPolicy is IntRouteConstraint
+                || string.Equals(policy.Content, "int", StringComparison.OrdinalIgnoreCase))
+            {
+                return int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out int id)
+                    ? id.ToString(CultureInfo.InvariantCulture) : text;
+            }
+
+            if (policy.ParameterPolicy is LongRouteConstraint
+                || string.Equals(policy.Content, "long", StringComparison.OrdinalIgnoreCase))
+            {
+                return long.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out long longId)
+                    ? longId.ToString(CultureInfo.InvariantCulture) : text;
+            }
+        }
+
+        return text;
+    }
+
     private static void ApplyETag(HttpContext http, DomainHttpCacheOptions opts, string? entityKind, string? resourceId)
     {
         switch (opts.ETagMode)
         {
+            case ETagMode.Auto when entityKind is not null:
             case ETagMode.None:
                 http.Response.Headers.Remove(HeaderNames.ETag);
                 break;
@@ -570,6 +605,7 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
                         (http.Request.QueryString.Value ?? string.Empty).AsSpan());
                 break;
 
+            case ETagMode.Auto:
             case ETagMode.Version:
             default:
                 http.Response.Headers.ETag = opts.ETag;

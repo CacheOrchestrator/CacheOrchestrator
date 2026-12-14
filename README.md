@@ -7,11 +7,21 @@
 [![Build Status](https://img.shields.io/github/actions/workflow/status/CacheOrchestrator/CacheOrchestrator/build.yml?branch=main&style=flat-square)](https://github.com/CacheOrchestrator/CacheOrchestrator/actions)
 [![NuGet](https://img.shields.io/nuget/vpre/CacheOrchestrator.svg?style=flat-square)](https://www.nuget.org/packages/CacheOrchestrator)
 
-**CacheOrchestrator coordinates caching and invalidation across .NET applications.** Define a domain once, then apply its policies to endpoints. Each layer keeps its own lifetime.
+**CacheOrchestrator is a multi-tier cache coordination and synchronized invalidation library for .NET.**
+
+**CacheOrchestrator** defines **Client Cache**, **Edge Cache**, **Output Cache**, and **Data Cache** policies through a **single domain** model. Each cache keeps its own responsibility, while the domain coordinates lifetimes, cache identity, and server-side invalidation.
 
 <img src="docs/assets/drawing-01.svg" height="350" alt="A request passing through Client Cache, Edge Cache, Output Cache, and Data Cache" />
 
-When a product price changes, one call can evict both the cached object and the HTTP responses tagged for that product. Optional Edge purges run asynchronously. Browsers keep existing copies until their freshness policy requires another request.
+A request can pass through the following cache layers:
+
+* **Client Cache (CC)** — prevents unnecessary requests from leaving the client.
+* **Edge Cache (EC)** — serves the stored HTTP response from an edge node (a CDN or a reverse proxy) so the request need not hit your server.
+* **Output Cache (OC)** — serves the stored HTTP response so the server endpoint need not run.
+* **Data Cache (L1/L2)** — serves the stored object so the factory (your database or service) need not run.
+
+
+In real-world applications, caching layers are often fragmented. You might have an in-memory Output Cache on one end, a Redis-backed Data Cache on the other, and optionally an Edge Cache—each operating with different TTLs. When these isolated layers aren't synchronized, they easily work against each other. CacheOrchestrator unifies them under a single domain model to coordinate their lifecycles and policies. This is especially critical for cache invalidation: clearing the Data Cache is pointless if the Output Cache or Edge Cache continues serving stale HTTP responses. CacheOrchestrator applies the same logical invalidation to Output Cache and Data Cache and, when the optional Edge integration is configured, queues a provider-specific tag purge. Edge delivery is asynchronous and best-effort; responses already cached by browsers remain subject to their client cache policy.
 
 ---
 
@@ -22,8 +32,7 @@ When a product price changes, one call can evict both the cached object and the 
 - [Why domains](#why-domains)
 - [Playground topology labs](#playground-topology-labs)
 - [Packages and applications](#packages-and-applications)
-- [Upgrading from 3.0 to 3.1](#upgrading-from-30-to-31)
-- [Upgrading to 3.0](#upgrading-to-30)
+- [Upgrading to 3.x](#upgrading-to-3x)
 - [Documentation](#documentation)
 
 ---
@@ -67,7 +76,7 @@ Sample notes: [samples/CacheOrchestrator.Minimal](samples/CacheOrchestrator.Mini
 
 ### Add it to your app
 
-Install the `CacheOrchestrator` meta package (`CacheOrchestrator.AspNetCore` + `CacheOrchestrator.FusionCache`). The integer route helper below requires version 3.1 or later.
+Install the `CacheOrchestrator` meta package (`CacheOrchestrator.AspNetCore` + `CacheOrchestrator.FusionCache`). The example uses the defaults in 3.1 and later.
 
 ```bash
 dotnet add package CacheOrchestrator
@@ -90,7 +99,7 @@ Configure a domain in `appsettings.json`:
       "catalog": {
         "Version": "1",
         "DataCache": { "TtlSeconds": 300 },
-        "OutputCache": { "TtlSeconds": 120, "ETagMode": "None" },
+        "OutputCache": { "TtlSeconds": 120 },
         "ClientCache": { "Cacheability": "Public", "TtlSeconds": 60 }
       }
     }
@@ -128,8 +137,7 @@ app.MapGet("/api/products/{id:int}", async (HttpContext http, int id, IDomainDat
     var product = await cache.GetOrSetEntityAsync(http, token => LoadProductAsync(id, token));
     return product is null ? Results.NotFound() : Results.Json(product);
 })
-.CacheOutputWithDomain("catalog", entityKind: "products", resourceRouteKey: "id")
-.WithIntegerEntityId<int>();
+.CacheOutputWithDomain("catalog", entityKind: "products", resourceRouteKey: "id");
 ```
 
 When that product changes, invalidate only that entity across Output Cache and Data Cache:
@@ -250,22 +258,12 @@ The library is **modular**. `CacheOrchestrator.Core` provides the foundational p
 
 ---
 
-## Upgrading from 3.0 to 3.1
-
-Upgrade the packages together and plan for a cold Output Cache. A new key generation separates older responses. [Endpoint restrictions](docs/reference/output-cache.md) now prevent unsafe reuse of private responses, responses requiring immediate revalidation and responses with uncovered `Vary` headers. Applications contributing [reserved vary names](docs/reference/vary.md#reserved-vary-names) may also see cold Data Cache reads.
-
-With the default privacy settings, an `Authorization` header keeps responses private even when server caching is explicitly allowed. Drain older hosts and purge affected Edge copies when tightening access. Browser copies retain their original lifetime.
-
-Check the [Admin API reload rules](docs/reference/admin.md) before rotating keys. Update [invalidation dashboards](docs/reference/observability.md) to use the tag count and domain fields. For ordered filters and sorting, [repeated query values](docs/reference/cache-keys.md#tracking-query-parameters) now retain their order.
-
-Existing API calls remain valid. Opt in to [integer entity IDs](docs/reference/cache-keys.md), [revision-aware reads](docs/reference/invalidation.md#isolating-concurrent-entity-reads), [required identity claims](docs/reference/vary.md) and [concurrent Edge delivery](docs/guide/edge.md) per use case.
-
-## Upgrading to 3.0
+## Upgrading to 3.x
 
 > [!IMPORTANT]
-> CacheOrchestrator v3 is a **full redesign**, not an incremental evolution of 1.x / 2.x. Previously published versions (v1.0.0 and v2.1.x) remain available for existing applications. v3 does not preserve API compatibility or offer a drop-in upgrade path; please treat it as a new architectural surface under the same name.
->
-> **Upgrading from 2.x or an earlier v3 beta** requires manual adaptation. Start with [Upgrading to 3.0](docs/guide/upgrading-to-3.md). It explains package composition, breaking API and configuration changes, cache namespaces, deployment, and rollback. Existing configurations and custom implementations will require review.
+> CacheOrchestrator 3.x is a full redesign. Applications using 1.x, 2.x or a v3 beta require manual migration.
+
+See the [3.x upgrade guide](docs/guide/upgrading-to-3.md) for version-specific changes, deployment steps and rollback guidance.
 
 ---
 

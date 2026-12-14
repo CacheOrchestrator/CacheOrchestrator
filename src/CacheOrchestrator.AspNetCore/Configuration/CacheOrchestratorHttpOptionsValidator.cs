@@ -40,12 +40,7 @@ internal sealed class CacheOrchestratorHttpOptionsValidator : IValidateOptions<C
         NonNegative(label, "OutputCache.TtlSeconds", settings.OutputCache?.TtlSeconds, failures);
         NonNegative(label, "ClientCache.TtlSeconds", settings.ClientCache?.TtlSeconds, failures);
         NonNegative(label, "ClientCache.TtlMinSeconds", settings.ClientCache?.TtlMinSeconds, failures);
-        int ttl = settings.ClientCache?.TtlSeconds
-            ?? defaults.ClientCache?.TtlSeconds
-            ?? 3600;
-        int min = settings.ClientCache?.TtlMinSeconds
-            ?? defaults.ClientCache?.TtlMinSeconds
-            ?? 60;
+        (int ttl, int min) = DomainClientCacheSettings.ResolveTtls(settings.ClientCache, defaults.ClientCache);
         if (ttl > 0 && min > ttl)
         {
             failures.Add($"{label}: ClientCache.TtlMinSeconds must be <= ClientCache.TtlSeconds.");

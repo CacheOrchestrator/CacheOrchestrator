@@ -221,7 +221,7 @@ The Admin settings PATCH accepts `applyImmediately: true` for the optional actio
 | `ClientCache.Cacheability` | `Public → Private/NoStore` automatically purges enabled Edge; other changes affect new responses | Same |
 | `ClientCache.ForcePrivateWhenAuthenticated` | `false → true` automatically purges enabled Edge; other changes affect new responses | Same |
 | `ClientCache.TtlMinSeconds` | Existing Edge objects retain their assigned TTL | A decrease purges enabled Edge; an increase does not |
-| `ClientCache.TtlSeconds` | New responses use the new CCS calculation; existing Edge objects retain their assigned TTL | `0 → positive` purges enabled Edge because it enables CCS and may shorten Edge freshness; other changes do not |
+| `ClientCache.TtlSeconds` | New responses use the new CCS calculation; existing Edge objects retain their assigned TTL | Purges enabled Edge when going from zero to a positive TTL or when a positive TTL lowers the implicit schedule floor |
 | `ClientCache.ScheduledUpdateUtc` | Recalculates CCS for new responses; does **not** purge by default | Moving the schedule earlier (or setting the first schedule) purges enabled Edge; moving it later does not |
 | `ClientCache.MustRevalidateNearUpdate` | Affects new client responses; existing responses expire naturally | No additional invalidation |
 | `Edge.Enabled` | Reload purges the old placement when disabled and the new placement when enabled | Not runtime-patchable |
@@ -293,7 +293,7 @@ Same JSON object as portable `DataCache`; bound by `CacheOrchestrator.AspNetCore
 | `VaryByHost` | **true** | Output Cache `VaryByHost` (host + port) |
 | `CacheableStatusCodes` | `[200]` | Status codes allowed to store |
 | `EncodingNormalizationList` | `br`, `gzip` | Prefer these Accept-Encoding values |
-| `ETagMode` | `Version` | `Version`, `None`, or `Resource`. How Output Cache policy sets the HTTP `ETag` header. See [domain-profiles.md](../guide/domain-profiles.md). |
+| `ETagMode` | `Auto` | `Auto` selects `Version` for domain-only endpoints and `None` for entity details and collections. Explicit modes are `Version`, `None` and `Resource`. See [domain-profiles.md](../guide/domain-profiles.md). |
 
 ### `ClientCache` — [Client Cache Schedule](../guide/client-cache-schedule.md)
 
@@ -301,7 +301,7 @@ Same JSON object as portable `DataCache`; bound by `CacheOrchestrator.AspNetCore
 |----------|----------|-------------|
 | `Cacheability` | `Public` | `Public`, `Private`, `NoStore` |
 | `TtlSeconds` | `3600` | Target max-age far from schedule; `0` emits `max-age=0` and disables the schedule ramp |
-| `TtlMinSeconds` | `60` | Floor max-age near/at update and during hold; also the enabled Edge fresh-TTL floor, clamped to the Edge maximum; `0` is valid and the value is ignored when `TtlSeconds` is `0` |
+| `TtlMinSeconds` | `min(60, TtlSeconds)` | Floor for client `max-age` near cutover and during Hold. Edge caps this floor at its own maximum. Zero is valid. |
 | `ScheduledUpdateUtc` | null | Planned cutover; linear ramp of client and enabled Edge fresh TTLs toward min; changes normally apply to subsequent responses; moving the schedule earlier with `ApplyImmediately` also purges Edge |
 | `MustRevalidateNearUpdate` | false | Append `must-revalidate` at min floor |
 | `ForcePrivateWhenAuthenticated` | true | Force a public response private for a signed-in identity or an `Authorization` header when `TreatAuthorizationAsAuthSignal` is enabled. |
@@ -391,7 +391,8 @@ Package-owned validators run on start (`ValidateOnStart`). Core validates portab
 - Redis provider requires a connection string (`Cache:Redis:Configuration` or the scoped `OutputCache:Redis` / `DataCacheInstances:{name}:Redis` override)
 - Negative TTLs and Fusion durations fail; `FusionCache.EagerRefreshRatio` must be in `[0, 1)` when present
 - Effective Fusion factory timeouts must be positive with soft &lt; hard; fail-safe must be disabled (`0`) or cover the effective Data Cache duration
-- Effective `ClientCache.TtlMinSeconds` must not exceed a positive `TtlSeconds`, including inherited default/domain combinations; it is ignored when `TtlSeconds` is `0`
+- When no runtime override, domain setting or `DomainDefaults` value supplies `ClientCache.TtlMinSeconds`, the minimum follows the effective `TtlSeconds` up to 60 seconds. A TTL-only Admin PATCH recalculates this default.
+- An explicit `ClientCache.TtlMinSeconds` must not exceed a positive `TtlSeconds`, including inherited values. A zero TTL disables the schedule and ignores the minimum.
 - An enabled HttpBus requires an API key unless unauthenticated mode is explicitly allowed; command freshness and clock-skew windows must be valid
 - edge-enabled domains must reference a registered tag-native instance; Cloudflare requires a zone ID/token and Varnish requires an absolute protected purge URL
 - Allowlists have max lengths (headers, cookies, query, claims, Accept lists)

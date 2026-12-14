@@ -143,10 +143,8 @@ internal sealed class RequestDomainCacheOptionsProvider : IRequestDomainCacheOpt
 
         TimeSpan outputTtl = overlay?.OutputCacheTtl
             ?? Seconds(Pick(domainSettings.OutputCache?.TtlSeconds, defaults.OutputCache?.TtlSeconds, 3700));
-        TimeSpan clientTtl = overlay?.ClientTtl
-            ?? Seconds(Pick(domainSettings.ClientCache?.TtlSeconds, defaults.ClientCache?.TtlSeconds, 3600));
-        TimeSpan clientTtlMin = overlay?.ClientTtlMin
-            ?? Seconds(Pick(domainSettings.ClientCache?.TtlMinSeconds, defaults.ClientCache?.TtlMinSeconds, 60));
+        (int clientTtl, int clientTtlMin) = DomainClientCacheSettings.ResolveTtls(
+            domainSettings.ClientCache, defaults.ClientCache, overlay);
 
         var resolved = new DomainHttpCacheOptions
         {
@@ -200,7 +198,7 @@ internal sealed class RequestDomainCacheOptionsProvider : IRequestDomainCacheOpt
             ETagMode = overlay?.ETagMode
                 ?? domainSettings.OutputCache?.ETagMode
                 ?? defaults.OutputCache?.ETagMode
-                ?? ETagMode.Version,
+                ?? ETagMode.Auto,
             ETag = CacheETagFactory.FromVersion(core.Version),
             CacheableStatusCodes = domainSettings.OutputCache?.CacheableStatusCodes
                 ?? defaults.OutputCache?.CacheableStatusCodes
@@ -212,8 +210,8 @@ internal sealed class RequestDomainCacheOptionsProvider : IRequestDomainCacheOpt
                 ?? domainSettings.ClientCache?.Cacheability
                 ?? defaults.ClientCache?.Cacheability
                 ?? ClientCacheability.Public,
-            ClientTtlSeconds = ToNonNegativeSeconds(clientTtl),
-            ClientTtlMinSeconds = ToNonNegativeSeconds(clientTtlMin),
+            ClientTtlSeconds = clientTtl,
+            ClientTtlMinSeconds = clientTtlMin,
             ScheduledUpdateUtc = overlay?.ScheduledUpdateUtc
                 ?? domainSettings.ClientCache?.ScheduledUpdateUtc
                 ?? defaults.ClientCache?.ScheduledUpdateUtc,
@@ -239,16 +237,6 @@ internal sealed class RequestDomainCacheOptionsProvider : IRequestDomainCacheOpt
 
     private static TimeSpan Seconds(int value) =>
         TimeSpan.FromSeconds(value < 0 ? 0 : value);
-
-    private static int ToNonNegativeSeconds(TimeSpan value)
-    {
-        double seconds = value.TotalSeconds;
-        if (seconds <= 0)
-            return 0;
-        if (seconds >= int.MaxValue)
-            return int.MaxValue;
-        return (int)Math.Round(seconds);
-    }
 
     private static AuthBypassMode ResolveAuthBypassMode(
         HttpDomainRuntimeOverride? overlay,

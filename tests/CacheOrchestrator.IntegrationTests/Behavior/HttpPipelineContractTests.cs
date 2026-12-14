@@ -466,7 +466,7 @@ public class HttpPipelineContractTests
             res.Content.Headers.Contains("Last-Modified").Should().BeFalse();
             (res.Headers.ETag?.Tag ?? (res.Headers.TryGetValues("ETag", out IEnumerable<string>? v)
                 ? v.FirstOrDefault()
-                : null)).Should().NotBeNullOrWhiteSpace("default ETagMode.Version still writes ETag");
+                : null)).Should().NotBeNullOrWhiteSpace("Auto uses the version ETag for a domain-only endpoint");
         }
         finally
         {

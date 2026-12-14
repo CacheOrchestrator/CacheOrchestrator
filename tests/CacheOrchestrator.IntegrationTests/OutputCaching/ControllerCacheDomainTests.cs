@@ -1,4 +1,5 @@
 using CacheOrchestrator.DependencyInjection;
+using CacheOrchestrator.Invalidation;
 using CacheOrchestrator.OutputCache;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Mvc;
@@ -32,6 +33,15 @@ public sealed class ProductsTestController : ControllerBase
     {
         _hits.Increment();
         return Content("ctrl-products-body", "text/plain");
+    }
+
+    [HttpGet("/ctrl/numeric/{productId:long}")]
+    [HttpGet("/ctrl/codes/{productId}")]
+    [CacheDomain("controller-product-detail", "productId", "products")]
+    public IActionResult GetByCode(string productId)
+    {
+        _hits.Increment();
+        return Content(productId, "text/plain");
     }
 
     [HttpGet("/ctrl/products/{id}")]
@@ -81,6 +91,35 @@ public class ControllerCacheDomainTests
 
         await app.StartAsync();
         return (app.GetTestClient(), app);
+    }
+
+    [Fact]
+    public async Task Controller_UsesMatchedTemplateForEntityTags()
+    {
+        var (client, app) = await StartAsync();
+        await using var host = app;
+        using var httpClient = client;
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var hits = app.Services.GetRequiredService<ControllerHitCounter>();
+
+        async Task ReadAsync(string path)
+        {
+            using var response = await client.GetAsync(path, cancellationToken);
+            response.EnsureSuccessStatusCode();
+            response.Headers.ETag.Should().BeNull();
+            (await response.Content.ReadAsStringAsync(cancellationToken)).Should().Be("004");
+        }
+
+        await ReadAsync("/ctrl/numeric/004");
+        await ReadAsync("/ctrl/codes/004");
+        await ReadAsync("/ctrl/numeric/004");
+        hits.Count.Should().Be(2);
+        await app.Services.GetRequiredService<ICacheOrchestratorInvalidator>()
+            .InvalidateEntityAsync("controller-product-detail", "products", 4, cancellationToken);
+        await ReadAsync("/ctrl/codes/004");
+        hits.Count.Should().Be(2);
+        await ReadAsync("/ctrl/numeric/004");
+        hits.Count.Should().Be(3);
     }
 
     [Fact]

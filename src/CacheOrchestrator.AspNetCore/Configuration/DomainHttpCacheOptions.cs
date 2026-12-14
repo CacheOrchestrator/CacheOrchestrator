@@ -142,7 +142,7 @@ public sealed class DomainHttpCacheOptions
     {
         get => RequireAllAuthClaims ? ETagMode.None : field;
         init;
-    } = ETagMode.Version;
+    } = ETagMode.Auto;
 
     /// <summary>Precomputed Version ETag.</summary>
     public StringValues ETag

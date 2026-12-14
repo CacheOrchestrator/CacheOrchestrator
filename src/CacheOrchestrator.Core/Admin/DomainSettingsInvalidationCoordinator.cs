@@ -42,6 +42,12 @@ internal sealed class DomainSettingsInvalidationCoordinator(
         lock (gate.Sync)
         {
             string[] ids = CanonicalizeSettingIds(settings.Keys);
+            // A TTL-only patch can also lower the implicit schedule floor used by Edge.
+            if (applyImmediately && ids.Contains("clientCache.ttlSeconds", StringComparer.OrdinalIgnoreCase)
+                && !ids.Contains("clientCache.ttlMinSeconds", StringComparer.OrdinalIgnoreCase))
+            {
+                ids = [.. ids, "clientCache.ttlMinSeconds"];
+            }
             IReadOnlyDictionary<string, JsonElement> before = Capture(domain, ids);
             DomainSettingsPatchApplicator.Apply(domain, settings, store, contributors, _catalog);
             IReadOnlyDictionary<string, JsonElement> after = Capture(domain, ids);

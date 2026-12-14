@@ -148,6 +148,7 @@ See [Domain profiles](domain-profiles.md).
 
 No. CacheOrchestrator-generated ETags are generation-bound, not body hashes.
 
+- `ETagMode: Auto` (default since 3.1) uses `Version` for domain-only endpoints and `None` for entity details and collections.
 - `ETagMode: Version` changes when the domain `Version` changes.
 - `ETagMode: Resource` is distinct per resource but is still derived from domain `Version`.
 - `ETagMode: None` emits no CacheOrchestrator ETag.

@@ -1,6 +1,6 @@
 # CacheOrchestrator
 
-[**CacheOrchestrator**](https://github.com/CacheOrchestrator/CacheOrchestrator) coordinates cache policies and invalidation across .NET applications.
+[**CacheOrchestrator**](https://github.com/CacheOrchestrator/CacheOrchestrator) is a multi-tier cache coordination and synchronized invalidation library for .NET.
 
 This **meta** package is the usual starting point for web apps: it includes **`CacheOrchestrator.AspNetCore`** + **`CacheOrchestrator.FusionCache`**.
 
@@ -23,8 +23,8 @@ dotnet add package CacheOrchestrator
       "catalog": {
         "Version": "1",
         "DataCache": { "TtlSeconds": 300 },
-        "OutputCache": { "TtlSeconds": 60, "ETagMode": "None" },
-        "ClientCache": { "Cacheability": "Public", "TtlSeconds": 30, "TtlMinSeconds": 30 }
+        "OutputCache": { "TtlSeconds": 60 },
+        "ClientCache": { "Cacheability": "Public", "TtlSeconds": 30 }
       }
     }
   }
@@ -49,8 +49,7 @@ app.MapGet("/api/products/{id:int}", async (HttpContext http, int id, IDomainDat
     var data = await cache.GetOrSetEntityAsync(http, token => LoadProductAsync(id, token));
     return Results.Json(data);
 })
-.CacheOutputWithDomain("catalog", entityKind: "products", resourceRouteKey: "id")
-.WithIntegerEntityId<int>();
+.CacheOutputWithDomain("catalog", entityKind: "products", resourceRouteKey: "id");
 
 app.Run();
 ```

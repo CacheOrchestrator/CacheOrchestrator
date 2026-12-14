@@ -160,4 +160,19 @@ public sealed class DomainClientCacheSettings
 
     [DomainSetting(Kind = DomainSettingValueKind.Bool, RuntimeOverlay = true, Group = "Client", DisplayName = "Force private when authenticated")]
     public bool? ForcePrivateWhenAuthenticated { get; set; }
+
+    internal static (int Ttl, int Minimum) ResolveTtls(
+        DomainClientCacheSettings? domain,
+        DomainClientCacheSettings? defaults,
+        HttpDomainRuntimeOverride? overlay = null)
+    {
+        int ttl = Seconds(overlay?.ClientTtl) ?? domain?.TtlSeconds ?? defaults?.TtlSeconds ?? 3600;
+        int minimum = Seconds(overlay?.ClientTtlMin) ?? domain?.TtlMinSeconds ?? defaults?.TtlMinSeconds
+            ?? Math.Min(60, ttl);
+        return (ttl, minimum);
+
+        static int? Seconds(TimeSpan? value) => value.HasValue
+            ? (int)Math.Clamp(Math.Round(value.Value.TotalSeconds), 0, int.MaxValue)
+            : null;
+    }
 }

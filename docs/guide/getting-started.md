@@ -25,7 +25,7 @@ dotnet new web -n CacheDemo
 cd CacheDemo
 ```
 
-Install the `CacheOrchestrator` meta package. The product example uses `WithIntegerEntityId<int>()` from version 3.1 or later.
+Install the `CacheOrchestrator` meta package. The product example assumes version 3.1 or later.
 
 ```bash
 dotnet add package CacheOrchestrator
@@ -61,7 +61,7 @@ Replace `appsettings.json` with:
       "catalog": {
         "Version": "1",
         "DataCache": { "TtlSeconds": 300 },
-        "OutputCache": { "TtlSeconds": 120, "ETagMode": "None" },
+        "OutputCache": { "TtlSeconds": 120 },
         "ClientCache": { "Cacheability": "Public", "TtlSeconds": 60 }
       }
     }
@@ -199,8 +199,7 @@ app.MapGet("/api/products/{id:int}", async (
 
     return product is null ? Results.NotFound() : Results.Json(product);
 })
-.CacheOutputWithDomain("catalog", entityKind: "products", resourceRouteKey: "id")
-.WithIntegerEntityId<int>();
+.CacheOutputWithDomain("catalog", entityKind: "products", resourceRouteKey: "id");
 
 app.MapPut("/api/products/{id:int}", async (
     int id,
@@ -227,10 +226,10 @@ public sealed record UpdateProduct(string Name, decimal Price);
 
 The dictionary stands in for a database so the example remains self-contained. In an application, the factory passed to `GetOrSetEntityAsync` would query your database or call another service.
 
-The catalog uses `ETagMode: None` because changing a price keeps the same domain version. A version-based ETag could otherwise validate an old price. See [domain profiles](domain-profiles.md#choose-an-etag-policy-deliberately).
+The default `ETagMode: Auto` omits generated ETags for product details and collections. A price change can leave the domain version unchanged, so a version-based ETag could validate an old price. See [domain profiles](domain-profiles.md#choose-an-etag-policy-deliberately).
 
 - `GetOrSetEntityAsync` caches the `Product` object in the `catalog` Data Cache. It runs the factory only on a Data Cache miss.
-- `WithIntegerEntityId<int>()` makes routes such as `/042` and `/42` share the integer identity used by the write. Leave this off for text identifiers.
+- The `{id:int}` constraint makes `/042` and `/42` share the integer identity used by the write. Use `{id}` for codes where leading zeroes matter.
 - `entityKind: "products"` and `resourceRouteKey: "id"` declare the entity identity once on the endpoint. CacheOrchestrator reads `id` from the route and uses the identity for both caching and targeted invalidation.
 
 You do not pass `"catalog"` to `GetOrSetEntityAsync`. `.CacheOutputWithDomain(...)` places the resolved domain options and entity identity on the request before the handler runs, and `IDomainDataCache` reuses that request snapshot.

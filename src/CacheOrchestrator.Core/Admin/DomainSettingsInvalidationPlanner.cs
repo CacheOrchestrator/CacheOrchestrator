@@ -93,6 +93,7 @@ internal static class DomainSettingsInvalidationPlanner
                 targets |= DomainSettingsInvalidationTargets.OutputCache | DomainSettingsInvalidationTargets.Edge;
             }
             else if (id.Equals("clientCache.ttlMinSeconds", StringComparison.OrdinalIgnoreCase)
+                     && Int(after, "clientCache.ttlSeconds") != 0
                      && Decreased(id, before, after))
             {
                 targets |= DomainSettingsInvalidationTargets.Edge;

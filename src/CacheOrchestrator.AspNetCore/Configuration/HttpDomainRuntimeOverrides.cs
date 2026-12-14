@@ -163,8 +163,8 @@ internal sealed class HttpDomainSettingsPatchContributor : IDomainSettingsPatchC
         HttpDomainRuntimeOverride merged = context.Get<HttpDomainRuntimeOverride>() ?? new();
         CacheOrchestratorHttpOptions options = _options.CurrentValue;
         options.Domains.TryGetValue(context.Domain, out DomainHttpCacheSettings? specific);
-        double max = merged.ClientTtl?.TotalSeconds ?? specific?.ClientCache?.TtlSeconds ?? options.DomainDefaults.ClientCache?.TtlSeconds ?? 3600;
-        double min = merged.ClientTtlMin?.TotalSeconds ?? specific?.ClientCache?.TtlMinSeconds ?? options.DomainDefaults.ClientCache?.TtlMinSeconds ?? 60;
+        (int max, int min) = DomainClientCacheSettings.ResolveTtls(
+            specific?.ClientCache, options.DomainDefaults.ClientCache, merged);
         if (max > 0 && min > max)
             throw new ArgumentException("clientCache.ttlMinSeconds must be <= effective clientCache.ttlSeconds.");
     }

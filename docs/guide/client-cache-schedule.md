@@ -86,7 +86,9 @@ The settings mean:
 | `ScheduledUpdateUtc` | Planned cutover in UTC; omit it for a constant client TTL |
 | `MustRevalidateNearUpdate` | Add `must-revalidate` at the floor and during Hold |
 
-Configuration durations are integer seconds. If the minimum exceeds the maximum, it is clamped to the maximum. Equal values produce no visible ramp.
+Configuration durations are integer seconds. When `TtlMinSeconds` is omitted at every level, the floor is `min(60, TtlSeconds)`. For example, a 30-second TTL defaults to a 30-second floor. Set `TtlMinSeconds` to `5` to let the schedule shorten that lifetime to five seconds near cutover.
+
+An explicit minimum, including one inherited from `DomainDefaults`, must fit within a positive client TTL. Equal values produce no visible ramp. Edge caps the effective floor at its own maximum.
 
 Set `TtlSeconds` to `0` when clients must revalidate every response: CacheOrchestrator emits `max-age=0` and the schedule is not applicable to either client or Edge. A positive `TtlSeconds` may use `TtlMinSeconds: 0` to ramp both client and enabled Edge fresh TTLs all the way down to zero at cutover.
 
