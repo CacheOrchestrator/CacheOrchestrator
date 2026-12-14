@@ -265,4 +265,37 @@ public class PrometheusMetricsQueryClientTests
         Assert.Equal(failed, json.TryGetProperty("queryFailed", out var flag) && flag.GetBoolean());
         Assert.False(string.IsNullOrEmpty(panel.Warning));
     }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task IsPartialFlag_AppliesToVectorAndMatrix(bool partial, bool empty)
+    {
+        var client = CreateSut(new RecordingHandler((req, _) =>
+        {
+            bool range = req.RequestUri!.AbsolutePath.EndsWith("range");
+            string type = range ? "matrix" : "vector";
+            string data = empty ? "[]" : range
+                ? """[{"metric":{},"values":[[100,"1"]]}]"""
+                : """[{"metric":{},"value":[100,"1"]}]""";
+            return Json($$$"""
+                {"status":"success","isPartial":{{{(partial ? "true" : "false")}}},"data":{"resultType":"{{{type}}}","result":{{{data}}}}}
+                """);
+        }), Configured());
+        var token = TestContext.Current.CancellationToken;
+        var vector = client.QueryInstantAsync("up", cancellationToken: token);
+        var matrix = client.QueryRangeAsync("up", DateTimeOffset.UnixEpoch, DateTimeOffset.UtcNow, "15s", token);
+        if (partial)
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() => vector);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => matrix);
+        }
+        else
+        {
+            Assert.Equal(empty ? 0 : 1, (await vector).Count);
+            Assert.Equal(empty ? 0 : 1, (await matrix).Count);
+        }
+    }
 }

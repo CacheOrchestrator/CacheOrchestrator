@@ -269,6 +269,8 @@ public sealed class PrometheusMetricsQueryClient : IMetricsQueryClient
         }
         // Some compatible stores report incomplete results with HTTP 200.
         // A partial response cannot establish that an HTTP counter is absent.
+        if (root.TryGetProperty("isPartial", out JsonElement partial) && partial.ValueKind != JsonValueKind.False)
+            throw new InvalidOperationException("Prometheus returned incomplete metrics.");
         if (root.TryGetProperty("warnings", out JsonElement warnings))
         {
             foreach (JsonElement warning in warnings.EnumerateArray())
