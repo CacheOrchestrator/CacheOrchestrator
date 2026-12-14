@@ -56,11 +56,11 @@ public static class GettingStartedEndpoints
                 DateTimeOffset.UtcNow,
                 cancellationToken).ConfigureAwait(false);
 
-            await invalidator.InvalidateEntityAsync(
-                "catalog",
-                "products",
-                id,
-                cancellationToken).ConfigureAwait(false);
+            using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            CacheInvalidationResult result = await invalidator.InvalidateEntityAsync(
+                "catalog", "products", id, budget.Token).ConfigureAwait(false);
+            if (!result.Succeeded || result.ClusterPublish?.AllSucceeded == false)
+                app.Logger.LogWarning("Product {Id} saved. Cache invalidation errors: {Errors}", id, string.Join("; ", result.Errors));
 
             return Results.NoContent();
         });

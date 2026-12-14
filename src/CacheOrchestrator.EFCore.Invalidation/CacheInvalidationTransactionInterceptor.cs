@@ -101,7 +101,7 @@ internal sealed class CacheInvalidationTransactionInterceptor(
                     _ => invalidator.InvalidateEntitiesAsync(item.Domain, item.EntityKind, item.Ids, CancellationToken.None)
                 };
                 CacheInvalidationResult result = await operation.ConfigureAwait(false);
-                if (!result.Succeeded)
+                if (!result.Succeeded || result.ClusterPublish?.AllSucceeded == false)
                 {
                     logger.LogWarning("Cache invalidation partially failed after commit for domain '{Domain}' entityKind '{EntityKind}': {Errors}",
                         item.Domain, item.EntityKind, string.Join("; ", result.Errors));

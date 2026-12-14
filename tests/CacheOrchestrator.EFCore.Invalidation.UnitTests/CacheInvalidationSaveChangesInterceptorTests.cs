@@ -1,7 +1,9 @@
+using CacheOrchestrator.Cluster;
 using CacheOrchestrator.EFCore;
 using CacheOrchestrator.Invalidation;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
@@ -267,6 +269,38 @@ public class CacheInvalidationSaveChangesInterceptorTests
             "store", "addresses", Arg.Any<IEnumerable<string>>(), Arg.Any<CancellationToken>());
     }
 
+    [Fact]
+    public async Task Peer_failure_after_commit_logs_warning_and_preserves_write()
+    {
+        var logger = new WarningLogger();
+        var inv = CreateInvalidator();
+        ClusterPublishResult publish = new([new ClusterPeerPublishOutcome { PeerId = "other", Succeeded = false }]);
+        inv.InvalidateEntitiesAsync(default!, default!, default!, Arg.Any<CancellationToken>())
+            .ReturnsForAnyArgs(ValueTask.FromResult(new CacheInvalidationResult(
+                "store", [], true, true, ["peer unavailable"], publish)));
+        await using TestDbContext db = CreateContext(CreateInterceptor(inv, transactionLogger: logger), "failed-peer");
+        db.Products.Add(new Product { Name = "A" });
+
+        int written = await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        written.Should().Be(1);
+        db.Products.Should().ContainSingle();
+        logger.Warnings.Should().ContainSingle().Which.Should().Contain("peer unavailable");
+    }
+
+    private sealed class WarningLogger : ILogger<CacheInvalidationTransactionInterceptor>
+    {
+        public List<string> Warnings { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => logLevel == LogLevel.Warning;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
+            Func<TState, Exception?, string> formatter)
+        {
+            if (IsEnabled(logLevel))
+                Warnings.Add(formatter(state, exception));
+        }
+    }
+
     private static (TestDbContext Db, ICacheOrchestratorInvalidator Inv) CreateHarness(
         EfCoreOnBulk onBulk = EfCoreOnBulk.Entities,
         int threshold = 20,
@@ -296,7 +330,8 @@ public class CacheInvalidationSaveChangesInterceptorTests
         ICacheOrchestratorInvalidator inv,
         EfCoreOnBulk onBulk = EfCoreOnBulk.Entities,
         int threshold = 20,
-        bool enabled = true)
+        bool enabled = true,
+        ILogger<CacheInvalidationTransactionInterceptor>? transactionLogger = null)
     {
         IOptionsMonitor<EfCoreInvalidationOptions> monitor = Substitute.For<IOptionsMonitor<EfCoreInvalidationOptions>>();
         monitor.CurrentValue.Returns(new EfCoreInvalidationOptions
@@ -308,7 +343,7 @@ public class CacheInvalidationSaveChangesInterceptorTests
 
         EntityCacheMappingResolver resolver = new(monitor);
         return new CacheInvalidationSaveChangesInterceptor(
-            new CacheInvalidationTransactionInterceptor(inv, NullLogger<CacheInvalidationTransactionInterceptor>.Instance),
+            new CacheInvalidationTransactionInterceptor(inv, transactionLogger ?? NullLogger<CacheInvalidationTransactionInterceptor>.Instance),
             resolver,
             monitor,
             NullLogger<CacheInvalidationSaveChangesInterceptor>.Instance);

@@ -147,8 +147,10 @@ When that product changes, invalidate only that entity across Output Cache and D
 app.MapPut("/api/products/{id:int}", async (int id, Product updatedProduct, ICacheOrchestratorInvalidator invalidator) =>
 {
     await UpdateProductAsync(id, updatedProduct);
-    // Invalidates matching Output Cache and Data Cache entries.
-    await invalidator.InvalidateEntityAsync("catalog", "products", id);
+    using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+    var result = await invalidator.InvalidateEntityAsync("catalog", "products", id, budget.Token);
+    if (!result.Succeeded || result.ClusterPublish?.AllSucceeded == false)
+        app.Logger.LogWarning("Product {Id} saved. Check cache invalidation for {Scope}", id, result.Scope);
     return Results.NoContent();
 });
 ```

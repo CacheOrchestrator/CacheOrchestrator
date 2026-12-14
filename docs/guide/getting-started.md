@@ -206,9 +206,13 @@ app.MapPut("/api/products/{id:int}", async (
     ICacheOrchestratorInvalidator invalidator,
     CancellationToken cancellationToken) =>
 {
+    cancellationToken.ThrowIfCancellationRequested();
     products[id] = new Product(id, request.Name, request.Price);
 
-    await invalidator.InvalidateEntityAsync("catalog", "products", id, cancellationToken);
+    using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+    var result = await invalidator.InvalidateEntityAsync("catalog", "products", id, budget.Token);
+    if (!result.Succeeded || result.ClusterPublish?.AllSucceeded == false)
+        app.Logger.LogWarning("Product {Id} saved. Check cache invalidation for {Scope}", id, result.Scope);
 
     return Results.NoContent();
 });
@@ -250,11 +254,7 @@ curl -i -X PUT http://localhost:5000/api/products/42 \
 
 On PowerShell, use backticks for line continuation, or send the command on one line.
 
-The PUT endpoint first saves the new value, then calls:
-
-```csharp
-await invalidator.InvalidateEntityAsync("catalog", "products", id, cancellationToken);
-```
+After saving, the PUT handler gives invalidation a separate five-second cancellation budget so a client disconnect cannot cancel the work. The response acknowledges the write. Check `Succeeded` for local stores and `ClusterPublish?.AllSucceeded` for peer delivery. For multi-domain results, inspect each item in `Parts`. If delivery must survive a crash, record an outbox item in the write transaction and retry invalidation independently of the write.
 
 That one operation invalidates entries tagged for this product in both Output Cache and the Data Cache. It does not flush other products in the `catalog` domain.
 
