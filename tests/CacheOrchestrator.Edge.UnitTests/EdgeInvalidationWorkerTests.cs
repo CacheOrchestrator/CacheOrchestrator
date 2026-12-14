@@ -53,17 +53,54 @@ public class EdgeInvalidationWorkerTests
         provider.Requests.Should().HaveCount(2);
     }
 
+    [Fact]
+    public async Task Long_retry_does_not_block_another_target_in_a_later_flush()
+    {
+        var provider = new RecordingProvider(1, [new EdgeInvalidationResult { IsTransient = true, RetryAfter = TimeSpan.MaxValue }]);
+        var (worker, channel) = CreateWorker(provider, 0, capacity: 1, parallelism: 2);
+        using var lifetime = worker;
+        var token = TestContext.Current.CancellationToken;
+        await worker.StartAsync(token);
+        await channel.Channel.Writer.WriteAsync(new EdgeInvalidationJob(
+            new EdgeInvalidationTarget("a", provider.Name, "a", new Dictionary<string, string>()), ["first"]), token);
+        await WaitUntilAsync(() => provider.Requests.Count == 1);
+        await channel.Channel.Writer.WriteAsync(new EdgeInvalidationJob(
+            new EdgeInvalidationTarget("b", provider.Name, "b", new Dictionary<string, string>()), ["second"]), token);
+        await WaitUntilAsync(() => provider.Requests.Count == 2);
+        provider.Requests.Last().Tags.Should().Equal("second");
+        await worker.StopAsync(new CancellationToken(canceled: true));
+        await worker.ExecuteTask!.WaitAsync(TimeSpan.FromSeconds(5), token);
+    }
+
+    [Fact]
+    public async Task Queue_timeout_does_not_replace_the_pending_job()
+    {
+        var channel = new EdgeInvalidationChannel(1);
+        var options = Substitute.For<IOptionsMonitor<CacheOrchestratorEdgeOptions>>();
+        options.CurrentValue.Returns(new CacheOrchestratorEdgeOptions { EdgeQueue = new() { EnqueueTimeoutSeconds = 1 } });
+        var queue = new ChannelEdgeInvalidationQueue(channel, options);
+        var target = new EdgeInvalidationTarget("a", "provider", "a", new Dictionary<string, string>());
+        var token = TestContext.Current.CancellationToken;
+        await queue.EnqueueAsync(new EdgeInvalidationJob(target, ["one"]), token);
+        Func<Task> enqueue = () => queue.EnqueueAsync(new EdgeInvalidationJob(target, ["two"]), token).AsTask();
+        await enqueue.Should().ThrowAsync<TimeoutException>();
+        (await channel.Channel.Reader.ReadAsync(token)).Tags.Should().Equal("one");
+        channel.Channel.Reader.Count.Should().Be(0);
+    }
+
     private static (EdgeInvalidationWorker Worker, EdgeInvalidationChannel Channel) CreateWorker(
         RecordingProvider provider,
-        int flushIntervalSeconds)
+        int flushIntervalSeconds, int capacity = 16, int parallelism = 1)
     {
-        var channel = new EdgeInvalidationChannel(16);
+        var channel = new EdgeInvalidationChannel(capacity);
         IOptionsMonitor<CacheOrchestratorEdgeOptions> options =
             Substitute.For<IOptionsMonitor<CacheOrchestratorEdgeOptions>>();
         options.CurrentValue.Returns(new CacheOrchestratorEdgeOptions
         {
             EdgeQueue = new EdgeQueueOptions
             {
+                MaxParallelism = parallelism,
+                Capacity = capacity,
                 FlushIntervalSeconds = flushIntervalSeconds,
                 MaxAttempts = 3,
                 RetryBaseDelaySeconds = 0

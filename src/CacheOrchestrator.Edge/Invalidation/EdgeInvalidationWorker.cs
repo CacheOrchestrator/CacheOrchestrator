@@ -75,43 +75,94 @@ internal sealed class EdgeInvalidationWorker : BackgroundService
     {
         _started.TrySetResult();
         ChannelReader<EdgeInvalidationJob> reader = _channel.Channel.Reader;
-        EdgeInvalidationJob? pending = null;
         var groups = new Dictionary<EdgeInvalidationTarget, HashSet<string>>();
+        var active = new Dictionary<EdgeInvalidationTarget, Delivery>();
+        Task<bool>? readable = null;
+        bool closed = false;
+        int pendingJobs = 0;
         try
         {
-            try
+            while (!closed || active.Count != 0 || groups.Count != 0)
             {
-                while (await reader.WaitToReadAsync(stoppingToken).ConfigureAwait(false))
+                _abortToken.ThrowIfCancellationRequested();
+                foreach ((EdgeInvalidationTarget target, Delivery delivery) in active.ToArray())
                 {
-                    if (!reader.TryRead(out pending))
+                    if (!delivery.Work.IsCompleted)
                         continue;
-                    int flushSeconds = _options.CurrentValue.EdgeQueue.FlushIntervalSeconds;
-                    if (flushSeconds > 0)
-                        await Task.Delay(TimeSpan.FromSeconds(flushSeconds), stoppingToken).ConfigureAwait(false);
-                    Add(pending, groups);
-                    pending = null;
-                    DrainAvailable(reader, groups);
-                    // Normal shutdown interrupts coalescing, not provider I/O already in progress.
-                    // Only the host's shutdown deadline aborts the purge.
-                    await InvalidateGroupsAsync(groups, _abortToken).ConfigureAwait(false);
+                    await delivery.Work.ConfigureAwait(false);
+                    active.Remove(target);
                 }
-            }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-            {
-                if (pending is not null)
-                    Add(pending, groups);
-                pending = null;
-                DrainAvailable(reader, groups);
-                await InvalidateGroupsAsync(groups, _abortToken).ConfigureAwait(false);
+
+                EdgeQueueOptions options = _options.CurrentValue.EdgeQueue;
+                foreach ((EdgeInvalidationTarget target, HashSet<string> tags) in groups.ToArray())
+                {
+                    if (active.Count >= options.MaxParallelism)
+                        break;
+                    if (active.ContainsKey(target))
+                        continue;
+                    active.Add(target, new Delivery(tags, DeliverAsync(target, tags, _abortToken)));
+                    groups.Remove(target);
+                }
+
+                // Bound the look-ahead even when all queued jobs belong to a retrying target.
+                if (groups.Count == 0)
+                    pendingJobs = 0;
+                if (!closed && active.Count < options.MaxParallelism && pendingJobs < options.Capacity)
+                    readable ??= reader.WaitToReadAsync(_abortToken).AsTask();
+
+                if (active.Count > 0)
+                {
+                    IEnumerable<Task> waits = active.Values.Select(item => item.Work);
+                    await Task.WhenAny(readable is null ? waits : waits.Append(readable)).ConfigureAwait(false);
+                    if (readable is not { IsCompleted: true })
+                        continue;
+                }
+
+                if (readable is null)
+                    continue;
+                closed = !await readable.ConfigureAwait(false);
+                readable = null;
+                if (closed || !reader.TryRead(out EdgeInvalidationJob? first))
+                    continue;
+
+                Add(first, groups);
+                pendingJobs++;
+                if (options.FlushIntervalSeconds > 0 && !stoppingToken.IsCancellationRequested)
+                {
+                    try
+                    {
+                        await Task.Delay(TimeSpan.FromSeconds(options.FlushIntervalSeconds), stoppingToken).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                    {
+                        // Closing the writer interrupts coalescing but allows delivery until the deadline.
+                    }
+                }
+                int count = Math.Min(reader.Count, options.Capacity - pendingJobs);
+                for (int i = 0; i < count && reader.TryRead(out EdgeInvalidationJob? job); i++)
+                {
+                    Add(job, groups);
+                    pendingJobs++;
+                }
             }
         }
         catch (OperationCanceledException) when (_abortToken.IsCancellationRequested)
         {
-            if (pending is not null)
-                Add(pending, groups);
-            DrainAvailable(reader, groups);
+            await Task.WhenAll(active.Values.Select(item => item.Work))
+                .ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            foreach ((EdgeInvalidationTarget target, Delivery delivery) in active)
+            {
+                if (!groups.TryGetValue(target, out HashSet<string>? remaining))
+                    groups[target] = delivery.Tags;
+                else
+                    remaining.UnionWith(delivery.Tags);
+            }
+            while (reader.TryRead(out EdgeInvalidationJob? job))
+                Add(job, groups);
             foreach ((EdgeInvalidationTarget target, HashSet<string> tags) in groups)
             {
+                if (tags.Count == 0)
+                    continue;
                 EdgeMetrics.RecordFailure(target.InstanceName, target.ProviderName, "shutdown-deadline");
                 _logger.LogWarning(
                     "Edge shutdown deadline left {TagCount} undelivered tags for instance '{Instance}' provider={Provider}.",
@@ -120,34 +171,16 @@ internal sealed class EdgeInvalidationWorker : BackgroundService
         }
     }
 
-    private static void DrainAvailable(ChannelReader<EdgeInvalidationJob> reader, Dictionary<EdgeInvalidationTarget, HashSet<string>> groups)
-    {
-        // Bound each normal coalescing pass so a continuous producer cannot starve provider I/O.
-        int count = reader.Count;
-        for (int i = 0; i < count && reader.TryRead(out EdgeInvalidationJob? job); i++)
-            Add(job, groups);
-    }
+    private sealed record Delivery(HashSet<string> Tags, Task Work);
 
-    private async Task InvalidateGroupsAsync(
-        Dictionary<EdgeInvalidationTarget, HashSet<string>> groups, CancellationToken cancellationToken)
+    private async Task DeliverAsync(EdgeInvalidationTarget target, HashSet<string> tags, CancellationToken cancellationToken)
     {
-        foreach ((EdgeInvalidationTarget target, HashSet<string> tags) in groups.ToArray())
+        IEdgeInvalidationProvider provider = _providers.ResolveInvalidation(target.ProviderName);
+        foreach (string[] batch in tags.ToArray().Chunk(provider.Capabilities.MaxInvalidationBatchSize))
         {
             cancellationToken.ThrowIfCancellationRequested();
-            IEdgeInvalidationProvider provider = _providers.ResolveInvalidation(target.ProviderName);
-            int batchSize = provider.Capabilities.MaxInvalidationBatchSize;
-            string[] allTags = [.. tags];
-            for (int offset = 0; offset < allTags.Length; offset += batchSize)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                int count = Math.Min(batchSize, allTags.Length - offset);
-                string[] batch = new string[count];
-                Array.Copy(allTags, offset, batch, 0, count);
-                await InvalidateBatchAsync(provider, target, batch, cancellationToken).ConfigureAwait(false);
-                foreach (string tag in batch)
-                    tags.Remove(tag);
-            }
-            groups.Remove(target);
+            await InvalidateBatchAsync(provider, target, batch, cancellationToken).ConfigureAwait(false);
+            tags.ExceptWith(batch);
         }
     }
 
@@ -212,10 +245,17 @@ internal sealed class EdgeInvalidationWorker : BackgroundService
                 return;
             }
 
-            TimeSpan delay = result.RetryAfter ?? TimeSpan.FromSeconds(
-                queueOptions.RetryBaseDelaySeconds * Math.Pow(2, attempt - 1));
-            delay += TimeSpan.FromMilliseconds(Random.Shared.Next(0, 251));
-            await Task.Delay(delay, cancellationToken).ConfigureAwait(false);
+            TimeSpan delay = result.RetryAfter ?? TimeSpan.FromSeconds(Math.Min(
+                86400d, queueOptions.RetryBaseDelaySeconds * Math.Pow(2, Math.Min(attempt - 1, 31))));
+            // Split long provider delays without overflowing a timer or shortening Retry-After.
+            while (delay > TimeSpan.FromDays(1))
+            {
+                await Task.Delay(TimeSpan.FromDays(1), cancellationToken).ConfigureAwait(false);
+                delay -= TimeSpan.FromDays(1);
+            }
+            if (delay < TimeSpan.Zero)
+                delay = TimeSpan.Zero;
+            await Task.Delay(delay + TimeSpan.FromMilliseconds(Random.Shared.Next(0, 251)), cancellationToken).ConfigureAwait(false);
         }
     }
 }

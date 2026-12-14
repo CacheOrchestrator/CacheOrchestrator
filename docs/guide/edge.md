@@ -113,6 +113,10 @@ CacheOrchestrator stores internal staged footprint metadata with an Output Cache
 
 All existing invalidation entry points continue to be authoritative. After local invalidation, the edge observer projects the same canonical tags and enqueues them. A bounded background worker coalesces duplicates, respects the provider batch limit, and retries transient errors and rate limits with exponential backoff, jitter, and `Retry-After`.
 
+Set `EdgeQueue:MaxParallelism` above 1 to let other targets progress while a provider waits for a retry. The default is serial. Each captured target has at most one active delivery. A retry occupies one slot. A full set of busy slots or a full pending batch can still apply backpressure. Custom providers must support concurrent calls across targets when enabled. Exponential backoff is capped at one day before jitter. Longer provider delays are honored in cancellable intervals.
+
+By default producers wait for space. Set `EdgeQueue:EnqueueTimeoutSeconds` to a positive value to bound that wait per target. Expiry drops that purge, records a `queue-timeout` failure and raises a timeout in the queue. Monitor failures and arrange reconciliation if using this option. Use a durable queue when losing a purge is unacceptable.
+
 With `CacheOrchestrator.HttpBus`, only the process that initiated a runtime Version change or logical invalidation queues the external call. Peers still apply their local mutation, but remote application does not duplicate provider calls. Local-only Admin invalidation still invalidates the edge cache.
 
 Changing a domain `Version` through the Management/Admin API or configuration reload automatically enqueues a domain-tag purge when Edge is enabled for that domain. Configuration comparison is sequential and runs outside the request path. Each process observes its own configuration reload and may therefore enqueue the same idempotent purge in a multi-instance deployment.
@@ -389,6 +393,7 @@ For an interactive version of the same flow, run [Playground Lab 06](../../sampl
 
 The `CacheOrchestrator.Edge` meter emits:
 
+- `cache_orchestrator.edge.queue.wait`, `.depth` and `.oldest` sample enqueue duration (seconds), buffered jobs and age of the oldest buffered job (seconds since creation) at enqueue completion. They exclude in-flight batches.
 - `cache_orchestrator.edge.invalidation.queued`;
 - `cache_orchestrator.edge.invalidation.keys`;
 - `cache_orchestrator.edge.invalidation.failures`;

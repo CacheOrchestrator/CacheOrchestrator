@@ -1,1 +1,5 @@
 #nullable enable
+CacheOrchestrator.Edge.Configuration.EdgeQueueOptions.EnqueueTimeoutSeconds.get -> int
+CacheOrchestrator.Edge.Configuration.EdgeQueueOptions.EnqueueTimeoutSeconds.set -> void
+CacheOrchestrator.Edge.Configuration.EdgeQueueOptions.MaxParallelism.get -> int
+CacheOrchestrator.Edge.Configuration.EdgeQueueOptions.MaxParallelism.set -> void
