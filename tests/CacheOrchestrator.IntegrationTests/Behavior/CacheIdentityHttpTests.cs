@@ -12,6 +12,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using System.Net;
+using System.Security.Claims;
 using System.Text;
 
 namespace CacheOrchestrator.IntegrationTests.Behavior;
@@ -299,6 +300,101 @@ public class CacheIdentityHttpTests
         using var missing = await first.GetAsync(path, cancellationToken);
         missing.Headers.GetValues("X-CacheOrchestrator").Single().Should().Contain("oc=bypass").And.Contain("dc=bypass");
         reads.Should().Be(6);
+    }
+
+    [Theory]
+    [InlineData(true, "remove")]
+    [InlineData(true, "duplicate")]
+    [InlineData(true, "replace")]
+    [InlineData(false, "remove")]
+    [InlineData(false, "duplicate")]
+    [InlineData(false, "replace")]
+    public async Task StrictClaims_ChangedDuringRevision_BypassesBothCaches(bool output, string change)
+    {
+        var token = TestContext.Current.CancellationToken;
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Logging.ClearProviders();
+        var settings = Base("catalog");
+        settings["Cache:Domains:catalog:OutputCache:Enabled"] = output.ToString();
+        settings["Cache:Domains:catalog:AuthBypassMode"] = "Never";
+        settings["Cache:Domains:catalog:RequireAllAuthClaims"] = "true";
+        settings["Cache:Domains:catalog:VaryByAuthClaims:0"] = "sub";
+        settings["Cache:Domains:catalog:VaryByAuthClaims:1"] = "tenant";
+        settings["Cache:Domains:catalog:DataCacheRespectAuthBypass"] = "false";
+        builder.Configuration.AddInMemoryCollection(settings);
+        builder.Services.AddCacheOrchestratorAspNetCore(builder.Configuration);
+        builder.Services.AddCacheOrchestratorFusionCache(builder.Configuration);
+        builder.Services.AddEntityRevisionContract("row", async (context, _) =>
+        {
+            await Task.Yield();
+            var identity = (ClaimsIdentity)context.HttpContext.User.Identity!;
+            if (change != "duplicate")
+                identity.RemoveClaim(identity.FindFirst("sub")!);
+            if (change != "remove")
+                identity.AddClaim(new Claim("sub", "bob"));
+            return "v1";
+        });
+        await using var app = builder.Build();
+        app.Use((HttpContext http, RequestDelegate next) =>
+        {
+            http.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", "alice"), new Claim("tenant", "one")], "test"));
+            return next(http);
+        });
+        app.UseCacheOrchestrator();
+        int calls = 0;
+        app.MapGet("/products/{id}", async (HttpContext http, IDomainDataCache cache) =>
+        {
+            var first = await cache.GetOrSetAsync(http, _ => Task.FromResult($"url-{++calls}"), http.RequestAborted);
+            var second = await cache.GetOrSetEntityAsync<string>(http, _ => Task.FromResult<string?>($"id-{++calls}"), http.RequestAborted);
+            return $"{first}/{second}";
+        }).CacheOutputWithDomain("catalog", resourceRouteKey: "id", entityKind: "products")
+            .WithCacheIdentity(["GET"], "row");
+        await app.StartAsync(token);
+        using var client = app.GetTestClient();
+        Assert.Equal("url-1/id-2", await client.GetStringAsync("/products/42", token));
+        using var response = await client.GetAsync("/products/42", token);
+        Assert.Equal("url-3/id-4", await response.Content.ReadAsStringAsync(token));
+        Assert.Contains(output ? "oc=bypass" : "oc=off", response.Headers.GetValues("X-CacheOrchestrator").Single());
+    }
+
+    [Fact]
+    public async Task Revision_RefreshesOnEntitySwitch_IncludingMissingRevision()
+    {
+        var token = TestContext.Current.CancellationToken;
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Logging.ClearProviders();
+        var settings = Base("catalog");
+        settings["Cache:Domains:catalog:OutputCache:Enabled"] = "false";
+        builder.Configuration.AddInMemoryCollection(settings);
+        builder.Services.AddCacheOrchestratorAspNetCore(builder.Configuration);
+        builder.Services.AddCacheOrchestratorFusionCache(builder.Configuration);
+        string? revision = "old";
+        List<string?> reads = [];
+        builder.Services.AddEntityRevisionContract("row", (context, _) =>
+        {
+            string? id = context.HttpContext.Features.Get<CacheOrchestrator.Configuration.ICacheOrchestratorFeature>()?.ResourceId;
+            reads.Add(id);
+            return ValueTask.FromResult<string?>(id == "42" ? "fixed" : revision);
+        });
+        await using var app = builder.Build();
+        app.UseCacheOrchestrator();
+        app.MapGet("/products", async (HttpContext http, IDomainDataCache cache) =>
+        {
+            cache.SetEntityIdentity(http, "products", "42");
+            await cache.GetOrSetEntityAsync<string>(http, _ => Task.FromResult<string?>("first"), http.RequestAborted);
+            cache.SetEntityIdentity(http, "products", "43");
+            return await cache.GetOrSetEntityAsync<string>(http, _ => Task.FromResult<string?>(revision ?? "missing"), http.RequestAborted);
+        }).CacheOutputWithDomain("catalog").WithCacheIdentity(["GET"], "row");
+        await app.StartAsync(token);
+        using var client = app.GetTestClient();
+        Assert.Equal("old", await client.GetStringAsync("/products", token));
+        revision = null;
+        Assert.Equal("missing", await client.GetStringAsync("/products", token));
+        revision = "fresh";
+        Assert.Equal("fresh", await client.GetStringAsync("/products", token));
+        Assert.Equal(["42", "43", "42", "43", "42", "43"], reads);
     }
 
     private static async Task<WebApplication> CreateAppAsync(

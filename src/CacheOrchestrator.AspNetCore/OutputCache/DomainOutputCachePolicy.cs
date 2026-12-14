@@ -288,7 +288,7 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
         }
 
         // Default: no shared caching for auth traffic (safe). Opt out per domain with AuthBypassMode=Never.
-        if (DomainAuthEvaluator.ShouldBypassForAuth(http, opts))
+        if (DomainAuthEvaluator.ShouldBypassOutputCache(http, opts))
         {
             HttpHelper.ApplyNoCache(http.Response);
             RegisterResponseHeaders(http, opts, OutputCacheResult.Bypass, forceClient: ClientCacheClass.Blocked);
@@ -322,6 +322,16 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
             CacheIdentityApplicator.StoreOnFeature(http, identityMaterial, bypass: false, logger);
         }
 
+        CacheVaryMaterializer materializer =
+            http.RequestServices.GetRequiredService<CacheVaryMaterializer>();
+        CacheVaryMaterial vary = materializer.Build(http, opts, CacheVarySurface.OutputCache);
+        if (DomainAuthEvaluator.StrictIdentityChanged(http, opts))
+        {
+            HttpHelper.ApplyNoCache(http.Response);
+            RegisterResponseHeaders(http, opts, OutputCacheResult.Bypass, forceClient: ClientCacheClass.Blocked);
+            return;
+        }
+
         // A handler may switch its Data Cache domain. Keep the OC decision tied to the endpoint.
         http.Items[OutputOptionsKey] = opts;
         context.EnableOutputCaching = true;
@@ -329,10 +339,6 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
         context.AllowCacheStorage = true;
         context.AllowLocking = true;
         context.ResponseExpirationTimeSpan = opts.OutputTtl;
-
-        CacheVaryMaterializer materializer =
-            http.RequestServices.GetRequiredService<CacheVaryMaterializer>();
-        CacheVaryMaterial vary = materializer.Build(http, opts, CacheVarySurface.OutputCache);
 
         context.CacheVaryByRules.VaryByHost = opts.OutputCacheVaryByHost;
         context.CacheVaryByRules.QueryKeys = CacheVaryMaterializer.ToOutputQueryKeys(vary.QueryKeys);
@@ -530,6 +536,7 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
             http.Items[PendingRestrictionKey] = restriction;
 
         if ((registered && !finalized)
+            || DomainAuthEvaluator.StrictIdentityChanged(http, opts)
             || restriction is not null
             || !IsCacheableStatusCode(http.Response.StatusCode, opts.CacheableStatusCodesArray)
             || http.Response.Headers.ContainsKey(HeaderNames.SetCookie)

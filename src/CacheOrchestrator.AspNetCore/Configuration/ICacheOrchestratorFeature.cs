@@ -54,9 +54,19 @@ internal sealed class CacheOrchestratorFeature : ICacheOrchestratorFeature
     public EntityFootprint? PendingEntityFootprint { get; set; }
 }
 
+internal readonly record struct EntityRevisionScope(string Domain, string? EntityKind, string? ResourceId)
+{
+    public static EntityRevisionScope Capture(HttpContext http, DomainHttpCacheOptions options)
+    {
+        ICacheOrchestratorFeature? feature = http.Features.Get<ICacheOrchestratorFeature>();
+        return new(options.Domain, feature?.EntityKind, feature?.ResourceId);
+    }
+}
+
 /// <summary>Internal cache-identity state kept separate from the replaceable public request feature.</summary>
 internal sealed class CacheIdentityFeature
 {
+    public EntityRevisionScope? RevisionScope { get; set; }
     public Identity.CacheIdentityMaterial? Material { get; set; }
     public bool Resolved { get; set; }
     public bool Bypass { get; set; }

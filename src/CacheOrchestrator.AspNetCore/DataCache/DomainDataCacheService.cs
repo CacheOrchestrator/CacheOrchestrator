@@ -246,7 +246,9 @@ internal sealed class DomainDataCacheService : IDomainDataCache
                 .ConfigureAwait(false);
         }
 
-        if (await TryBypassForIdentityAsync(http, opts, cancellationToken).ConfigureAwait(false))
+        string? key = await TryGenerateKeyAsync(http, opts,
+            useEntityKey ? DomainCacheKeyShape.Entity : DomainCacheKeyShape.Url, cancellationToken).ConfigureAwait(false);
+        if (key is null)
         {
             return await InvokeFootprintFactoryUncachedAsync(
                     http,
@@ -258,11 +260,6 @@ internal sealed class DomainDataCacheService : IDomainDataCache
                     cancellationToken)
                 .ConfigureAwait(false);
         }
-
-        string key = _keyGenerator.Generate(new DomainCacheKeyContext(
-            opts,
-            http,
-            useEntityKey ? DomainCacheKeyShape.Entity : DomainCacheKeyShape.Url));
 
         EntityFootprint early = BuildEarlyFootprint(http, useEntityKey);
         DataCacheProviderOutcome providerOutcome = DataCacheProviderOutcome.Unknown;
@@ -494,7 +491,8 @@ internal sealed class DomainDataCacheService : IDomainDataCache
                 .ConfigureAwait(false);
         }
 
-        if (await TryBypassForIdentityAsync(http, opts, cancellationToken).ConfigureAwait(false))
+        string? key = await TryGenerateKeyAsync(http, opts, DomainCacheKeyShape.Url, cancellationToken).ConfigureAwait(false);
+        if (key is null)
         {
             using Activity? bypassActivity = CacheOrchestratorActivitySource.Source.StartActivity("cache.dc.get_or_set");
             bypassActivity?.SetTag("domain", opts.Domain);
@@ -509,9 +507,6 @@ internal sealed class DomainDataCacheService : IDomainDataCache
                     cancellationToken)
                 .ConfigureAwait(false);
         }
-
-        string key = _keyGenerator.Generate(
-            new DomainCacheKeyContext(opts, http, DomainCacheKeyShape.Url));
 
         DataCacheProviderOutcome providerOutcome = DataCacheProviderOutcome.Unknown;
         bool factoryFailed = false;
@@ -663,6 +658,16 @@ internal sealed class DomainDataCacheService : IDomainDataCache
             "CacheOutputWithDomain(domain, resourceRouteKey, entityKind), or SetEntityIdentity.");
     }
 
+    private async ValueTask<string?> TryGenerateKeyAsync(
+        HttpContext http, DomainHttpCacheOptions opts, DomainCacheKeyShape shape, CancellationToken cancellationToken)
+    {
+        if (await TryBypassForIdentityAsync(http, opts, cancellationToken).ConfigureAwait(false))
+            return null;
+
+        string key = _keyGenerator.Generate(new DomainCacheKeyContext(opts, http, shape));
+        return DomainAuthEvaluator.StrictIdentityChanged(http, opts) ? null : key;
+    }
+
     /// <summary>
     /// When endpoint identity metadata is present, builds material (unless Output Cache already did)
     /// and returns <see langword="true"/> when caching must be skipped (null material).
@@ -674,7 +679,8 @@ internal sealed class DomainDataCacheService : IDomainDataCache
         CancellationToken cancellationToken)
     {
         if (http.Features.Get<CacheIdentityFeature>() is CacheIdentityFeature existing
-            && existing.Resolved)
+            && existing.Resolved
+            && (existing.RevisionScope is not { } scope || scope == EntityRevisionScope.Capture(http, opts)))
         {
             return existing.Bypass;
         }

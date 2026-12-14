@@ -125,7 +125,7 @@ Do not pass bearer tokens, cookies, API keys, or other secrets to `AddValue`. Se
 
 ## Full HTTP Data Cache key: `IDomainKeyGenerator`
 
-Replace `IDomainKeyGenerator` only when a contributor cannot express the required key shape. The generator receives a `DomainCacheKeyContext` containing the resolved `DomainHttpCacheOptions`, `HttpContext`, and `DomainCacheKeyShape`. Respect `Url` by ignoring request entity identity, respect `Entity` by using it when available, and preserve the `Automatic` behavior for direct callers. The result must be deterministic, compact, and non-secret.
+Replace `IDomainKeyGenerator` only when a contributor cannot express the required key shape. The generator receives a `DomainCacheKeyContext` containing the resolved `DomainHttpCacheOptions`, `HttpContext`, and `DomainCacheKeyShape`. Respect `Url` by ignoring request entity identity, respect `Entity` by using it when available, and preserve the `Automatic` behavior for direct callers. The result must be deterministic, compact, and non-secret. A replacement must retain strict user isolation and the bound contract name and revision. The pipeline cannot restore a dimension omitted from a custom key.
 
 Prefer composing `DefaultDomainKeyGenerator(CacheVaryMaterializer)` so built-in Accept, authentication, query, and contributor material remains present:
 

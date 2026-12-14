@@ -7,7 +7,6 @@ using System.Buffers;
 using System.Collections.ObjectModel;
 using System.Globalization;
 using System.IO.Hashing;
-using System.Security.Cryptography;
 using System.Text;
 
 namespace CacheOrchestrator.Vary;
@@ -65,7 +64,7 @@ public sealed class CacheVaryMaterializer
         ArgumentNullException.ThrowIfNull(options);
 
         // Allocation optimization: the anonymous no-vary path can reuse immutable material and skip Builder.
-        if (_contributors.Length == 0 && HasNoVaryMaterial(http, options, surface))
+        if (!options.RequireAllAuthClaims && _contributors.Length == 0 && HasNoVaryMaterial(http, options, surface))
             return EmptyMaterial;
 
         Builder builder = new(http);
@@ -74,8 +73,7 @@ public sealed class CacheVaryMaterializer
         ApplyContributors(http, options, surface, builder);
         if (options.RequireAllAuthClaims)
         {
-            string identity = DomainAuthEvaluator.ResolveAuthenticatedVaryKey(http, options);
-            builder.AddValue("auth-user", Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity))));
+            builder.AddValue("auth-user", DomainAuthEvaluator.RequiredVaryKey(http, options));
         }
         return builder.ToMaterial();
     }

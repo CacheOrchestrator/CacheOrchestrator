@@ -1,3 +1,4 @@
+using CacheOrchestrator.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 
@@ -33,9 +34,14 @@ public static class CacheIdentityServiceCollectionExtensions
         public async ValueTask<CacheIdentityMaterial?> BuildAsync(
             CacheIdentityContext context, CancellationToken cancellationToken)
         {
+            var scope = EntityRevisionScope.Capture(context.HttpContext, context.Options);
             string? revision = await readRevision(context, cancellationToken).ConfigureAwait(false);
-            if (string.IsNullOrWhiteSpace(revision))
+            CacheIdentityFeatureAccessor.GetOrCreate(context.HttpContext).RevisionScope = scope;
+            if (string.IsNullOrWhiteSpace(revision)
+                || scope != EntityRevisionScope.Capture(context.HttpContext, context.Options))
+            {
                 return null;
+            }
 
             return new CacheIdentityMaterial(
             [

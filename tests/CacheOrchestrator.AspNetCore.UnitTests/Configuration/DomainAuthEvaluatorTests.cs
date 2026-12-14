@@ -45,6 +45,7 @@ public class DomainAuthEvaluatorTests
             VaryByAuthClaims = ["sub", "tenant"]
         };
         DomainAuthEvaluator.ShouldBypassForAuth(http, options).Should().BeTrue();
+        Assert.Throws<InvalidOperationException>(() => DomainAuthEvaluator.ResolveAuthenticatedVaryKey(http, options));
         identity.AddClaim(new Claim("tenant", "two"));
         DomainAuthEvaluator.ShouldBypassForAuth(http, options).Should().BeFalse();
         identity.AddClaim(new Claim("tenant", "three"));

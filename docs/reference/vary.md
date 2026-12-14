@@ -105,6 +105,8 @@ HTTP Data Cache includes **auth-user** in the key only when `AuthBypassMode` is 
 
 For personal data, enable `RequireAllAuthClaims` and select a stable per-user claim plus every relevant tenant or issuer dimension. The primary identity must be authenticated and have exactly one nonblank value per selected type. Missing or ambiguous claims, an empty list, or disabled user variation bypass both server caches even with `DataCacheRespectAuthBypass: false`. Authentication must run first. The application remains responsible for authorization and for choosing claims that uniquely identify the user.
 
+Strict mode pins a fingerprint of the complete identity per request and domain. A change during identity resolution or vary contribution bypasses both caches for that domain for the rest of the request. Direct callers of `DomainAuthEvaluator.ResolveAuthenticatedVaryKey` must first check eligibility. An incomplete strict identity raises `InvalidOperationException`. Custom key generators must preserve the authenticated vary dimension.
+
 This setting enforces client `NoStore`, disables generated ETags and excludes shared Edge caching. The configured auth bypass mode still applies. Select `Never` to allow eligible requests through. Use the configuration file to change this setting. Drain older hosts and purge previous shared copies when tightening access.
 
 With the default `RequireAllAuthClaims: false`, only available configured claims enter the key. If `sub` is missing from `[ "sub", "tenant_id" ]`, users in the same tenant can share entries.
