@@ -1112,4 +1112,66 @@ public class CloudflareOutputCacheHttpTests
         Assert.Equal("fixed", await Bump("fixed"));
         Assert.Equal("fixed", await Bump("fixed"));
     }
+
+    [Theory]
+    [InlineData(true, "CATALOG", "catalog")]
+    [InlineData(true, "catalog", "CATALOG")]
+    [InlineData(false, "CATALOG", "catalog")]
+    [InlineData(false, "catalog", "CATALOG")]
+    public async Task TemplateHeader_RawValuesIsolateBothCaches(bool output, string first, string second)
+    {
+        await using var app = BuildCatalogApp(configure: c => c["Cache:Domains:catalog:OutputCache:Enabled"] = output.ToString());
+        int fills = 0;
+        app.MapGet("/selector", (HttpContext http, IDomainDataCache cache) =>
+        {
+            http.Response.OnStarting(() =>
+            {
+                http.Response.Headers.Vary = "Accept-Encoding, X-View";
+                return Task.CompletedTask;
+            });
+            return cache.GetOrSetAsync(http, _ =>
+            {
+                fills++;
+                return Task.FromResult(http.Request.Headers["X-View"].ToString());
+            }, http.RequestAborted);
+        }).CacheOutputWithDomainTemplate("{header:X-View}");
+
+        var token = TestContext.Current.CancellationToken;
+        await app.StartAsync(token);
+        using var client = app.GetTestClient();
+        foreach (string value in new[] { first, second, first })
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, "/selector");
+            request.Headers.Add("X-View", value);
+            using var response = await client.SendAsync(request, token);
+            Assert.Equal(value, await response.Content.ReadAsStringAsync(token));
+            Assert.True(response.Headers.CacheControl!.Public);
+        }
+        Assert.Equal(2, fills);
+    }
+
+    [Theory]
+    [InlineData("X-Api-Key")]
+    [InlineData("X-Catalog")]
+    public async Task TemplateHeader_UnboundGetPreventsPublicReplay(string name)
+    {
+        await using var app = BuildCatalogApp();
+        app.MapMethods("/selector", ["GET", "POST"], (HttpContext http) =>
+        {
+            http.Response.OnStarting(() =>
+            {
+                http.Response.Headers.CacheControl = "public, max-age=60";
+                http.Response.Headers["Cloudflare-CDN-Cache-Control"] = "public, max-age=600";
+                return Task.CompletedTask;
+            });
+            return "content";
+        }).CacheOutputWithDomainTemplate("{header:" + name + "}").WithCacheIdentity(["POST"], CacheIdentities.Url);
+        var token = TestContext.Current.CancellationToken;
+        await app.StartAsync(token);
+        using var client = app.GetTestClient();
+        client.DefaultRequestHeaders.Add(name, "catalog");
+        using var response = await client.GetAsync("/selector", token);
+        Assert.True(response.Headers.CacheControl!.NoStore);
+        Assert.Equal("no-store", response.Headers.GetValues("Cloudflare-CDN-Cache-Control").Single());
+    }
 }

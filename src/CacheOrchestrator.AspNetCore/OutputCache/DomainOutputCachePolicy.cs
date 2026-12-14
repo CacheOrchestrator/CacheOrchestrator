@@ -282,7 +282,8 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
         if (!eligibleMethod)
         {
             // Method bindings decide OC eligibility. Strict response privacy applies to every method.
-            if (opts.RequireAllAuthClaims || serverOnly)
+            if (opts.RequireAllAuthClaims || serverOnly
+                || http.GetEndpoint()?.Metadata.GetMetadata<DomainTemplateCompiler.HeaderSelection>() is not null)
             {
                 context.AllowCacheLookup = false;
                 context.AllowCacheStorage = false;
@@ -739,13 +740,8 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
             (varyNames, sensitive) = http.RequestServices
                 .GetRequiredService<CacheVaryMaterializer>().BuildResponseVary(http, opts);
         }
-        if (http.GetEndpoint()?.Metadata.GetMetadata<DomainTemplateCompiler.HeaderSelection>() is { } selection)
-        {
-            if (!opts.EmitResponseVary || Array.Exists(selection.Names, CacheVaryMaterializer.IsSensitiveHeader))
-                sensitive = true;
-            else
-                varyNames = (varyNames ?? []).Union(selection.Names, StringComparer.OrdinalIgnoreCase).ToArray();
-        }
+        if (!opts.EmitResponseVary && http.GetEndpoint()?.Metadata.GetMetadata<DomainTemplateCompiler.HeaderSelection>() is not null)
+            sensitive = true;
         if (sensitive)
             forceClient = ClientCacheClass.NoStore;
         if (forceClient is null && ShouldForcePrivate(http, opts))

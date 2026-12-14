@@ -109,8 +109,11 @@ public sealed class CacheVaryMaterializer
     {
         // Configured header-vary dimensions always produce at least Response Vary names,
         // even when the request omits the header (intermediate caches need the advertisement).
-        if (surface == CacheVarySurface.OutputCache || options.DataCacheVaryOnEncoding)
+        if (surface == CacheVarySurface.OutputCache || options.DataCacheVaryOnEncoding
+            || http.GetEndpoint()?.Metadata.GetMetadata<DomainTemplateCompiler.HeaderSelection>() is not null)
+        {
             return false;
+        }
 
         if (options.VaryByAccept)
             return false;
@@ -223,6 +226,13 @@ public sealed class CacheVaryMaterializer
             {
                 builder.AdvertiseResponseHeader(HeaderNames.AcceptLanguage);
             }
+        }
+
+        // Distinct raw selectors can resolve to the same normalized domain.
+        if (http.GetEndpoint()?.Metadata.GetMetadata<DomainTemplateCompiler.HeaderSelection>() is { } selection)
+        {
+            foreach (string name in selection.Names)
+                builder.AddHeader(name);
         }
 
         string[]? extraHeaders = options.VaryByHeadersArray;
