@@ -176,7 +176,7 @@ internal sealed class CacheOrchestratorService : ICacheOrchestrator
 
         if (!hasFootprint && additionalTags is { Count: 1 })
         {
-            string? additionalTag = additionalTags[0];
+            string? additionalTag = additionalTags[0]?.Trim();
             if (string.IsNullOrWhiteSpace(additionalTag)
                 || string.Equals(additionalTag, domainTag, StringComparison.Ordinal))
             {
@@ -195,7 +195,7 @@ internal sealed class CacheOrchestratorService : ICacheOrchestrator
             HashSet<string> seen = new(tags, StringComparer.Ordinal);
             for (int i = 0; i < additionalTags.Count; i++)
             {
-                string? tag = additionalTags[i];
+                string? tag = additionalTags[i]?.Trim();
                 if (string.IsNullOrWhiteSpace(tag))
                     continue;
                 if (seen.Add(tag))

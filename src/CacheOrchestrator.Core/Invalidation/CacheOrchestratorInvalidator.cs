@@ -261,10 +261,12 @@ internal sealed class CacheOrchestratorInvalidator : ICacheOrchestratorInvalidat
         ArgumentNullException.ThrowIfNull(tags);
 
         List<string> list = [];
+        HashSet<string> seen = new(StringComparer.Ordinal);
         foreach (string? tag in tags)
         {
-            if (!string.IsNullOrWhiteSpace(tag))
-                list.Add(tag.Trim());
+            string? normalized = tag?.Trim();
+            if (!string.IsNullOrEmpty(normalized) && seen.Add(normalized))
+                list.Add(normalized);
         }
 
         if (list.Count == 0)

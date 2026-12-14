@@ -100,6 +100,16 @@ internal sealed class DomainCacheOptionsProvider : IDomainCacheOptionsProvider, 
                 ? defaultInstance
                 : "default";
 
+        // Named providers resolve the registered spelling, even when configuration lookup ignores case.
+        foreach (string registered in options.DataCacheInstances.Keys)
+        {
+            if (options.DataCacheInstances.Comparer.Equals(registered, instanceName))
+            {
+                instanceName = registered;
+                break;
+            }
+        }
+
         ulong versionHash = XxHash3.HashToUInt64(Encoding.UTF8.GetBytes(version));
         TimeSpan dataCacheTtl = overlay?.DataCacheTtl
             ?? Seconds(Pick(domainSettings.DataCache?.TtlSeconds, defaults.DataCache?.TtlSeconds, 3800));
