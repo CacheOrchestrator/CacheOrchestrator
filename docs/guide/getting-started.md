@@ -81,6 +81,8 @@ Configuration durations use integer seconds. `Version` is part of the cache iden
 
 ## 3. Register CacheOrchestrator
 
+The example uses public endpoints. For protected endpoints, follow the [authentication and authorization middleware order](../reference/output-cache.md#register) before enabling cache lookup.
+
 Replace `Program.cs` with this first version:
 
 ```csharp

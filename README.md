@@ -256,6 +256,8 @@ Upgrade the packages together and plan for a cold Output Cache. A new key genera
 
 With the default privacy settings, an `Authorization` header keeps responses private even when server caching is explicitly allowed. Drain older hosts and purge affected Edge copies when tightening access. Browser copies retain their original lifetime.
 
+Check the [Admin API reload rules](docs/reference/admin.md) before rotating keys. Update [invalidation dashboards](docs/reference/observability.md) to use the tag count and domain fields. For ordered filters and sorting, [repeated query values](docs/reference/cache-keys.md#tracking-query-parameters) now retain their order.
+
 Existing API calls remain valid. Opt in to [integer entity IDs](docs/reference/cache-keys.md), [revision-aware reads](docs/reference/invalidation.md#isolating-concurrent-entity-reads), [required identity claims](docs/reference/vary.md) and [concurrent Edge delivery](docs/guide/edge.md) per use case.
 
 ## Upgrading to 3.0

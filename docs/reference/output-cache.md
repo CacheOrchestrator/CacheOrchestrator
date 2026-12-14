@@ -20,8 +20,20 @@ Output Cache stores the **full HTTP response**. By default that means **GET** an
 
 ```csharp
 builder.Services.AddCacheOrchestrator(builder.Configuration);
-app.UseCacheOrchestrator();
 ```
+
+In an app that has already registered authentication and authorization, use this order after service registration. Public samples can omit the two authentication and authorization calls.
+
+```csharp
+var app = builder.Build();
+app.UseRouting();
+app.UseAuthentication();
+app.UseAuthorization();
+app.UseCacheOrchestrator();
+// Map endpoints here.
+```
+
+For protected routes, establish the caller and enforce access before cache lookup. A hit can complete the response without running the endpoint. Keep authorization policies on the endpoints. `Cache-Control: private` governs downstream storage. For per-user server entries, also configure [identity variation](vary.md#authorization) with all required user and tenant claims.
 
 `UseCacheOrchestrator` calls `UseOutputCache`. For a Redis store, install `CacheOrchestrator.Redis` and call `AddRedisBackend()` — see [backends.md](backends.md).
 

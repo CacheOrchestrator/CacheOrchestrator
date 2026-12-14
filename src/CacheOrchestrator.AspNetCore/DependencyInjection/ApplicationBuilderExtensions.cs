@@ -12,7 +12,8 @@ public static class ApplicationBuilderExtensions
 {
     /// <summary>
     /// Adds the necessary middleware for CacheOrchestrator.
-    /// Call this after <c>UseRouting()</c> and before Map* endpoints.
+    /// Call after routing and, for protected routes, after authentication and authorization.
+    /// A cache hit can complete the response without running the endpoint.
     /// </summary>
     /// <param name="app">The application builder.</param>
     /// <returns>The same <paramref name="app"/> for chaining.</returns>
