@@ -95,7 +95,7 @@ internal sealed class HttpClusterCommandBus : IClusterCommandBus
         List<ClusterPeer> targets = [];
         foreach (ClusterPeer peer in peers)
         {
-            if (!syntheticIds && string.Equals(peer.Id, selfId, StringComparison.OrdinalIgnoreCase))
+            if (!syntheticIds && string.Equals(peer.Id, selfId, StringComparison.Ordinal))
                 continue;
             targets.Add(peer);
         }

@@ -480,4 +480,20 @@ public class HttpClusterCommandBusTests
             """));
         Assert.Equal(expected, (await bus.PublishAsync(command, TestContext.Current.CancellationToken)).AllSucceeded);
     }
+
+    [Fact]
+    public async Task PublishAsync_StaticSkipsOnlyExactSelf()
+    {
+        List<HttpRequestMessage> sent = [];
+        var membership = Substitute.For<IClusterMembership>();
+        membership.Kind.Returns("Static");
+        membership.GetPeersAsync(Arg.Any<CancellationToken>()).Returns(
+            [new ClusterPeer("a", new Uri("http://127.0.0.1:5001")),
+             new ClusterPeer("A", new Uri("http://127.0.0.1:5002"))]);
+        var bus = CreateBus(membership, "a", true, new RecordingHandler(sent, HttpStatusCode.OK));
+        var result = await bus.PublishAsync(CreateCommand("a"), TestContext.Current.CancellationToken);
+        Assert.True(result.AllSucceeded);
+        Assert.Equal(5002, Assert.Single(sent).RequestUri!.Port);
+        Assert.Equal("A", Assert.Single(result.Peers).PeerId);
+    }
 }
