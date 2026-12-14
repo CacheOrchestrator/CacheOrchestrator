@@ -913,4 +913,26 @@ public class AdminFanOutServiceTests
                 LatencyMs = 1
             };
     }
+
+    [Theory]
+    [InlineData("Null", true, 0, false, WriteOutcomes.Success)]
+    [InlineData("Null", false, 0, false, WriteOutcomes.Success)]
+    [InlineData("Null", true, 1, false, WriteOutcomes.PartialFailure)]
+    [InlineData("Static", true, 0, true, WriteOutcomes.Success)]
+    [InlineData("Static", false, 0, false, WriteOutcomes.Success)]
+    public async Task EmptyMembership_ConfirmsLocalWriteExactlyOnce(
+        string membership, bool enabled, int count, bool distribute, string expected)
+    {
+        FakeAdminApiClient client = new();
+        client.ClusterInfo["a"] = new AdminApiClusterInfoDto
+        {
+            InstanceId = "a", BusEnabled = enabled, Membership = membership, PeerCount = count
+        };
+        var service = CreateSut(client, new AdminInstanceOptions { Id = "a", Url = "http://a" });
+        var result = await service.SetVersionAsync("catalog", new() { Version = "abc" }, TestContext.Current.CancellationToken);
+        Assert.Equal(distribute, result.Distribute);
+        Assert.Equal(expected, result.Outcome);
+        Assert.Equal("abc", Assert.Single(client.Versions));
+        Assert.Equal("abc", Assert.IsType<AdminDomainMutationResultDto>(result.Data).Effective.Version);
+    }
 }

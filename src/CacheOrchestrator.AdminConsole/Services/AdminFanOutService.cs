@@ -197,16 +197,17 @@ public sealed class AdminFanOutService
 
         var probes = outcomes.Select(o =>
         {
+            // Null membership is valid for local writes, even with an enabled transport.
+            bool localOnly = string.Equals(o.Value?.Membership, "Null", StringComparison.OrdinalIgnoreCase);
             bool valid = o.Succeeded && o.Value is { PeerCount: >= 0 } info
                 && !string.IsNullOrWhiteSpace(info.Membership)
                 && (info.Peers is null || (info.Peers.Count == info.PeerCount && info.Peers.All(p => p is not null)))
-                && (!string.Equals(info.Membership, "Null", StringComparison.OrdinalIgnoreCase)
-                    || (!info.BusEnabled && info.PeerCount == 0));
+                && (!localOnly || info.PeerCount == 0);
             return new InstanceClusterProbeDto
             {
                 Id = o.InstanceId,
                 Succeeded = valid,
-                BusEnabled = valid && o.Value!.BusEnabled,
+                BusEnabled = valid && !localOnly && o.Value!.BusEnabled,
                 Membership = o.Value?.Membership,
                 PeerCount = o.Succeeded ? o.Value?.PeerCount : null,
                 Error = o.Error
