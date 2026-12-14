@@ -290,7 +290,7 @@ No. It configures and scopes those engines through domains. Engine-specific feat
 
 ### Does it guarantee consistency across instances?
 
-Only when the topology supplies the required shared store, backplane, or command bus. Several independent in-memory processes cannot invalidate each other by themselves.
+Shared stores, backplanes and the command bus distribute changes. Delivery can fail and an earlier read can finish after invalidation. Check per-store and per-peer results. When new reads must exclude earlier fills, use a shared domain generation or an [authoritative entity revision](../reference/invalidation.md#isolating-concurrent-entity-reads).
 
 ### Does it operate Redis for me?
 

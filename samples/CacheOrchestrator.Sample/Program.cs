@@ -1,9 +1,11 @@
+using CacheOrchestrator.DataCache;
 using CacheOrchestrator.DependencyInjection;
 using CacheOrchestrator.Diagnostics;
 using CacheOrchestrator.Edge.DependencyInjection;
 using CacheOrchestrator.Edge.Varnish;
 using CacheOrchestrator.HttpBus;
 using CacheOrchestrator.Identity;
+using CacheOrchestrator.OutputCache;
 using CacheOrchestrator.Redis;
 using CacheOrchestrator.Sample.Data;
 using CacheOrchestrator.Sample.Endpoints;
@@ -35,6 +37,19 @@ if (builder.Configuration.GetSection("Cache:EdgeInstances").Exists())
         edge => edge.AddVarnish());
 }
 builder.Services.AddCacheIdentityContract<ProductSearchIdentityContract>();
+builder.Services.AddEntityRevisionContract("product-revision", async (context, cancellationToken) =>
+{
+    HttpContext http = context.HttpContext;
+    string? id = http.Features.Get<CacheOrchestrator.Configuration.ICacheOrchestratorFeature>()?.ResourceId;
+    if (id is null)
+        return null;
+    var store = http.RequestServices.GetRequiredService<PlaygroundProductStore>();
+    var row = await store.GetAsync(id, cancellationToken).ConfigureAwait(false);
+    // The sample has no rowversion column. Derive a stable revision from the complete snapshot.
+    http.Items[typeof(PlaygroundProduct)] = row;
+    return row is null ? null : Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(
+        System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(row)));
+});
 
 // Prometheus scrape endpoint for Admin Console App Metrics (compose labs or host scrape).
 builder.Services.AddOpenTelemetry()
@@ -81,6 +96,17 @@ app.MapPrometheusScrapingEndpoint() // GET /metrics
     .WithMetadata(new Microsoft.AspNetCore.OutputCaching.OutputCacheAttribute { NoStore = true });
 
 app.MapGettingStartedEndpoints();
+app.MapGet("/api/revisioned-products/{id:int}", async (
+    int id, HttpContext http, IDomainDataCache cache, PlaygroundProductStore store, CancellationToken cancellationToken) =>
+{
+    var product = await cache.GetOrSetEntityAsync<PlaygroundProduct>(http, token =>
+        http.Items.TryGetValue(typeof(PlaygroundProduct), out object? snapshot)
+            ? Task.FromResult((PlaygroundProduct?)snapshot)
+            : store.GetAsync(id.ToString(System.Globalization.CultureInfo.InvariantCulture), token), cancellationToken);
+    return product is null ? Results.NotFound() : Results.Json(product);
+}).CacheOutputWithDomain("revisioned-products", resourceRouteKey: "id", entityKind: "products")
+  .WithIntegerEntityId<int>()
+  .WithCacheIdentity(["GET", "HEAD"], "product-revision");
 app.MapVaryDemoEndpoint();
 app.MapPostIdentityDemoEndpoints();
 app.MapDemoStudioEndpoints();

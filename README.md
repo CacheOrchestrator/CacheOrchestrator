@@ -41,7 +41,7 @@ In real-world applications, caching layers are often fragmented. You might have 
 
 - **One domain, four cache layers** — Define caching policy once per domain and coordinate Client Cache, Edge Cache, Output Cache, and Data Cache with independent lifetimes.
 
-- **Synchronized invalidation** — Invalidate related cache layers together so stale data does not survive in one layer after another has been cleared.
+- **Coordinated invalidation** — Invalidate related entries in one call and check the outcome for each store and peer. For concurrent writes, see [how to isolate late reads](docs/reference/invalidation.md#isolating-concurrent-entity-reads).
 
 - **Entity-aware caching** — Associate cached resources with logical entities and invalidate only the affected entries instead of flushing an entire domain.
 

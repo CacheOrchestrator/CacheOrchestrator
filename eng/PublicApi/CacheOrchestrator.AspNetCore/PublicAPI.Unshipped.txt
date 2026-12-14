@@ -1,2 +1,3 @@
 #nullable enable
+static CacheOrchestrator.Identity.CacheIdentityServiceCollectionExtensions.AddEntityRevisionContract(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! name, System.Func<CacheOrchestrator.Identity.CacheIdentityContext!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<string?>>! readRevision) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!
 static CacheOrchestrator.OutputCache.EndpointConventionBuilderExtensions.WithIntegerEntityId<TId>(this Microsoft.AspNetCore.Builder.RouteHandlerBuilder! builder) -> Microsoft.AspNetCore.Builder.RouteHandlerBuilder!

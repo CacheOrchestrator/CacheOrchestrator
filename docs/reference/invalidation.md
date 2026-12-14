@@ -99,6 +99,15 @@ Empty input (null domain, no tags) → `CacheInvalidationResult.Skipped(...)` wi
 
 Invalidation and a concurrent cache fill can race: a fill that completes after eviction may publish a new entry under the same Version. When a release needs a strong generation boundary, change the domain Version so old and new fills cannot share physical keys.
 
+### Isolating concurrent entity reads
+
+For frequently updated detail routes, register a named `AddEntityRevisionContract` and bind it with `.WithCacheIdentity(["GET", "HEAD"], "product-revision")`. See the [runnable registration and endpoint](../../samples/CacheOrchestrator.Sample/Program.cs). A read captures the current revision once before server lookup. Both OC and HTTP DC include the revision and the contract name. A late fill under the old revision remains unreachable to readers that see the new one. Tag invalidation still helps reclaim entries.
+
+- Use an authoritative revision that changes atomically with every relevant write, including deletion and recreation. All hosts need the same view. A stale replica, a local counter or a timestamp with insufficient precision can defeat this guarantee.
+- The resolver runs even on OC hits. Prefer a cheap row version. Return null or blank to bypass both server caches when no revision is available. Exceptions propagate. The contract is a singleton, so resolve request-scoped services from the current context.
+- The contract protects new server reads. An in-flight caller can still finish with the earlier value. For immediate revalidation at the origin set `ClientCache.Cacheability` to `NoStore`, disable Edge and set `OutputCache.ETagMode` to `None` or use a representation-specific validator.
+- When one method needs multiple identity inputs, use a single custom contract that combines them. The revision helper occupies the method's identity binding.
+
 ### Tag formats (`CacheTags`)
 
 | Tag | When applied |

@@ -1,4 +1,6 @@
+using CacheOrchestrator.DataCache;
 using CacheOrchestrator.DependencyInjection;
+using CacheOrchestrator.Invalidation;
 using CacheOrchestrator.Identity;
 using CacheOrchestrator.OutputCache;
 using Microsoft.AspNetCore.Builder;
@@ -220,6 +222,83 @@ public class CacheIdentityHttpTests
         Action resolve = () => CacheIdentityEndpointResolver.ResolveAll(app.Services);
         resolve.Should().Throw<InvalidOperationException>()
             .WithMessage("*missing-contract*");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Revision_IsolatesLateFillsAndPreviouslyWarmedPeers(bool hybrid)
+    {
+        var cancellationToken = TestContext.Current.CancellationToken;
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        string? revision = "old";
+        int reads = 0;
+        async Task<WebApplication> StartAsync(bool blockFirst)
+        {
+            var builder = WebApplication.CreateBuilder();
+            builder.WebHost.UseTestServer();
+            builder.Logging.ClearProviders();
+            var settings = Base("catalog");
+            settings["Cache:Domains:catalog:ClientCache:Cacheability"] = "NoStore";
+            settings["Cache:Domains:catalog:OutputCache:ETagMode"] = "None";
+            builder.Configuration.AddInMemoryCollection(settings);
+            builder.Services.AddCacheOrchestratorAspNetCore(builder.Configuration);
+            if (hybrid)
+            {
+                builder.Services.AddHybridCache();
+                builder.Services.AddCacheOrchestratorHybridCache();
+            }
+            else
+                builder.Services.AddCacheOrchestratorFusionCache(builder.Configuration);
+            builder.Services.AddEntityRevisionContract("row", (_, _) =>
+            {
+                Interlocked.Increment(ref reads);
+                return ValueTask.FromResult<string?>(Volatile.Read(ref revision));
+            });
+            var app = builder.Build();
+            app.UseCacheOrchestrator();
+            app.MapGet("/products/{id}", (HttpContext http, IDomainDataCache cache) =>
+                cache.GetOrSetEntityAsync<string>(http, async token =>
+                {
+                    string value = Volatile.Read(ref revision) ?? "uncached";
+                    if (blockFirst && entered.TrySetResult())
+                        await resume.Task.WaitAsync(TimeSpan.FromSeconds(15), token);
+                    return value;
+                }, http.RequestAborted))
+                .CacheOutputWithDomain("catalog", resourceRouteKey: "id", entityKind: "products")
+                .WithCacheIdentity(["GET", "HEAD"], "row");
+            await app.StartAsync(cancellationToken);
+            return app;
+        }
+
+        await using var a = await StartAsync(true);
+        await using var b = await StartAsync(false);
+        using var first = a.GetTestClient();
+        using var peer = b.GetTestClient();
+        const string path = "/products/42";
+        (await peer.GetStringAsync(path, cancellationToken)).Should().Be("old");
+        var inFlight = first.GetStringAsync(path, cancellationToken);
+        try
+        {
+            await entered.Task.WaitAsync(TimeSpan.FromSeconds(15), cancellationToken);
+            Volatile.Write(ref revision, "new");
+            await a.Services.GetRequiredService<ICacheOrchestratorInvalidator>()
+                .InvalidateEntityAsync("catalog", "products", 42, cancellationToken);
+        }
+        finally
+        {
+            resume.TrySetResult();
+        }
+        (await inFlight).Should().Be("old");
+        (await first.GetStringAsync(path, cancellationToken)).Should().Be("new");
+        (await peer.GetStringAsync(path, cancellationToken)).Should().Be("new");
+        using var hit = await first.GetAsync(path, cancellationToken);
+        hit.Headers.GetValues("X-CacheOrchestrator").Single().Should().Contain("oc=hit");
+        Volatile.Write(ref revision, null);
+        using var missing = await first.GetAsync(path, cancellationToken);
+        missing.Headers.GetValues("X-CacheOrchestrator").Single().Should().Contain("oc=bypass").And.Contain("dc=bypass");
+        reads.Should().Be(6);
     }
 
     private static async Task<WebApplication> CreateAppAsync(

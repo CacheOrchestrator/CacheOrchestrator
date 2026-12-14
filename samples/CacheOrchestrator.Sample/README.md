@@ -146,3 +146,7 @@ Minimal sample has a simpler content-hash demo: `POST /echo` in [CacheOrchestrat
 - [Endpoint cache identity](../../docs/reference/cache-identity.md)
 - [Client Cache Schedule](../../docs/guide/client-cache-schedule.md)
 - [Deployment](../../docs/reference/deployment.md) · [Cluster bus](../../docs/reference/cluster-bus.md)
+
+## Revision-aware reads
+
+Read `GET /api/revisioned-products/42` twice, update the row through the usual `PUT /api/products/42`, then repeat the GET. The revisioned route uses its own domain and detects the new snapshot even without an eviction of that domain. For demonstration, the resolver reads the entire row, hashes it and shares the row with the handler. A production resolver should use a cheaper authoritative revision. See [concurrent reads](../../docs/reference/invalidation.md#isolating-concurrent-entity-reads).
