@@ -19,6 +19,7 @@ internal sealed class HttpClusterCommandBus : IClusterCommandBus
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = true,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
     };
@@ -60,10 +61,16 @@ internal sealed class HttpClusterCommandBus : IClusterCommandBus
     {
         ArgumentNullException.ThrowIfNull(command);
 
-        if (!IsEnabled)
-            return ClusterPublishResult.Empty;
+        cancellationToken.ThrowIfCancellationRequested();
+        HttpBusOptions options = _options.CurrentValue;
+        HttpBusTransportOptions bus = options.Cluster.Bus;
+        // The caller can already have applied the command when configuration reloads.
+        if (!bus.Enabled)
+        {
+            return new ClusterPublishResult(
+                [new ClusterPeerPublishOutcome { PeerId = "(bus)", Error = "Cluster bus disabled before publication." }]);
+        }
 
-        HttpBusTransportOptions bus = _options.CurrentValue.Cluster.Bus;
         int timeoutMs = Math.Clamp(bus.PeerTimeoutMs, 100, 120_000);
         int parallelism = Math.Clamp(bus.MaxParallelism, 1, 64);
 
@@ -101,8 +108,8 @@ internal sealed class HttpClusterCommandBus : IClusterCommandBus
             return ClusterPublishResult.Empty;
         }
 
-        string routePrefix = ResolveRoutePrefix(_options.CurrentValue);
-        string? apiKey = ResolveApiKey(_options.CurrentValue);
+        string routePrefix = ResolveRoutePrefix(options);
+        string? apiKey = ResolveApiKey(options);
         HttpClient client = _httpClientFactory.CreateClient(HttpClientName);
 
         using SemaphoreSlim gate = new(parallelism, parallelism);
@@ -196,21 +203,38 @@ internal sealed class HttpClusterCommandBus : IClusterCommandBus
         }
     }
 
+    private sealed record InvalidationReceipt(
+        bool? Succeeded, bool? DataCacheSucceeded, bool? OutputSucceeded, bool? IsSkipped,
+        string[]? Errors, InvalidationReceipt?[]? Parts)
+    {
+        public bool Failed => Succeeded == false || DataCacheSucceeded == false || OutputSucceeded == false
+            || IsSkipped == true || Errors is { Length: > 0 } || Parts?.Any(p => p is null || p.Failed) == true;
+    }
+
     private sealed record Receipt(
-        string? Status, bool? Applied, bool? Succeeded, string? Reason, Guid? CommandId, string? CommandType)
+        string? Status, bool? Applied, bool? Succeeded, string? Reason, Guid? CommandId, string? CommandType,
+        bool? LocalMutationApplied, string[]? Errors, InvalidationReceipt? Invalidation)
     {
         public bool Confirms(ClusterCommand command)
         {
             if ((CommandId.HasValue && CommandId != command.CommandId)
-                || (CommandType is not null && CommandType != command.GetType().Name))
+                || (CommandType is not null && CommandType != command.GetType().Name)
+                || Errors is { Length: > 0 } || Invalidation?.Failed == true)
             {
                 return false;
             }
 
+            // Older hosts could omit applied=false when suppressing default values.
+            if (Status is null && Applied != true && Succeeded is null)
+                return Reason == "origin-is-self" && LocalMutationApplied != true && Invalidation is null;
+
+            if (command is not InvalidateCommand && LocalMutationApplied == false)
+                return false;
+
             return (Status, Applied, Succeeded) switch
             {
-                ("Applied", true, true) or ("AlreadyApplied", false, true) => true,
-                (null, false, null) => Reason == "origin-is-self",
+                ("Applied", true, true) => string.IsNullOrEmpty(Reason),
+                ("AlreadyApplied", false or null, true) => Reason is null or "already-applied",
                 _ => false
             };
         }

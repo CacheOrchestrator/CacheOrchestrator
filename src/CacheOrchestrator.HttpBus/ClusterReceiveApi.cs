@@ -114,7 +114,7 @@ internal static class ClusterReceiveApi
             }
 
             if (string.Equals(command.OriginInstanceId, instanceId.InstanceId, StringComparison.Ordinal))
-                return Results.Ok(new { applied = false, reason = "origin-is-self" });
+                return Results.Json(new { applied = false, reason = "origin-is-self" }, JsonOptions);
 
             ClusterCommandResult result = await handler.ApplyLocalAsync(command, cancellationToken).ConfigureAwait(false);
             int statusCode = result.Status switch
@@ -134,7 +134,7 @@ internal static class ClusterReceiveApi
                 errors = result.Errors,
                 commandId = command.CommandId,
                 commandType = command.GetType().Name
-            }, statusCode: statusCode);
+            }, JsonOptions, statusCode: statusCode);
         });
 
         // When Admin API is enabled it already maps GET …/cluster/info (same prefix).

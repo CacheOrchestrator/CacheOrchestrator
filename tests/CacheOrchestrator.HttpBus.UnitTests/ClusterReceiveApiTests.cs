@@ -226,6 +226,8 @@ public class ClusterReceiveApiTests
                 web.UseTestServer();
                 web.ConfigureServices(services =>
                 {
+                    services.ConfigureHttpJsonOptions(options => options.SerializerOptions.DefaultIgnoreCondition =
+                        System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault);
                     services.AddSingleton(config);
                     services.AddLogging();
                     services.AddRouting();

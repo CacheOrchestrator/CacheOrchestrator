@@ -146,18 +146,20 @@ public class HttpClusterCommandBusTests
     }
 
     [Fact]
-    public async Task PublishAsync_WhenDisabled_ReturnsEmptyWithoutCallingMembership()
+    public async Task PublishAsync_DisabledAfterProbe_ReportsSkippedDelivery()
     {
         IClusterMembership membership = Substitute.For<IClusterMembership>();
-        HttpClusterCommandBus bus = CreateBus(
-            membership,
-            instanceId: "a",
-            enabled: false,
-            new RecordingHandler([], HttpStatusCode.OK));
+        var options = new HttpBusOptions { Cluster = { Bus = { Enabled = true } } };
+        var monitor = new FixedOptionsMonitor<HttpBusOptions>(options);
+        var bus = new HttpClusterCommandBus(Substitute.For<IHttpClientFactory>(), membership,
+            Substitute.For<IInstanceIdProvider>(), monitor, NullLogger<HttpClusterCommandBus>.Instance);
 
+        bus.IsEnabled.Should().BeTrue();
+        options.Cluster.Bus.Enabled = false;
         ClusterPublishResult published = await bus.PublishAsync(CreateCommand("a"), TestContext.Current.CancellationToken);
 
-        published.Peers.Should().BeEmpty();
+        published.AllSucceeded.Should().BeFalse();
+        published.Failures.Single().Error.Should().Contain("disabled");
         await membership.DidNotReceive().GetPeersAsync(Arg.Any<CancellationToken>());
     }
 
@@ -385,6 +387,13 @@ public class HttpClusterCommandBusTests
     [InlineData("""{"status":"Applied","applied":true,"succeeded":true,"commandType":"Other"}""", false)]
     [InlineData("""{"status":"AlreadyApplied","applied":false,"succeeded":true}""", true)]
     [InlineData("""{"applied":false,"reason":"origin-is-self"}""", true)]
+    [InlineData("""{"status":"Applied","applied":true,"succeeded":true,"CommandId":"00000000-0000-0000-0000-000000000000"}""", false)]
+    [InlineData("""{"status":"Applied","applied":true,"succeeded":true,"errors":["failure"]}""", false)]
+    [InlineData("""{"status":"Applied","applied":true,"succeeded":true,"invalidation":{"succeeded":false}}""", false)]
+    [InlineData("""{"status":"Applied","applied":true,"succeeded":true,"invalidation":{"outputSucceeded":false}}""", false)]
+    [InlineData("""{"status":"Applied","applied":true,"succeeded":true,"invalidation":{"parts":[{"isSkipped":true}]}}""", false)]
+    [InlineData("""{"status":"AlreadyApplied","succeeded":true,"reason":"already-applied"}""", true)]
+    [InlineData("""{"reason":"origin-is-self"}""", true)]
     public async Task PublishAsync_RequiresAcknowledgement(string body, bool expected)
     {
         IClusterMembership membership = Substitute.For<IClusterMembership>();
