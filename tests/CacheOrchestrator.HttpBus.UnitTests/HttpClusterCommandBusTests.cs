@@ -436,4 +436,48 @@ public class HttpClusterCommandBusTests
             return 0;
         }
     }
+
+    [Theory]
+    [InlineData("""{"scope":"other","tags":["domain:products"]}""", false)]
+    [InlineData("""{"scope":"products","tags":["domain:other"]}""", false)]
+    [InlineData("""{"scope":"products","tags":null}""", false)]
+    [InlineData("""{"scope":null}""", false)]
+    [InlineData("""{"scope":"products","tags":[]}""", false)]
+    [InlineData("""{"parts":[{"scope":"other"}]}""", false)]
+    [InlineData("""{"scope":"products","tags":["domain:products"]}""", true)]
+    [InlineData("""{"succeeded":true}""", true)]
+    public async Task PublishAsync_ValidatesAcknowledgedTarget(string target, bool valid)
+    {
+        var command = CreateCommand("a");
+        string body = $$$"""
+            {"status":"Applied","commandId":"{{{command.CommandId}}}","succeeded":true,"applied":true,"invalidation":{{{target}}}}
+            """;
+        var membership = Substitute.For<IClusterMembership>();
+        membership.GetPeersAsync(Arg.Any<CancellationToken>()).Returns(
+            [new ClusterPeer("b", new Uri("http://127.0.0.1:5002"))]);
+        var bus = CreateBus(membership, "a", true, new RecordingHandler([], HttpStatusCode.OK, body));
+        var result = await bus.PublishAsync(command, TestContext.Current.CancellationToken);
+        Assert.Equal(valid, result.AllSucceeded);
+    }
+
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("A", true)]
+    [InlineData("other", false)]
+    public async Task PublishAsync_SingleIdBatchAcceptsReceiverEntityScope(string? entityId, bool expected)
+    {
+        var command = CreateCommand("a") with
+        {
+            Kind = CacheInvalidationKind.Entity, EntityKind = "item", Scope = "products/item",
+            EntityId = entityId, ResourceIds = ["A"], Tags = ["entity:products:item:A"]
+        };
+        var membership = Substitute.For<IClusterMembership>();
+        membership.GetPeersAsync(Arg.Any<CancellationToken>()).Returns(
+            [new ClusterPeer("b", new Uri("http://127.0.0.1:5002"))]);
+        var bus = CreateBus(membership, "a", true, new RecordingHandler([], HttpStatusCode.OK, """
+            {"status":"Applied","applied":true,"succeeded":true,
+             "invalidation":{"scope":"products/item/A","tags":["entity:products:item:A"]}}
+            """));
+        Assert.Equal(expected, (await bus.PublishAsync(command, TestContext.Current.CancellationToken)).AllSucceeded);
+    }
 }

@@ -1,5 +1,6 @@
 using CacheOrchestrator.Cluster;
 using CacheOrchestrator.Diagnostics;
+using CacheOrchestrator.Invalidation;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using System.Net.Http.Json;
@@ -223,10 +224,47 @@ internal sealed class HttpClusterCommandBus : IClusterCommandBus
 
     private sealed record InvalidationReceipt(
         bool? Succeeded, bool? DataCacheSucceeded, bool? OutputSucceeded, bool? IsSkipped,
-        string[]? Errors, InvalidationReceipt?[]? Parts)
+        string[]? Errors, InvalidationReceipt?[]? Parts, JsonElement Scope, JsonElement Tags)
     {
-        public bool Failed => Succeeded == false || DataCacheSucceeded == false || OutputSucceeded == false
-            || IsSkipped == true || Errors is { Length: > 0 } || Parts?.Any(p => p is null || p.Failed) == true;
+        public bool Confirms(ClusterCommand command)
+        {
+            if (Succeeded == false || DataCacheSucceeded == false || OutputSucceeded == false
+                || IsSkipped == true || Errors is { Length: > 0 })
+            {
+                return false;
+            }
+
+            if (command is InvalidateCommand target)
+            {
+                // Older acknowledgements can omit the target. An explicit one must agree.
+                if (Scope.ValueKind != JsonValueKind.Undefined
+                    && (Scope.ValueKind != JsonValueKind.String || !MatchesScope(target, Scope.GetString())))
+                {
+                    return false;
+                }
+                if (Tags.ValueKind != JsonValueKind.Undefined
+                    && (Tags.ValueKind != JsonValueKind.Array
+                        || Tags.EnumerateArray().Any(tag => tag.ValueKind != JsonValueKind.String)
+                        || !target.Tags.ToHashSet(StringComparer.Ordinal)
+                            .SetEquals(Tags.EnumerateArray().Select(tag => tag.GetString()!))))
+                {
+                    return false;
+                }
+            }
+
+            return Parts is null || Parts.All(part => part is not null && part.Confirms(command));
+        }
+
+        private static bool MatchesScope(InvalidateCommand target, string? scope)
+        {
+            if (target.Scope == scope)
+                return true;
+
+            // DefaultClusterCommandHandler replays a one-element batch as a single entity.
+            return target.Kind == CacheInvalidationKind.Entity && target.ResourceIds is [var id]
+                && (string.IsNullOrWhiteSpace(target.EntityId) || target.EntityId == id)
+                && scope == $"{target.Domain}/{target.EntityKind}/{id}";
+        }
     }
 
     private sealed record Receipt(
@@ -237,7 +275,7 @@ internal sealed class HttpClusterCommandBus : IClusterCommandBus
         {
             if ((CommandId.HasValue && CommandId != command.CommandId)
                 || (CommandType is not null && CommandType != command.GetType().Name)
-                || Errors is { Length: > 0 } || Invalidation?.Failed == true)
+                || Errors is { Length: > 0 } || Invalidation?.Confirms(command) == false)
             {
                 return false;
             }
