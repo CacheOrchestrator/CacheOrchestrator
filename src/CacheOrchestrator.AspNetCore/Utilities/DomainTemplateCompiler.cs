@@ -65,6 +65,15 @@ public static class DomainTemplateCompiler
         return Build(plan, customProviders);
     }
 
+    internal sealed record HeaderSelection(string[] Names);
+
+    internal static string[] GetHeaders(string template) =>
+        _plans.GetOrAdd(template, static t => Parse(t)).Segments
+            .Where(s => s.Kind == SegKind.Header)
+            .Select(s => s.Text)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
     // ---------------- Parsing ----------------
 
     private enum SegKind : byte

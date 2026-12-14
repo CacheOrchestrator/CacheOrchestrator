@@ -244,18 +244,13 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
             // Dynamic/template domain unresolved or unconfigured: fail closed.
             CacheFactoryExecutionFeatureAccessor.GetOrCreate(http).DirectFactoryDomain = "_";
             context.EnableOutputCaching = false;
-            http.Response.Headers.CacheControl = "no-store";
             CacheOrchestratorMetrics.RecordOutput("_", "unresolved");
-            if (ShouldEmitDiagnosticsHeaders(http))
+            ApplyUnresolvedPolicy(http);
+            http.Response.OnStarting(static state =>
             {
-                http.Response.Headers["X-CacheOrchestrator"] = CacheOrchestratorHeaderFormatter.Format(
-                    "_",
-                    ClientCacheClass.NoStore,
-                    OutputCacheResult.Bypass,
-                    data: null,
-                    ms: null,
-                    version: "-");
-            }
+                ApplyUnresolvedPolicy((HttpContext)state);
+                return Task.CompletedTask;
+            }, http);
             return;
         }
 
@@ -707,6 +702,23 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
         options.ClientForcePrivateWhenAuthenticated && options.ClientCacheability == ClientCacheability.Public
         && DomainAuthEvaluator.HasAuthSignal(http, options);
 
+    private static void ApplyUnresolvedPolicy(HttpContext http)
+    {
+        IHeaderDictionary headers = http.Response.Headers;
+        headers.CacheControl = "no-store";
+        headers.Remove("CDN-Cache-Control");
+        headers.Remove("Cloudflare-CDN-Cache-Control");
+        headers.Remove("Surrogate-Control");
+        headers.Remove("X-CacheOrchestrator-Edge-Cacheable");
+        headers.Remove("X-CacheOrchestrator-Edge-Ttl");
+        headers.Remove("X-CacheOrchestrator-Edge-Grace");
+        if (ShouldEmitDiagnosticsHeaders(http))
+        {
+            headers["X-CacheOrchestrator"] = CacheOrchestratorHeaderFormatter.Format(
+                "_", ClientCacheClass.NoStore, OutputCacheResult.Bypass, data: null, ms: null, version: "-");
+        }
+    }
+
     internal static bool HasResponsePolicy(HttpContext http) => http.Items.ContainsKey(OutputOptionsKey);
 
     private static void RegisterResponseHeaders(
@@ -726,6 +738,13 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
             // Responses can still be cached downstream when OC is off or identity resolution bypasses it.
             (varyNames, sensitive) = http.RequestServices
                 .GetRequiredService<CacheVaryMaterializer>().BuildResponseVary(http, opts);
+        }
+        if (http.GetEndpoint()?.Metadata.GetMetadata<DomainTemplateCompiler.HeaderSelection>() is { } selection)
+        {
+            if (!opts.EmitResponseVary || Array.Exists(selection.Names, CacheVaryMaterializer.IsSensitiveHeader))
+                sensitive = true;
+            else
+                varyNames = (varyNames ?? []).Union(selection.Names, StringComparer.OrdinalIgnoreCase).ToArray();
         }
         if (sensitive)
             forceClient = ClientCacheClass.NoStore;
@@ -875,10 +894,12 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
                 phase: phase);
         }
 
+        // A shared edge key cannot be assumed to include a template selector.
+        bool selectedByHeader = httpContext.GetEndpoint()?.Metadata.GetMetadata<DomainTemplateCompiler.HeaderSelection>() is not null;
         await ContributeResponseAsync(
             httpContext,
             config,
-            client == ClientCacheClass.Public && !(hit && missingSnapshot),
+            client == ClientCacheClass.Public && !(hit && missingSnapshot) && !selectedByHeader,
             output,
             httpContext.RequestAborted,
             storedResponseTags).ConfigureAwait(false);

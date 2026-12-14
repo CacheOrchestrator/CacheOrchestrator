@@ -973,4 +973,88 @@ public class CloudflareOutputCacheHttpTests
             .Single(value => value.StartsWith("max-age=", StringComparison.Ordinal));
         return int.Parse(directive["max-age=".Length..], System.Globalization.CultureInfo.InvariantCulture);
     }
+
+    [Theory]
+    [InlineData(true, "red", "blue", "X-Catalog")]
+    [InlineData(false, "blue", "red", "X-Catalog")]
+    [InlineData(true, "blue", "red", "X-Catalog")]
+    [InlineData(false, "red", "blue", "X-Catalog")]
+    [InlineData(true, "red", "blue", "X-Api-Key")]
+    public async Task TemplateHeader_SeparatesDownstreamVariants(bool output, string first, string second, string header)
+    {
+        await using var app = BuildCatalogApp(configure: config =>
+        {
+            foreach (string domain in new[] { "site-red", "site-blue" })
+            {
+                string prefix = "Cache:Domains:" + domain;
+                config[prefix + ":OutputCache:Enabled"] = output.ToString();
+                config[prefix + ":OutputCache:TtlSeconds"] = "120";
+                config[prefix + ":ClientCache:Cacheability"] = "Public";
+                config[prefix + ":ClientCache:TtlSeconds"] = "60";
+                config[prefix + ":Edge:Enabled"] = "true";
+                config[prefix + ":Edge:Instance"] = "edge";
+                config[prefix + ":Edge:TtlSeconds"] = "600";
+            }
+        });
+        int calls = 0;
+        app.MapGet("/site", (HttpContext http) =>
+        {
+            calls++;
+            return http.Request.Headers[header].ToString();
+        }).CacheOutputWithDomainTemplate("site-{header:" + header + "}");
+        var token = TestContext.Current.CancellationToken;
+        await app.StartAsync(token);
+        using var client = app.GetTestClient();
+        foreach (string value in new[] { first, second, first })
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, "/site");
+            request.Headers.Add(header, value);
+            using var response = await client.SendAsync(request, token);
+            Assert.Equal(value, await response.Content.ReadAsStringAsync(token));
+            if (header == "X-Api-Key")
+                Assert.True(response.Headers.CacheControl!.NoStore);
+            else
+            {
+                Assert.True(response.Headers.CacheControl!.Public);
+                Assert.Single(response.Headers.Vary, h => h.Equals(header, StringComparison.OrdinalIgnoreCase));
+            }
+            Assert.Equal("no-store", response.Headers.GetValues("Cloudflare-CDN-Cache-Control").Single());
+        }
+        Assert.Equal(output ? 2 : 3, calls);
+    }
+
+    [Theory]
+    [InlineData("", false)]
+    [InlineData("unknown", true)]
+    public async Task TemplateUnresolved_EnforcesFinalPolicy(string domain, bool late)
+    {
+        await using var app = BuildCatalogApp(configure: c => c["Cache:EmitDiagnosticsHeaders"] = "true");
+        int calls = 0;
+        app.MapGet("/site", (HttpContext http) =>
+        {
+            Task Publish()
+            {
+                http.Response.Clear();
+                http.Response.Headers.CacheControl = "public, max-age=180";
+                http.Response.Headers["Cloudflare-CDN-Cache-Control"] = "public, max-age=600";
+                return Task.CompletedTask;
+            }
+            if (late)
+                http.Response.OnStarting(Publish);
+            else
+                _ = Publish();
+            return (++calls).ToString();
+        }).CacheOutputWithDomainTemplate("{query:site}");
+        var token = TestContext.Current.CancellationToken;
+        await app.StartAsync(token);
+        using var client = app.GetTestClient();
+        for (int i = 1; i <= 2; i++)
+        {
+            using var response = await client.GetAsync("/site?site=" + domain, token);
+            Assert.True(response.Headers.CacheControl!.NoStore);
+            Assert.False(response.Headers.Contains("Cloudflare-CDN-Cache-Control"));
+            Assert.Contains("client=no-store", response.Headers.GetValues("X-CacheOrchestrator").Single());
+            Assert.Equal(i.ToString(), await response.Content.ReadAsStringAsync(token));
+        }
+    }
 }
