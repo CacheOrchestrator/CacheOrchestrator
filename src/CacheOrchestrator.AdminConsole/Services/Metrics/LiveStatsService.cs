@@ -85,7 +85,7 @@ public sealed class LiveStatsService
 
             Dictionary<string, RateBucket> domains = new(StringComparer.OrdinalIgnoreCase);
             Dictionary<string, RateBucket> endpoints = new(StringComparer.Ordinal);
-            Dictionary<string, string> epDomain = new(StringComparer.Ordinal);
+            Dictionary<string, string?> epDomain = new(StringComparer.Ordinal);
             RateBucket total = new();
             void Accumulate(IReadOnlyList<PrometheusInstantSample> samples, string layer)
             {
@@ -103,8 +103,12 @@ public sealed class LiveStatsService
                     if (route.Length > 0)
                     {
                         Get(endpoints, route).Record(layer, rate, result, source);
-                        if (domain.Length > 0)
-                            epDomain.TryAdd(route, domain);
+                        // Operation-only and idle series cannot own a route. A shared route has no unique owner.
+                        if (layer == "oc" && rate > 0 && domain.Length > 0
+                            && !epDomain.TryAdd(route, domain) && epDomain[route] != domain)
+                        {
+                            epDomain[route] = null;
+                        }
                     }
                 }
             }
@@ -158,6 +162,7 @@ public sealed class LiveStatsService
                 .Select(kv => ToEntity(kv.Key, domain: null, kv.Value))
                 .Where(e => e.RequestRate > 0)
                 .OrderByDescending(e => e.RequestRate)
+                .ThenBy(e => e.Name, StringComparer.Ordinal)
                 .ToList();
 
             // All live endpoints (client applies search/sort); no artificial top-N cut.
@@ -165,6 +170,7 @@ public sealed class LiveStatsService
                 .Select(kv => ToEntity(kv.Key, epDomain.GetValueOrDefault(kv.Key), kv.Value))
                 .Where(e => e.RequestRate > 0)
                 .OrderByDescending(e => e.RequestRate)
+                .ThenBy(e => e.Name, StringComparer.Ordinal)
                 .ToList();
 
             HashSet<string> hotDomains = new(domainRates.Select(d => d.Name), StringComparer.OrdinalIgnoreCase);

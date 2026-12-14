@@ -306,4 +306,34 @@ public class LiveStatsServiceTests
                 LatencyMs = 1,
             });
     }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task RouteOwnership_UsesOnlyActiveResponses(bool reverse, bool shared)
+    {
+        const string route = "GET /{tenant}/items";
+        var rows = new[]
+        {
+            Sample(shared ? 1 : 0, ("domain", "other"), ("route", route), ("result", "hit"), ("served_by", "oc")),
+            Sample(1, ("domain", "active"), ("route", route), ("result", "miss"))
+        };
+        if (reverse)
+            Array.Reverse(rows);
+        var client = new ScriptedMetricsClient
+        {
+            Probe = new() { Succeeded = true },
+            InstantHandler = q => q.Contains("served_by") ? rows :
+                q.Contains(MetricsPanelCatalog.FactoryRuns) ? [Sample(1, ("domain", "active"), ("route", route))] : []
+        };
+        var snapshot = await CreateSut(new() { Enabled = true, BaseUrl = "http://localhost:9090" }, client)
+            .GetAsync(TestContext.Current.CancellationToken);
+        var endpoint = Assert.Single(snapshot.Endpoints);
+        Assert.Equal(shared ? 120 : 60, endpoint.Requests);
+        Assert.Equal(shared ? null : "active", endpoint.ConfiguredDomain);
+        if (!shared)
+            Assert.Equal(1, snapshot.Cluster.FactoryShare);
+    }
 }

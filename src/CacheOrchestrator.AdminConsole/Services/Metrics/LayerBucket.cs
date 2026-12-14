@@ -67,7 +67,7 @@ internal sealed class LayerBucket
 
     private void RecordServing(string source, double count)
     {
-        if (source.Length == 0)
+        if (source.Length == 0 || count <= 0)
             return;
         _classified = true;
         if (source is "stale" or "fail")

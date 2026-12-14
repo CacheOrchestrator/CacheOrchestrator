@@ -1,3 +1,5 @@
+using System.Numerics;
+
 namespace CacheOrchestrator.Admin;
 
 // Operation counts cannot reconstruct how several reads were grouped into requests.
@@ -81,15 +83,22 @@ public static class AdminStatsMath
         long off = 0) =>
         BuildOutputLayer(hits, misses, bypass, requests, off);
 
-    private static double? Ratio(double part, double total) => total > 0 ? part / total : null;
+    // Keep counters in their original numeric type until projecting a ratio or a Live estimate.
+    private static double? Ratio<TPart, TTotal>(TPart part, TTotal total)
+        where TPart : INumber<TPart> where TTotal : INumber<TTotal> =>
+        total > TTotal.Zero ? double.CreateChecked(part) / double.CreateChecked(total) : null;
 
-    // Live samples represent fractional counts over the lookback. Round only DTO counters.
-    private static long Count(double value) => (long)Math.Round(value);
+    private static long Count<T>(T value) where T : INumber<T> =>
+        value is long exact ? exact : (long)Math.Round(double.CreateChecked(value));
 
-    private static AdminLayerDto BuildOutputLayer(
-        double hits, double misses, double bypass, double requests, double off)
+    private static bool IsLow<T>(T value) where T : INumber<T> =>
+        value > T.Zero && value < T.CreateChecked(LowSampleThreshold);
+
+    private static AdminLayerDto BuildOutputLayer<T>(
+        T hits, T misses, T bypass, T requests, T off)
+        where T : INumber<T>
     {
-        double layerSample = hits + misses;
+        T layerSample = hits + misses;
         return new AdminLayerDto
         {
             Hits = Count(hits),
@@ -104,8 +113,8 @@ public static class AdminStatsMath
             BypassShare = Ratio(bypass, requests),
             OffShare = Ratio(off, requests),
             // Rates need enough layer events; shares need enough total requests.
-            LowSample = layerSample is > 0 and < LowSampleThreshold,
-            LowRequestSample = requests is > 0 and < LowSampleThreshold
+            LowSample = IsLow(layerSample),
+            LowRequestSample = IsLow(requests)
         };
     }
 
@@ -120,12 +129,13 @@ public static class AdminStatsMath
         BuildDataCache(hits, misses, stale, bypass, factoryRuns, factoryFailures, requests,
             ServingCounts.Estimate(requests, hits, misses, stale, bypass, factoryRuns));
 
-    private static AdminDataCacheLayerDto BuildDataCache(
-        double hits, double misses, double stale, double bypass, double factoryRuns, double factoryFailures,
-        double requests, ServingCounts served)
+    private static AdminDataCacheLayerDto BuildDataCache<T>(
+        T hits, T misses, T stale, T bypass, T factoryRuns, T factoryFailures,
+        T requests, ServingCounts served)
+        where T : INumber<T>
     {
-        double layerSample = hits + misses;
-        double layerWithStale = hits + misses + stale;
+        T layerSample = hits + misses;
+        T layerWithStale = hits + misses + stale;
         return new AdminDataCacheLayerDto
         {
             Hits = Count(hits),
@@ -144,9 +154,9 @@ public static class AdminStatsMath
             BypassShare = Ratio(served.Bypass, requests),
             FactoryShare = Ratio(served.Factory, requests),
             // Layer rates: few FC hit/miss events → unreliable rate (even if many OC hits).
-            LowSample = layerSample is > 0 and < LowSampleThreshold,
+            LowSample = IsLow(layerSample),
             // Request shares: reliability follows total request denominator, not layer n.
-            LowRequestSample = requests is > 0 and < LowSampleThreshold
+            LowRequestSample = IsLow(requests)
         };
     }
 
@@ -172,20 +182,22 @@ public static class AdminStatsMath
                 dataCacheStale, dataCacheBypass, outputCacheOff, factoryRuns));
 
     internal static (long Requests, AdminLayerDto OutputCache, AdminDataCacheLayerDto DataCache, AdminPipelineDto Pipeline)
-        BuildAll(double outputCacheHits, double outputCacheMisses, double outputCacheBypass,
-            double dataCacheHits, double dataCacheMisses, double dataCacheStale, double dataCacheBypass,
-            double factoryRuns, double factoryFailures, double outputCacheOff, ServingCounts? observed, double requests)
+        BuildAll<T>(T outputCacheHits, T outputCacheMisses, T outputCacheBypass,
+            T dataCacheHits, T dataCacheMisses, T dataCacheStale, T dataCacheBypass,
+            T factoryRuns, T factoryFailures, T outputCacheOff, ServingCounts? observed, T requests)
+        where T : INumber<T>
     {
-        ServingCounts served = observed ?? ServingCounts.Estimate(requests - outputCacheHits,
-            dataCacheHits, dataCacheMisses, dataCacheStale, dataCacheBypass, factoryRuns);
+        ServingCounts served = observed ?? ServingCounts.Estimate(double.CreateChecked(requests - outputCacheHits),
+            double.CreateChecked(dataCacheHits), double.CreateChecked(dataCacheMisses), double.CreateChecked(dataCacheStale),
+            double.CreateChecked(dataCacheBypass), double.CreateChecked(factoryRuns));
         AdminLayerDto outputCache = BuildOutputLayer(outputCacheHits, outputCacheMisses, outputCacheBypass, requests, outputCacheOff);
         AdminDataCacheLayerDto dataCache = BuildDataCache(
             dataCacheHits, dataCacheMisses, dataCacheStale, dataCacheBypass, factoryRuns, factoryFailures, requests, served);
 
         // Auth / no-store bypass is a layer skip reason, not an exclusive serving-mix bucket.
         // Exclusive mix: OC hit + FC fresh hit + factory-served requests (FA run includes stale).
-        double ocTraffic = outputCacheHits + outputCacheMisses + outputCacheBypass + outputCacheOff;
-        double pipelineBypass = ocTraffic > 0 ? outputCacheBypass : served.Bypass;
+        T ocTraffic = outputCacheHits + outputCacheMisses + outputCacheBypass + outputCacheOff;
+        double pipelineBypass = ocTraffic > T.Zero ? double.CreateChecked(outputCacheBypass) : served.Bypass;
 
         AdminPipelineDto pipeline = new()
         {
@@ -194,7 +206,7 @@ public static class AdminStatsMath
             StaleShare = dataCache.StaleShare,
             FactoryShare = dataCache.FactoryShare,
             BypassShare = Ratio(pipelineBypass, requests),
-            OtherShare = Ratio(Math.Max(0, requests - outputCacheHits - served.Hits - served.Factory), requests)
+            OtherShare = Ratio(Math.Max(0, double.CreateChecked(requests - outputCacheHits) - served.Hits - served.Factory), requests)
         };
 
         return (Count(requests), outputCache, dataCache, pipeline);
