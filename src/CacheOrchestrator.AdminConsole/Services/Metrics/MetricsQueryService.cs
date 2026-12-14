@@ -247,7 +247,8 @@ public sealed class MetricsQueryService
                     : null,
             };
         }
-        catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or JsonException)
+        catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or JsonException
+            || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
         {
             return new MetricsPanelDto
             {
@@ -331,7 +332,8 @@ public sealed class MetricsQueryService
                 NoData = noData,
             };
         }
-        catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or JsonException)
+        catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or JsonException
+            || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
         {
             return new MetricsSummaryDto
             {
