@@ -23,7 +23,7 @@ The domain lives in `appsettings.json` (`Cache:Domains:hello`). The endpoint use
 
 ## Admin API
 
-This sample turns the Admin API on with a development key. `Program.cs` calls `MapCacheOrchestratorAdmin()`.
+The default launch profile selects Development. Only `appsettings.Development.json` enables the Admin API with the local demo key. Keep the demo on loopback. With the base configuration alone, `MapCacheOrchestratorAdmin()` maps no routes.
 
 ```bash
 curl -i -H "X-CacheOrchestrator-Admin-Key: dev-admin-key" http://localhost:5290/cache-admin/local/health

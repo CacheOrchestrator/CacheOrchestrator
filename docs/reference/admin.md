@@ -121,12 +121,14 @@ app.MapCacheOrchestratorAdmin(); // after routing is available; safe no-op when 
 | Option | Default | Notes |
 |--------|---------|--------|
 | `Cache:InstanceId` | machine name | Single process id for Admin, cluster bus, diagnostics |
-| `Admin:Enabled` | `false` | No routes, no counter cost when false |
-| `Admin:ApiKey` | empty | Empty + Enabled ⇒ **open** endpoints (dev only; logs a warning) |
+| `Admin:Enabled` | `false` | Disabled at startup means no routes or counters. Disabling mapped routes at runtime returns 404. |
+| `Admin:ApiKey` | empty | With no key at startup, enabled routes are open and log a warning. Use this mode only on a local development host. Once configured, a key is required until restart. |
 | `Admin:RoutePrefix` | `/cache-admin/local` | Must match Admin Console App `AdminApiPathPrefix` |
 | `Admin:TrackEndpoints` | `true` | Per-route counters |
 | `Admin:TrackLatency` | `false` | Extra cost if true (Admin `/stats` factory duration sums) |
 | `Admin:TrackResultSize` | `false` | Extra cost if true (Admin `/stats` factory size sums). Does not gate OTEL `factory.result_size`. |
+
+**Configuration reload.** Routes, their prefix and the counter implementation are selected at startup. Restart to add previously unmapped routes or change the prefix. For mapped routes, setting `Enabled` to false rejects subsequent calls, including mutations. Rotate a key by replacing it directly. The new key takes effect on reload. Once the host has had a key, removing it will return 401 until a valid key is restored or the host restarts. Keep keyless development hosts on loopback.
 
 Process identity is **`Cache:InstanceId`** (not under Admin). Same id is used by the optional cluster bus.
 

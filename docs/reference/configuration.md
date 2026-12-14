@@ -337,7 +337,7 @@ Details: [admin.md](admin.md). Map with `MapCacheOrchestratorAdmin()`.
 | Property | Default | Description |
 |----------|---------|-------------|
 | `Enabled` | `false` | When false, Null stats collector and no admin routes |
-| `ApiKey` | empty | `X-CacheOrchestrator-Admin-Key`; empty + Enabled = open (dev only) |
+| `ApiKey` | empty | `X-CacheOrchestrator-Admin-Key`. Keyless startup is for local development only. [Admin reload rules](admin.md) prevent key removal from opening protected routes. |
 | `RoutePrefix` | `/cache-admin/local` | Base path for Admin API (and cluster receive path prefix) |
 | `TrackEndpoints` | `true` | Per-route counters when Enabled |
 | `TrackLatency` | `false` | Sum/count factory latency on Admin `/stats` (extra cost) |

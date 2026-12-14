@@ -51,7 +51,7 @@ public static class AdminApi
         // Admin is operational traffic — never store responses in Output Cache.
         RouteGroupBuilder group = endpoints
             .MapGroup(prefix)
-            .AddEndpointFilter<AdminApiKeyEndpointFilter>()
+            .AddEndpointFilter(endpoints.ServiceProvider.GetRequiredService<AdminApiKeyEndpointFilter>())
             .WithTags("CacheOrchestrator Admin")
             .WithMetadata(new OutputCacheAttribute { NoStore = true });
 
