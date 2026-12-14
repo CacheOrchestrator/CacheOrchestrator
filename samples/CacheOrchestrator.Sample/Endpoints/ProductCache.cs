@@ -1,6 +1,7 @@
 using CacheOrchestrator.DataCache;
 using CacheOrchestrator.Invalidation;
 using System.Globalization;
+using System.Text;
 
 namespace CacheOrchestrator.Sample.Endpoints;
 
@@ -9,8 +10,9 @@ internal static class ProductCache
     internal sealed class SqliteIdentity;
 
     // SQLite NOCASE folds ASCII only. Preserve every other code point and the stored display ID.
-    internal static string CanonicalId(string id) =>
-        string.Create(id.Length, id, static (target, source) =>
+    internal static string CanonicalId(string id)
+    {
+        string folded = string.Create(id.Length, id, static (target, source) =>
         {
             for (int i = 0; i < source.Length; i++)
             {
@@ -18,6 +20,13 @@ internal static class ProductCache
                 target[i] = c is >= 'A' and <= 'Z' ? char.ToLowerInvariant(c) : c;
             }
         });
+
+        // Escape the prefix itself as well as IDs that Core would trim or parse as a GUID.
+        const string prefix = "sqlite:";
+        return folded.StartsWith(prefix, StringComparison.Ordinal) || folded.Trim() != folded || Guid.TryParse(folded, out _)
+            ? prefix + Convert.ToHexString(Encoding.UTF8.GetBytes(folded))
+            : folded;
+    }
 
     internal static void UseProductIdentity(this WebApplication app)
     {

@@ -109,6 +109,34 @@ public sealed class PlaygroundConsistencyTests : IAsyncLifetime
         Assert.NotEqual(ProductCache.CanonicalId("\u00c4"), ProductCache.CanonicalId("\u00e4"));
     }
 
+    [Theory]
+    [InlineData("abc", " abc")]
+    [InlineData("abc ", "abc")]
+    [InlineData(" abc", "sqlite:20616263")]
+    [InlineData("f1224567e89b12d3a456426614174000", "f1224567-e89b-12d3-a456-426614174000")]
+    [InlineData("042", "42")]
+    [InlineData("\u00c4", "\u00e4")]
+    public async Task DistinctSqliteRows_RemainIndependentAcrossFillsAndPurges(string first, string second)
+    {
+        const string crud = "/api/crud/products/";
+        string a = crud + Uri.EscapeDataString(first);
+        string b = crud + Uri.EscapeDataString(second);
+        await Save(a, 20);
+        await Save(b, 30);
+        Assert.Equal(20, await Price(a));
+        Assert.Equal(30, await Price(b));
+        await Save(a, 40);
+        Assert.Equal(40, await Price(a));
+        Assert.Equal(30, await Price(b));
+        var store = _app.Services.GetRequiredService<PlaygroundProductStore>();
+        await store.UpsertAsync(second, "changed", 50, DateTimeOffset.UtcNow, Token);
+        using var purge = await _client.PostAsync(
+            "/api/demo/invalidate-entity/product-crud/products/" + Uri.EscapeDataString(second), null, Token);
+        purge.EnsureSuccessStatusCode();
+        Assert.Equal(50, await Price(b));
+        Assert.Equal(40, await Price(a));
+    }
+
     [Fact]
     public async Task RemovalEvictsBothProjections()
     {
