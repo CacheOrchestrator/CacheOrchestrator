@@ -186,4 +186,24 @@ public class AdminConsoleHostTests : IClassFixture<AdminConsoleHostTests.Factory
             });
         }
     }
+
+    [Theory]
+    [InlineData("9223372036854775807")]
+    [InlineData("9223372036854775808")]
+    [InlineData("1767225600000000")]
+    [InlineData("-1")]
+    [InlineData("invalid")]
+    [InlineData("253402300800000")]
+    public async Task InvalidBounds_ReturnBadRequestOnEveryMetricsEndpoint(string invalid)
+    {
+        using var client = _factory.CreateClient();
+        foreach (string endpoint in new[] { "stats/window", "metrics/series", "metrics/summary" })
+        {
+            foreach (string bounds in new[] { $"from={invalid}&to=1767225600", $"from=1767225600&to={invalid}" })
+            {
+                using var response = await client.GetAsync($"/api/{endpoint}?{bounds}", TestContext.Current.CancellationToken);
+                Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            }
+        }
+    }
 }

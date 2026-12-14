@@ -84,4 +84,14 @@ public class MetricsWindowTests
         Assert.Equal(90, MetricsRange.FloorUnixToStep(97, 30));
         Assert.Equal(120, MetricsRange.FloorUnixToStep(120, 30));
     }
+
+    [Theory]
+    [InlineData("1767225600", "1767229200")]
+    [InlineData("1767225600000", "1767229200000")]
+    [InlineData("253402300000", "253402300799")]
+    [InlineData("253402300000000", "253402300799999")]
+    public void AbsoluteUnixBounds_AcceptSecondsAndMilliseconds(string from, string to)
+    {
+        Assert.True(MetricsWindow.Resolve(null, from, to, DateTimeOffset.UtcNow).IsAbsolute);
+    }
 }

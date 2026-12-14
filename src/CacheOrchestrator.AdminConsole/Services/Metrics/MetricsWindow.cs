@@ -102,10 +102,11 @@ public sealed record MetricsWindow(
         if (long.TryParse(s, System.Globalization.NumberStyles.Integer,
                 System.Globalization.CultureInfo.InvariantCulture, out long unix))
         {
-            if (unix > 1_000_000_000_000L)
+            if (unix is >= 1_000_000_000_000L and <= 253_402_300_799_999L)
                 return DateTimeOffset.FromUnixTimeMilliseconds(unix);
-            if (unix > 1_000_000_000L)
+            if (unix is >= 0 and <= 253_402_300_799L)
                 return DateTimeOffset.FromUnixTimeSeconds(unix);
+            throw new ArgumentException("Unix timestamp outside the supported seconds or milliseconds range.");
         }
 
         if (DateTimeOffset.TryParse(s, System.Globalization.CultureInfo.InvariantCulture,
@@ -117,6 +118,6 @@ public sealed record MetricsWindow(
 
         if (DateTimeOffset.TryParse(s, out dto))
             return dto.ToUniversalTime();
-        return null;
+        throw new ArgumentException("Invalid metrics window timestamp.");
     }
 }
