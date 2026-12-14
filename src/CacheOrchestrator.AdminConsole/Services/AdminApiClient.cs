@@ -1,6 +1,7 @@
 using CacheOrchestrator.Admin;
 using CacheOrchestrator.AdminConsole.Models;
 using CacheOrchestrator.AdminConsole.Options;
+using CacheOrchestrator.Cluster;
 using CacheOrchestrator.Invalidation;
 using Microsoft.Extensions.Options;
 using System.Diagnostics;
@@ -16,7 +17,37 @@ public sealed class AdminApiClient : IAdminApiClient
     /// <summary>Named HttpClient registration key.</summary>
     public const string HttpClientName = "AdminConsoleAdminApi";
 
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
+    {
+        AllowDuplicateProperties = false,
+        Converters = { new PublishConverter() }
+    };
+
+    // Preserve missing or contradictory wire fields before the Core DTO derives AllSucceeded.
+    private sealed class PublishConverter : System.Text.Json.Serialization.JsonConverter<ClusterPublishResult>
+    {
+        private sealed record Summary(ClusterPeerPublishOutcome?[]? Peers, bool? AllSucceeded, JsonElement Failures);
+
+        public override ClusterPublishResult Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            Summary? summary = JsonSerializer.Deserialize<Summary>(ref reader, options);
+            if (summary?.Peers is { } peers && peers.All(p => p is not null && !string.IsNullOrWhiteSpace(p.PeerId)
+                && (!p.Succeeded || string.IsNullOrWhiteSpace(p.Error))))
+            {
+                ClusterPublishResult result = new(peers!);
+                if (!result.AllSucceeded || (summary.AllSucceeded != false
+                    && (summary.Failures.ValueKind == JsonValueKind.Undefined ||
+                        (summary.Failures.ValueKind == JsonValueKind.Array && summary.Failures.GetArrayLength() == 0))))
+                    return result;
+            }
+
+            return new ClusterPublishResult(
+                [new ClusterPeerPublishOutcome { PeerId = "(distribution)", Error = "Invalid cluster confirmation." }]);
+        }
+
+        public override void Write(Utf8JsonWriter writer, ClusterPublishResult value, JsonSerializerOptions options) =>
+            JsonSerializer.Serialize(writer, value, JsonSerializerOptions.Web);
+    }
 
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly AdminConsoleOptions _options;
@@ -168,7 +199,7 @@ public sealed class AdminApiClient : IAdminApiClient
                         Value = (TResponse)(object)applied,
                         Error = "Settings applied locally. Invalidation incomplete. " + string.Join(", ", applied.LocalInvalidationErrors),
                         PeerFailures = applied.ClusterPublish?.Failures
-                            .Where(p => !string.IsNullOrWhiteSpace(p.PeerId))
+                            .Where(p => p is not null && !string.IsNullOrWhiteSpace(p.PeerId))
                             .Select(p => new AdminApiPeerFailureDto { PeerId = p.PeerId, Error = p.Error }).ToArray() ?? [],
                         LatencyMs = sw.Elapsed.TotalMilliseconds
                     };
@@ -190,9 +221,10 @@ public sealed class AdminApiClient : IAdminApiClient
                             : incomplete.Error.Trim(),
                         LatencyMs = sw.Elapsed.TotalMilliseconds,
                         LocalApplied = true,
-                        Value = incomplete.Result is TResponse local ? local : default,
+                        Value = incomplete.Result.ValueKind == JsonValueKind.Object
+                            ? incomplete.Result.Deserialize<TResponse>(JsonOptions) : default,
                         PeerFailures = incomplete.PeerFailures
-                            .Where(p => !string.IsNullOrWhiteSpace(p.PeerId))
+                            .Where(p => p is not null && !string.IsNullOrWhiteSpace(p.PeerId))
                             .ToArray(),
                     };
                 }
@@ -234,6 +266,8 @@ public sealed class AdminApiClient : IAdminApiClient
             {
                 InstanceId = instance.Id,
                 Succeeded = true,
+                EffectiveFields = body is AdminSettingsPatchRequest && value is AdminDomainMutationResultDto
+                    ? ReadEffectiveFields(raw) : null,
                 Value = value,
                 StatusCode = (int)response.StatusCode,
                 LatencyMs = sw.Elapsed.TotalMilliseconds
@@ -249,6 +283,18 @@ public sealed class AdminApiClient : IAdminApiClient
             sw.Stop();
             return Fail<TResponse>(instance.Id, null, ex.Message, sw.Elapsed.TotalMilliseconds);
         }
+    }
+
+    private static HashSet<string> ReadEffectiveFields(string raw)
+    {
+        using JsonDocument document = JsonDocument.Parse(raw);
+        foreach (JsonProperty property in document.RootElement.EnumerateObject())
+        {
+            if (property.Name.Equals("effective", StringComparison.OrdinalIgnoreCase)
+                && property.Value.ValueKind == JsonValueKind.Object)
+                return property.Value.EnumerateObject().Select(p => p.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        }
+        return [];
     }
 
     private static InstanceCallOutcome<T> Fail<T>(

@@ -363,4 +363,89 @@ public class AdminApiClientTests
             CancellationToken cancellationToken) =>
             Task.FromResult(responder(request, cancellationToken));
     }
+
+    private static AdminFanOutService SingleOrigin(string info, string response, HttpStatusCode code = HttpStatusCode.OK)
+    {
+        var client = CreateSut(new RecordingHandler((message, _) => message.Method == HttpMethod.Get
+            ? JsonResponse(info) : JsonResponse(response, code)), "key");
+        var options = Microsoft.Extensions.Options.Options.Create(new AdminConsoleOptions
+        {
+            Instances = [new() { Id = "a", Url = "http://a" }]
+        });
+        return new AdminFanOutService(client, options, new InstanceReachabilityCache(options, TimeProvider.System));
+    }
+
+    private const string Bus = """{"busEnabled":true,"membership":"Static","peerCount":1}""";
+
+    [Theory]
+    [InlineData("""{"membership":"Static","peerCount":1}""")]
+    [InlineData("""{"busEnabled":true,"membership":"Null","peerCount":1}""")]
+    [InlineData("""{"busEnabled":true,"membership":"Static","peerCount":1,"peers":[]}""")]
+    public async Task IncompleteProbe_CannotConfirmDistribution(string info)
+    {
+        var sut = SingleOrigin(info, """{"dataCacheSucceeded":true,"outputSucceeded":true,"clusterPublish":{"peers":[]}}""");
+        var result = await sut.InvalidateAsync(new() { Domain = "catalog", Scope = "domain" }, TestContext.Current.CancellationToken);
+        Assert.Equal(WriteOutcomes.PartialFailure, result.Outcome);
+    }
+
+    [Theory]
+    [InlineData("{}", false)]
+    [InlineData("""{"allSucceeded":false}""", false)]
+    [InlineData("""{"peers":[],"allSucceeded":false}""", false)]
+    [InlineData("""{"peers":[null]}""", false)]
+    [InlineData("""{"peers":[{"peerId":"b","succeeded":true,"error":"failed"}]}""", false)]
+    [InlineData("""{"peers":[]}""", true)]
+    public async Task PublishReceipt_RequiresConsistentPeers(string publish, bool success)
+    {
+        var sut = SingleOrigin(Bus, $$"""
+            {"dataCacheSucceeded":true,"outputSucceeded":true,"clusterPublish":{{publish}} }
+            """);
+        var result = await sut.InvalidateAsync(new() { Domain = "catalog", Scope = "domain" }, TestContext.Current.CancellationToken);
+        Assert.Equal(success ? WriteOutcomes.Success : WriteOutcomes.PartialFailure, result.Outcome);
+    }
+
+    [Theory]
+    [InlineData(30, "[]", false)]
+    [InlineData(90, """["purge failed"]""", false)]
+    [InlineData(90, "[]", true)]
+    public async Task PatchReceipt_MatchesEffectiveAndLocalErrors(int ttl, string errors, bool success)
+    {
+        var sut = SingleOrigin(Bus, $$"""
+            {"domain":"catalog","localInvalidationErrors":{{errors}},"clusterPublish":{"peers":[]},
+             "effective":{"name":"catalog","version":"v2","dataCacheInstanceName":"default","outputCacheTtlSeconds":{{ttl}} } }
+            """);
+        var result = await sut.PatchSettingsAsync("catalog", new()
+        {
+            Settings = new() { ["outputCache.ttlSeconds"] = System.Text.Json.JsonSerializer.SerializeToElement(90) }
+        }, TestContext.Current.CancellationToken);
+        Assert.Equal(success, result.Outcome == WriteOutcomes.Success);
+        if (errors != "[]")
+            Assert.Equal(WriteOutcomes.PartialFailure, result.Outcome);
+    }
+
+    [Fact]
+    public async Task InterruptedPublish_PreservesVersionForRetry()
+    {
+        var sut = SingleOrigin(Bus, """
+            {"localApplied":true,"peerFailures":[{"peerId":"(bus)","error":"disabled"}],
+             "result":{"domain":"catalog","effective":{"name":"catalog","version":"v2","dataCacheInstanceName":"default"}}}
+            """, HttpStatusCode.Conflict);
+        var result = await sut.SetVersionAsync("catalog", new(), TestContext.Current.CancellationToken);
+        Assert.Equal(WriteOutcomes.PartialFailure, result.Outcome);
+        Assert.Equal("v2", Assert.IsType<AdminDomainMutationResultDto>(result.Data).Effective.Version);
+    }
+
+    [Fact]
+    public async Task PatchReceipt_MissingFieldCannotConfirmDefaultValue()
+    {
+        var sut = SingleOrigin(Bus, """
+            {"domain":"catalog","clusterPublish":{"peers":[]},
+             "effective":{"name":"catalog","version":"v2","dataCacheInstanceName":"default"}}
+            """);
+        var result = await sut.PatchSettingsAsync("catalog", new()
+        {
+            Settings = new() { ["dataCache.enabled"] = System.Text.Json.JsonSerializer.SerializeToElement(false) }
+        }, TestContext.Current.CancellationToken);
+        Assert.Equal(WriteOutcomes.Failed, result.Outcome);
+    }
 }

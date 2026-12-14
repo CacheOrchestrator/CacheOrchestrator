@@ -56,6 +56,9 @@ public interface IAdminApiClient
 /// <summary>Typed outcome of a Admin API call including latency metadata.</summary>
 public sealed class InstanceCallOutcome<T>
 {
+    // Typed DTO defaults alone cannot confirm a request to set zero or false.
+    internal IReadOnlySet<string>? EffectiveFields { get; init; }
+
     /// <summary>Configured instance id.</summary>
     public required string InstanceId { get; init; }
 

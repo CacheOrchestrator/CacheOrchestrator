@@ -3,6 +3,7 @@ using CacheOrchestrator.AdminConsole.Models;
 using CacheOrchestrator.AdminConsole.Options;
 using CacheOrchestrator.Configuration;
 using CacheOrchestrator.Invalidation;
+using System.Text.Json;
 using Microsoft.Extensions.Options;
 
 namespace CacheOrchestrator.AdminConsole.Services;
@@ -196,14 +197,16 @@ public sealed class AdminFanOutService
 
         var probes = outcomes.Select(o =>
         {
-            bool busOn = o.Succeeded
-                && o.Value is { BusEnabled: true }
-                && !string.Equals(o.Value.Membership, "Null", StringComparison.OrdinalIgnoreCase);
+            bool valid = o.Succeeded && o.Value is { PeerCount: >= 0 } info
+                && !string.IsNullOrWhiteSpace(info.Membership)
+                && (info.Peers is null || (info.Peers.Count == info.PeerCount && info.Peers.All(p => p is not null)))
+                && (!string.Equals(info.Membership, "Null", StringComparison.OrdinalIgnoreCase)
+                    || (!info.BusEnabled && info.PeerCount == 0));
             return new InstanceClusterProbeDto
             {
                 Id = o.InstanceId,
-                Succeeded = o.Succeeded,
-                BusEnabled = busOn,
+                Succeeded = valid,
+                BusEnabled = valid && o.Value!.BusEnabled,
                 Membership = o.Value?.Membership,
                 PeerCount = o.Succeeded ? o.Value?.PeerCount : null,
                 Error = o.Error
@@ -216,7 +219,7 @@ public sealed class AdminFanOutService
         bool busAvailable = preferred is not null;
         bool discoveryUnavailable = !busAvailable && outcomes.Any(o =>
             o.StatusCode == StatusCodes.Status503ServiceUnavailable
-            || (outcomes.Count == 1 && (!o.Succeeded || string.IsNullOrWhiteSpace(o.Value?.Membership))));
+            || (probes.Count == 1 && !probes[0].Succeeded));
 
         return new ClusterDistributionCapabilityDto
         {
@@ -355,7 +358,7 @@ public sealed class AdminFanOutService
                     cancellationToken,
                     skipKnownDown: true)
                 .ConfigureAwait(false);
-        ConfirmMutations(outcomes, domain, null);
+        ConfirmMutations(outcomes, domain, null, body.Settings);
         RecordDataOutcomes(outcomes);
 
         return new FanOutResultDto<object?>
@@ -371,7 +374,7 @@ public sealed class AdminFanOutService
     }
 
     private static void ConfirmMutations(List<InstanceCallOutcome<AdminDomainMutationResultDto>> outcomes,
-        string domain, string? version)
+        string domain, string? version, IReadOnlyDictionary<string, JsonElement>? settings = null)
     {
         string expected = DomainName.Normalize(domain);
         for (int i = 0; i < outcomes.Count; i++)
@@ -383,7 +386,8 @@ public sealed class AdminFanOutService
             if (outcome.Value is { Effective: { } effective } result
                 && result.Domain == expected && effective.Name == expected
                 && !string.IsNullOrWhiteSpace(effective.Version)
-                && (string.IsNullOrWhiteSpace(version) || effective.Version == version.Trim()))
+                && (string.IsNullOrWhiteSpace(version) || effective.Version == version.Trim())
+                && (settings is null || settings.All(pair => Matches(effective, outcome.EffectiveFields, pair.Key, pair.Value))))
             {
                 continue;
             }
@@ -396,6 +400,33 @@ public sealed class AdminFanOutService
                 LatencyMs = outcome.LatencyMs
             };
         }
+    }
+
+    private static bool Matches(AdminDomainConfigDto effective, IReadOnlySet<string>? fields, string key, JsonElement requested)
+    {
+        bool Seconds(int value) => int.TryParse(requested.ToString(), out int seconds) && seconds == value;
+        bool Enabled(bool value) => bool.TryParse(requested.ToString(), out bool enabled) && enabled == value;
+
+        // Only fields represented by the management snapshot can be independently confirmed.
+        return key.ToLowerInvariant() switch
+        {
+            "outputcache.enabled" => fields?.Contains(nameof(effective.OutputCacheEnabled)) != false
+                && Enabled(effective.OutputCacheEnabled),
+            "datacache.enabled" => fields?.Contains(nameof(effective.DataCacheEnabled)) != false
+                && Enabled(effective.DataCacheEnabled),
+            "outputcache.ttlseconds" => fields?.Contains(nameof(effective.OutputCacheTtlSeconds)) != false
+                && Seconds(effective.OutputCacheTtlSeconds),
+            "datacache.ttlseconds" => fields?.Contains(nameof(effective.DataCacheTtlSeconds)) != false
+                && Seconds(effective.DataCacheTtlSeconds),
+            "clientcache.ttlseconds" => fields?.Contains(nameof(effective.ClientTtlSeconds)) != false
+                && Seconds(effective.ClientTtlSeconds),
+            "clientcache.ttlminseconds" => fields?.Contains(nameof(effective.ClientTtlMinSeconds)) != false
+                && Seconds(effective.ClientTtlMinSeconds),
+            "clientcache.scheduledupdateutc" => fields?.Contains(nameof(effective.ScheduledUpdateUtc)) != false
+                && requested.ValueKind == JsonValueKind.String
+                && requested.TryGetDateTimeOffset(out DateTimeOffset date) && date == effective.ScheduledUpdateUtc,
+            _ => true
+        };
     }
 
     private static string? InvalidationError(CacheInvalidationResult? result) => result switch
@@ -444,13 +475,15 @@ public sealed class AdminFanOutService
                 : (o.Succeeded || peerFailure) && typeof(T) == typeof(CacheInvalidationResult)
                     ? InvalidationError(o.Value as CacheInvalidationResult)
                     : null;
+            if (o.Value is AdminDomainMutationResultDto { LocalInvalidationErrors.Count: > 0 } mutationResult)
+                localError = string.Join(", ", mutationResult.LocalInvalidationErrors);
             if (peerFailure || localError is not null)
             {
                 results.Add(new InstanceCallResultDto
                 {
                     InstanceId = o.InstanceId,
                     Succeeded = localError is null,
-                    LocalApplied = o.LocalApplied,
+                    LocalApplied = o.LocalApplied || (o.Succeeded && o.Value is AdminDomainMutationResultDto),
                     StatusCode = o.StatusCode,
                     Error = localError ?? "Applied locally; peer publish incomplete.",
                     LatencyMs = o.LatencyMs,

@@ -68,7 +68,7 @@ public static class AdminApi
         {
             try
             {
-                return Results.Ok(await management.GetClusterInfoAsync(cancellationToken).ConfigureAwait(false));
+                return Results.Json(await management.GetClusterInfoAsync(cancellationToken).ConfigureAwait(false), WireOptions);
             }
             catch (HttpRequestException)
             {
@@ -164,13 +164,16 @@ public static class AdminApi
         return endpoints;
     }
 
+    // Confirmation fields such as busEnabled=false must survive host default suppression.
+    private static readonly System.Text.Json.JsonSerializerOptions WireOptions = new(System.Text.Json.JsonSerializerDefaults.Web);
+
     private static IResult MutationResult(AdminDomainMutationResultDto result) =>
         result.LocalInvalidationErrors.Count > 0
             ? Results.Json(new { error = "Local settings invalidation incomplete.", localApplied = true, result },
                 statusCode: StatusCodes.Status503ServiceUnavailable)
             : result.ClusterPublish is { AllSucceeded: false } publish
-            ? ClusterPublishIncomplete(result.Domain, publish, payload: null)
-            : Results.Ok(result);
+            ? ClusterPublishIncomplete(result.Domain, publish, result)
+            : Results.Json(result, WireOptions);
 
     private static IResult ClusterPublishIncomplete(
         string? domain,

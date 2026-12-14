@@ -1,4 +1,4 @@
-using CacheOrchestrator.Invalidation;
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
 namespace CacheOrchestrator.AdminConsole.Models;
@@ -111,6 +111,7 @@ public sealed class AdminApiClusterInfoDto
     public string? Namespace { get; set; }
 
     /// <summary>Whether the HTTP bus is enabled on that process.</summary>
+    [JsonRequired]
     public bool BusEnabled { get; set; }
 
     /// <summary>Membership kind (Null, Static, ServiceDiscovery).</summary>
@@ -120,6 +121,7 @@ public sealed class AdminApiClusterInfoDto
     public IReadOnlyList<CacheOrchestrator.Admin.AdminClusterPeerDto>? Peers { get; set; }
 
     /// <summary>Known peer count from membership.</summary>
+    [JsonRequired]
     public int PeerCount { get; set; }
 }
 
@@ -202,7 +204,7 @@ public sealed class AdminApiClusterPublishIncompleteDto
 
     // The origin can report failed local evictions alongside failed peer delivery.
     [JsonInclude]
-    internal CacheInvalidationResult? Result { get; set; }
+    internal JsonElement Result { get; set; }
 
     /// <summary>Peers that did not apply.</summary>
     public List<AdminApiPeerFailureDto>? PeerFailures { get; set; }
