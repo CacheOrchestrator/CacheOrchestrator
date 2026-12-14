@@ -144,6 +144,8 @@ When the HTTP bus is enabled, Admin API mutation bodies accept **`distribute`** 
 
 With **`distribute: true`**, Admin API applies the change on the origin first, then publishes to peers. If **any peer fails**, the HTTP response is **409 Conflict** with `localApplied: true` and `peerFailures[]` (cluster may already be inconsistent — no automatic rollback).
 
+Configure a unique `Id` for each entry in `AdminConsole:Instances`. The Console rejects duplicates at startup after trimming whitespace and comparing IDs without regard to case.
+
 **Admin Console App** probes `GET …/cluster/info` on each configured instance (`GET /api/distribution`):
 
 | Capability | Write behaviour |

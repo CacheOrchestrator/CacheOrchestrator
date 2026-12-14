@@ -18,6 +18,22 @@ public class AdminConsoleHostTests : IClassFixture<AdminConsoleHostTests.Factory
         _factory = factory;
     }
 
+    [Theory]
+    [InlineData("app-1")]
+    [InlineData(" APP-1 ")]
+    public async Task DuplicateInstanceIds_FailAtStartup(string id)
+    {
+        await using var factory = _factory.WithWebHostBuilder(builder =>
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(
+                new Dictionary<string, string?>
+                {
+                    ["AdminConsole:Instances:1:Id"] = id,
+                    ["AdminConsole:Instances:1:Url"] = "http://127.0.0.1:10"
+                })));
+        var error = Assert.Throws<Microsoft.Extensions.Options.OptionsValidationException>(() => factory.CreateClient());
+        Assert.Contains("AdminConsole:Instances", error.Message);
+    }
+
     [Fact]
     public async Task Health_ReturnsOk()
     {
