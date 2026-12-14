@@ -149,8 +149,8 @@ With **`distribute: true`**, Admin API applies the change on the origin first, t
 | Capability | Write behaviour |
 |------------|-----------------|
 | No bus | **fan-out** — HTTP to every target with `distribute:false` |
-| One configured target with a bus, or a static origin covering all other configured URLs | **bus-distribute** through that origin with `distribute:true` |
-| Several targets with dynamic discovery, missing membership details or incomplete coverage | **fan-out** to the configured addresses with `distribute:false`. List every required target. |
+| One configured target with a bus | **bus-distribute** through that origin with `distribute:true` |
+| Multiple configured targets, including static membership | **fan-out** to the configured addresses with `distribute:false`. List every required target. |
 | Cluster info returned 503 and no usable bus origin was found | **fan-out** to configured instances. A `(discovery)` failure marks cluster delivery as unconfirmed even when every direct call succeeds. |
 
 Admin Console App write APIs return **200** only when every contacted instance succeeded; otherwise **409** with `outcome` (`partialFailure` / `failed`), `failedInstanceIds`, and `warning`. Operations UI confirms before Run when probes show down instances, and shows a critical alert on incomplete writes.

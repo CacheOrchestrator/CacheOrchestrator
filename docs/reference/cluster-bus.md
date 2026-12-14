@@ -283,8 +283,8 @@ The Admin Console App probes `GET …/cluster/info` on configured instances (`GE
 | Capability | Write mode |
 |------------|------------|
 | No bus | **fan-out** — HTTP to each target, `distribute: false` |
-| Single configured target with a bus or complete static URL coverage | **bus-distribute** through one origin |
-| Multiple configured targets without complete static coverage | **fan-out** to configured targets. Discovery labels and peer counts cannot prove delivery. |
+| Single configured target with a bus | **bus-distribute** through one origin |
+| Multiple configured targets | **fan-out** to configured targets. List every required address. Even static membership can change between the probe and the write. |
 
 Never combine full Admin Console App fan-out **and** `distribute: true` for the same action — the Admin Console App chooses one path.  
 Operations UI shows mode banner + last-run summary.

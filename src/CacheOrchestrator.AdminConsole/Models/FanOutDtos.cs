@@ -134,10 +134,10 @@ public sealed class ClusterDistributionCapabilityDto
     /// <summary>UI summary.</summary>
     public required string Summary { get; init; }
 
-    /// <summary>True when a healthy bus origin covers the configured targets.</summary>
+    /// <summary>True when the single configured target has a usable bus.</summary>
     public bool BusAvailable { get; init; }
 
-    /// <summary>Preferred origin for bus-distribute (first healthy origin with coverage).</summary>
+    /// <summary>Single configured origin for bus distribution, when available.</summary>
     public string? PreferredBusOriginId { get; init; }
 
     /// <summary>Per-instance cluster probes.</summary>

@@ -173,10 +173,13 @@ public sealed class AdminFanOutService
     /// <summary>
     /// Probes <c>/cluster/info</c> on configured instances and recommends fan-out vs bus-distribute.
     /// </summary>
-    public async Task<ClusterDistributionCapabilityDto> GetDistributionCapabilityAsync(
-        CancellationToken cancellationToken)
+    public Task<ClusterDistributionCapabilityDto> GetDistributionCapabilityAsync(
+        CancellationToken cancellationToken) =>
+        ProbeDistributionAsync(GetConfiguredInstances(), cancellationToken);
+
+    private async Task<ClusterDistributionCapabilityDto> ProbeDistributionAsync(
+        IReadOnlyList<AdminInstanceOptions> all, CancellationToken cancellationToken)
     {
-        IReadOnlyList<AdminInstanceOptions> all = GetConfiguredInstances();
         List<InstanceCallOutcome<AdminApiClusterInfoDto>> outcomes =
             await FanOutAsync(
                     all,
@@ -208,8 +211,9 @@ public sealed class AdminFanOutService
             };
         }).ToList();
 
-        InstanceClusterProbeDto? preferred = probes.FirstOrDefault(p => p.BusEnabled
-            && CoversTargets(p.Id, all, outcomes));
+        // Even static membership can reload between this probe and publication.
+        // Confirm every configured address directly when there is more than one.
+        InstanceClusterProbeDto? preferred = probes.Count == 1 && probes[0].BusEnabled ? probes[0] : null;
         bool busAvailable = preferred is not null;
         bool discoveryUnavailable = !busAvailable && outcomes.Any(o => o.StatusCode == StatusCodes.Status503ServiceUnavailable);
 
@@ -223,44 +227,9 @@ public sealed class AdminFanOutService
                 ? $"Cluster bus available — prefer single origin ({preferred!.Id}) with distribute:true (peers apply via bus)."
                 : discoveryUnavailable
                 ? "Cluster discovery unavailable. Direct fan-out can only confirm configured instances."
-                : "No bus origin confirms coverage. The Console will contact each configured target directly.",
+                : "The Console will contact each configured target directly.",
             Instances = probes
         };
-    }
-
-    private static bool CoversTargets(
-        string originId,
-        IReadOnlyList<AdminInstanceOptions> targets,
-        List<InstanceCallOutcome<AdminApiClusterInfoDto>> probes)
-    {
-        if (targets.Count == 1)
-            return true;
-
-        // Discovery labels are positional and membership can change before publish.
-        // Only static endpoints can establish coverage across multiple configured URLs.
-        var origin = probes.First(p => p.InstanceId == originId).Value!;
-        if (!string.Equals(origin.Membership, "Static", StringComparison.OrdinalIgnoreCase)
-            || string.IsNullOrWhiteSpace(origin.InstanceId) || origin.Peers is not { Count: > 0 })
-            return false;
-
-        foreach (var target in targets)
-        {
-            if (target.Id == originId)
-                continue;
-            var remote = probes.First(p => p.InstanceId == target.Id).Value;
-            if (string.Equals(remote?.InstanceId, origin.InstanceId, StringComparison.OrdinalIgnoreCase)
-                || (remote is not null && remote.Namespace != origin.Namespace)
-                || !Uri.TryCreate(target.Url.TrimEnd('/'), UriKind.Absolute, out var address)
-                || !origin.Peers.Any(peer =>
-                    !string.IsNullOrWhiteSpace(peer?.Url)
-                    && !string.Equals(peer.Id, origin.InstanceId, StringComparison.OrdinalIgnoreCase)
-                    && Uri.TryCreate(peer.Url.TrimEnd('/'), UriKind.Absolute, out var endpoint)
-                    && endpoint == address))
-            {
-                return false;
-            }
-        }
-        return true;
     }
 
     public async Task<FanOutResultDto<object?>> InvalidateAsync(
@@ -487,31 +456,22 @@ public sealed class AdminFanOutService
     }
 
     /// <summary>
-    /// Cluster-wide write plan: bus-enabled preferred origin + distribute, else fan-out to all with distribute:false.
+    /// A single configured origin may distribute by bus. Multiple targets receive direct writes.
     /// </summary>
     private async Task<WriteDistributionPlan> PlanWriteDistributionAsync(CancellationToken cancellationToken)
     {
         IReadOnlyList<AdminInstanceOptions> all = GetConfiguredInstances();
         ClusterDistributionCapabilityDto capability =
-            await GetDistributionCapabilityAsync(cancellationToken).ConfigureAwait(false);
+            await ProbeDistributionAsync(all, cancellationToken).ConfigureAwait(false);
 
-        if (capability.BusAvailable
-            && !string.IsNullOrWhiteSpace(capability.PreferredBusOriginId))
+        if (capability.BusAvailable)
         {
-            AdminInstanceOptions? origin = all.FirstOrDefault(t =>
-                string.Equals(t.Id, capability.PreferredBusOriginId, StringComparison.OrdinalIgnoreCase));
-
-            // Preferred id can theoretically diverge from configured instances; never throw here (would 500 the Console).
-            if (origin is not null)
-            {
-                return new WriteDistributionPlan(
-                    Targets: [origin],
-                    Distribute: true,
-                    Mode: DistributionModes.BusDistribute,
-                    BusOriginInstanceId: origin.Id,
-                    Summary:
-                        $"bus-distribute via origin '{origin.Id}' (Admin Console App → 1 HTTP call with distribute:true; peers apply via cluster bus).");
-            }
+            return new WriteDistributionPlan(
+                Targets: all,
+                Distribute: true,
+                Mode: DistributionModes.BusDistribute,
+                BusOriginInstanceId: all[0].Id,
+                Summary: capability.Summary);
         }
 
         string ids = string.Join(", ", all.Select(t => t.Id));

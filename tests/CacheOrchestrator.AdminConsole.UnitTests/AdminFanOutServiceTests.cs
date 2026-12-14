@@ -218,11 +218,13 @@ public class AdminFanOutServiceTests
     [InlineData("empty")]
     [InlineData("self")]
     [InlineData("full")]
+    [InlineData("reload")]
     [InlineData("discovery")]
     public async Task KnownHosts_ApplySameVersionOnBothProcesses(string membership)
     {
         var token = TestContext.Current.CancellationToken;
         Dictionary<string, WebApplication> hosts = [];
+        int writes = 0;
         async Task<WebApplication> Start(string id)
         {
             var builder = WebApplication.CreateBuilder();
@@ -237,10 +239,13 @@ public class AdminFanOutServiceTests
             var members = Substitute.For<IClusterMembership>();
             members.Kind.Returns(membership == "discovery" ? "ServiceDiscovery" : "Static");
             members.GetPeersAsync(Arg.Any<CancellationToken>()).Returns(_ =>
-                Task.FromResult<IReadOnlyList<ClusterPeer>>(hosts
-                    .Where(h => membership != "empty" && (membership != "self" || h.Key == id))
+            {
+                bool selfOnly = membership == "self" || (membership == "reload" && Volatile.Read(ref writes) > 0);
+                return Task.FromResult<IReadOnlyList<ClusterPeer>>(hosts
+                    .Where(h => membership != "empty" && (!selfOnly || h.Key == id))
                     .Select(h => new ClusterPeer(membership == "discovery" ? id : h.Key, new Uri(h.Value.Urls.Single())))
-                    .ToList()));
+                    .ToList());
+            });
             var bus = Substitute.For<IClusterCommandBus>();
             bus.IsEnabled.Returns(true);
             bus.PublishAsync(Arg.Any<ClusterCommand>(), Arg.Any<CancellationToken>()).Returns(async call =>
@@ -256,6 +261,13 @@ public class AdminFanOutServiceTests
             builder.Services.AddSingleton(members);
             builder.Services.AddSingleton(bus);
             var app = builder.Build();
+            // The probe sees both hosts. Reload static membership just before the write.
+            app.Use(async (http, next) =>
+            {
+                if (http.Request.Method == "POST")
+                    Interlocked.Increment(ref writes);
+                await next();
+            });
             app.MapCacheOrchestratorAdmin();
             await app.StartAsync(token);
             return hosts[id] = app;
@@ -277,7 +289,8 @@ public class AdminFanOutServiceTests
         string version = await Version(a);
         Assert.NotEqual("v1", version);
         Assert.Equal(version, await Version(b));
-        Assert.Equal(membership == "full", result.Distribute);
+        Assert.False(result.Distribute);
+        Assert.Equal(2, writes);
     }
 
     [Theory]
@@ -310,18 +323,7 @@ public class AdminFanOutServiceTests
             Peers = [new() { Id = "a", Url = "http://a/" }, new() { Id = "b", Url = "http://b/" }],
             PeerCount = 2
         };
-        client.ClusterInfo["b"] = new AdminApiClusterInfoDto
-        {
-            InstanceId = "b",
-            BusEnabled = true,
-            Membership = "Static",
-            Peers = [new() { Id = "a", Url = "http://a/" }, new() { Id = "b", Url = "http://b/" }],
-            PeerCount = 2
-        };
-
-        AdminFanOutService sut = CreateSut(client,
-            new AdminInstanceOptions { Id = "a", Url = "http://a" },
-            new AdminInstanceOptions { Id = "b", Url = "http://b" });
+        AdminFanOutService sut = CreateSut(client, new AdminInstanceOptions { Id = "a", Url = "http://a" });
 
         FanOutResultDto<object?> result = await sut.InvalidateAsync(
             new AdminConsoleInvalidateRequest
@@ -374,9 +376,7 @@ public class AdminFanOutServiceTests
             PeerCount = 1
         };
 
-        AdminFanOutService sut = CreateSut(client,
-            new AdminInstanceOptions { Id = "a", Url = "http://a" },
-            new AdminInstanceOptions { Id = "b", Url = "http://b" });
+        AdminFanOutService sut = CreateSut(client, new AdminInstanceOptions { Id = "b", Url = "http://b" });
 
         ClusterDistributionCapabilityDto cap =
             await sut.GetDistributionCapabilityAsync(TestContext.Current.CancellationToken);
@@ -649,9 +649,7 @@ public class AdminFanOutServiceTests
             Peers = [new() { Id = "a", Url = "http://a/" }, new() { Id = "b", Url = "http://b/" }],
             PeerCount = 2,
         };
-        AdminFanOutService sut = CreateSut(client,
-            new AdminInstanceOptions { Id = "a", Url = "http://a" },
-            new AdminInstanceOptions { Id = "b", Url = "http://b" });
+        AdminFanOutService sut = CreateSut(client, new AdminInstanceOptions { Id = "a", Url = "http://a" });
 
         FanOutResultDto<object?> result = await sut.SetVersionAsync(
             "catalog",
