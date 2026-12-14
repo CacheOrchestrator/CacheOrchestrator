@@ -75,7 +75,7 @@ public sealed class MetricsWindowStatsService
                 WindowCountBy("domain", MetricsPanelCatalog.FactoryDurationCount, rw, domainFilter),
                 window.End, cancellationToken);
             Task<IReadOnlyList<PrometheusInstantSample>> ocRouteTask = QueryAsync(
-                WindowCountBy("route,result,domain", MetricsPanelCatalog.OcRequests, rw, domainFilter),
+                WindowCountBy("route,result,domain,served_by", MetricsPanelCatalog.OcRequests, rw, domainFilter),
                 window.End, cancellationToken);
             Task<IReadOnlyList<PrometheusInstantSample>> fcRouteTask = QueryAsync(
                 WindowCountBy("route,result,domain", MetricsPanelCatalog.DcRequests, rw, domainFilter),
@@ -88,7 +88,7 @@ public sealed class MetricsWindowStatsService
                 window.End, cancellationToken);
             // Per-instance (scrape label instance_id → missing becomes "undefined")
             Task<IReadOnlyList<PrometheusInstantSample>> ocInstTask = QueryAsync(
-                WindowCountBy("domain,result,instance_id", MetricsPanelCatalog.OcRequests, rw, domainFilter),
+                WindowCountBy("domain,result,instance_id,served_by", MetricsPanelCatalog.OcRequests, rw, domainFilter),
                 window.End, cancellationToken);
             Task<IReadOnlyList<PrometheusInstantSample>> fcInstTask = QueryAsync(
                 WindowCountBy("domain,result,instance_id", MetricsPanelCatalog.DcRequests, rw, domainFilter),
@@ -104,7 +104,7 @@ public sealed class MetricsWindowStatsService
                 window.End, cancellationToken);
             // Endpoint × instance (for instance detail endpoint list)
             Task<IReadOnlyList<PrometheusInstantSample>> ocRouteInstTask = QueryAsync(
-                WindowCountBy("route,result,instance_id", MetricsPanelCatalog.OcRequests, rw, domainFilter),
+                WindowCountBy("route,result,instance_id,served_by", MetricsPanelCatalog.OcRequests, rw, domainFilter),
                 window.End, cancellationToken);
             Task<IReadOnlyList<PrometheusInstantSample>> fcRouteInstTask = QueryAsync(
                 WindowCountBy("route,result,instance_id", MetricsPanelCatalog.DcRequests, rw, domainFilter),
@@ -345,7 +345,7 @@ public sealed class MetricsWindowStatsService
             (long req, AdminLayerDto? oc, AdminDataCacheLayerDto? fc, AdminPipelineDto? pipe) = cluster.BuildLayers();
             CacheImpactKpiDto impact = ImpactMath.Compute(
                 req,
-                cluster.FactoryRuns,
+                cluster.FactoryRequests,
                 cluster.FactoryDurationSumMs,
                 cluster.FactoryDurationCount);
             // Sum per-domain estimates so cluster EFTS matches the domains table
@@ -596,42 +596,7 @@ public sealed class MetricsWindowStatsService
         if (n == 0)
             return;
 
-        if (isOc)
-        {
-            switch (result)
-            {
-                case "hit":
-                    b.OutputCacheHits += n;
-                    break;
-                case "miss":
-                    b.OutputCacheMisses += n;
-                    break;
-                case "bypass":
-                    b.OutputCacheBypass += n;
-                    break;
-                case "off":
-                    b.OutputCacheOff += n;
-                    break;
-            }
-        }
-        else
-        {
-            switch (result)
-            {
-                case "hit":
-                    b.DataCacheHits += n;
-                    break;
-                case "miss":
-                    b.DataCacheMisses += n;
-                    break;
-                case "stale":
-                    b.DataCacheStale += n;
-                    break;
-                case "bypass":
-                    b.DataCacheBypass += n;
-                    break;
-            }
-        }
+        b.RecordResult(isOc, result, Label(s.Metric, "served_by"), n);
     }
 
     private static void AccumulateFactory(
@@ -739,7 +704,7 @@ public sealed class MetricsWindowStatsService
             OutputCache = outputCache,
             DataCache = dataCache,
             Pipeline = pipe,
-            Impact = ImpactMath.Compute(req, b.FactoryRuns, b.FactoryDurationSumMs, b.FactoryDurationCount),
+            Impact = ImpactMath.Compute(req, b.FactoryRequests, b.FactoryDurationSumMs, b.FactoryDurationCount),
             Endpoints = [],
             Hints = [],
             ByInstance = byInstance,
@@ -765,7 +730,7 @@ public sealed class MetricsWindowStatsService
             OutputCache = outputCache,
             DataCache = dataCache,
             Pipeline = pipe,
-            Impact = ImpactMath.Compute(req, b.FactoryRuns, b.FactoryDurationSumMs, b.FactoryDurationCount),
+            Impact = ImpactMath.Compute(req, b.FactoryRequests, b.FactoryDurationSumMs, b.FactoryDurationCount),
             ByInstance = byInstance,
             InstanceSpread = spread,
             Hints = [],
@@ -834,50 +799,4 @@ public sealed class MetricsWindowStatsService
             NoData = true,
             HintSummary = new AdminHintSummaryDto(),
         };
-
-    private sealed class LayerBucket
-    {
-        public long OutputCacheHits;
-        public long OutputCacheMisses;
-        public long OutputCacheBypass;
-        public long OutputCacheOff;
-        public long DataCacheHits;
-        public long DataCacheMisses;
-        public long DataCacheStale;
-        public long DataCacheBypass;
-        public long FactoryRuns;
-        public long FactoryFailures;
-        public long Invalidations;
-        public double FactoryDurationSumMs;
-        public long FactoryDurationCount;
-
-        public long Requests =>
-            AdminStatsMath.Requests(
-                OutputCacheHits, OutputCacheMisses, OutputCacheBypass, DataCacheHits, DataCacheMisses, DataCacheStale, DataCacheBypass, OutputCacheOff, FactoryRuns);
-
-        public LayerBucket Add(LayerBucket o)
-        {
-            OutputCacheHits += o.OutputCacheHits;
-            OutputCacheMisses += o.OutputCacheMisses;
-            OutputCacheBypass += o.OutputCacheBypass;
-            OutputCacheOff += o.OutputCacheOff;
-            DataCacheHits += o.DataCacheHits;
-            DataCacheMisses += o.DataCacheMisses;
-            DataCacheStale += o.DataCacheStale;
-            DataCacheBypass += o.DataCacheBypass;
-            FactoryRuns += o.FactoryRuns;
-            FactoryFailures += o.FactoryFailures;
-            Invalidations += o.Invalidations;
-            FactoryDurationSumMs += o.FactoryDurationSumMs;
-            FactoryDurationCount += o.FactoryDurationCount;
-            return this;
-        }
-
-        public (long Requests, AdminLayerDto OutputCache, AdminDataCacheLayerDto DataCache, AdminPipelineDto Pipeline) BuildLayers() =>
-            AdminStatsMath.BuildAll(
-                OutputCacheHits, OutputCacheMisses, OutputCacheBypass,
-                DataCacheHits, DataCacheMisses, DataCacheStale, DataCacheBypass,
-                FactoryRuns, FactoryFailures,
-                OutputCacheOff);
-    }
 }

@@ -69,13 +69,13 @@ Meter name: **`CacheOrchestrator`**
 
 | Instrument | Description |
 |------------|-------------|
-| `cache_orchestrator.dc.requests` | Data Cache ops by `domain`, `result` (`hit`/`miss`/`stale`/`fail`/`bypass`/`off`/`unresolved`; domain `_` when unresolved); optional `route` |
+| `cache_orchestrator.dc.requests` | Data Cache ops by `domain`, `result` (`hit`/`miss`/`stale`/`fail`/`bypass`/`off`/`unresolved`; domain `_` when unresolved), `served_by` and optional `route` |
 | `cache_orchestrator.factory.runs` | Canonical factory/origin executions by `domain`; optional `route`. Includes direct endpoints with no Data Cache operation. |
 | `cache_orchestrator.factory.failures` | Factory/origin failures by `domain`; optional `route` |
 | `cache_orchestrator.factory.duration` | **Canonical** factory/origin wall time (ms), including direct `dc=n/a` execution; optional `route` |
 | `cache_orchestrator.factory.result_size` | Factory result size (bytes) when cheaply measurable on a successful factory (`miss` / `off` / `unresolved` / `bypass`); optional `route`. Independent of `Cache:Admin:TrackResultSize` (that flag only fills Admin `/stats` sums). |
 | `cache_orchestrator.dc.duration` | Data Cache get-or-set duration (ms) for any timed result; use `factory.duration` for factory cost |
-| `cache_orchestrator.oc.requests` | Output outcomes by `domain`, `result` (`hit`/`miss`/`bypass`/`off`/`unresolved`; domain `_` when unresolved); optional `route` |
+| `cache_orchestrator.oc.requests` | Output outcomes by `domain`, `result` (`hit`/`miss`/`bypass`/`off`/`unresolved`; domain `_` when unresolved), `served_by` and optional `route` |
 | `cache_orchestrator.client.schedule` | Client Cache Schedule by `domain`, `phase` |
 | `cache_orchestrator.invalidate` | Successful full invalidations by `domain` (domain-only label). Optional low-cardinality `kind` tag: `Domain` / `Entity` / `EntityKind`. Not recorded for raw `InvalidateTagsAsync`. |
 | `cache_orchestrator.cluster.commands_published` | Cluster bus origin publish (`command_type`) — [cluster-bus.md](cluster-bus.md) |
@@ -83,6 +83,8 @@ Meter name: **`CacheOrchestrator`**
 | `cache_orchestrator.cluster.commands_applied` | Cluster ApplyLocal success |
 | `cache_orchestrator.cluster.publish_failures` | Per-peer publish failure (`reason`) |
 | `cache_orchestrator.cluster.command_dedupe_hits` | Duplicate `CommandId` within dedupe window |
+
+For HTTP responses, `served_by` records one outcome at response start. Values are `oc` for an Output Cache hit, `dc` for fresh reads alone, `direct` for direct application work, `factory` for a miss, `off`, `bypass`, `fail`, `stale` or `other` for unclassified traffic. Any factory work takes precedence over fresh reads. Stale is also included in factory share. Data-only endpoints emit an Output Cache result of `off`. Reads after response start still increment operation counters and cannot change the serving outcome.
 
 **`route` tag** — when `Cache:Metrics:IncludeEndpointLabel` is `true` (default), Output Cache and Data Cache instruments add a stable endpoint key (`METHOD` + route template, the same shape as Admin Console App endpoint rows). It never uses raw paths with resource ids. Set `false` to drop the tag and lower cardinality. Keep the setting consistent across instances. Domain labels always remain.
 

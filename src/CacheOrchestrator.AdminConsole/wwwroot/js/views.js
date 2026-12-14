@@ -4,7 +4,7 @@
  */
 
 import { main, mainHasContent } from "./dom.js";
-import { navigate, parseHash, setNavActive } from "./router.js";
+import { beginNavigation, navigate, parseHash, setNavActive } from "./router.js";
 import * as shell from "./shell.js";
 import { bindEmptyStateActions, emptyStateHtml } from "./tables.js";
 import { renderDomainsList, renderDomainDetail } from "./views-domains.js";
@@ -37,11 +37,13 @@ export async function route(opts = {}) {
   // Live uses a fixed 1m lookback + 5s refresh — lock Range / interval pickers.
   shell.setLiveChromeMode(root === "live");
 
-  // Soft refresh: keep Operations form intact (mutations in progress).
-  if (soft && root === "operations") {
+  // Soft refresh keeps pending forms and edits intact.
+  if (soft && (root === "operations" || root === "settings")) {
     await shell.refreshHeader({ silent: true });
     return;
   }
+
+  const isCurrent = beginNavigation();
 
   // Soft non-overview pages: refresh chrome header in parallel with page data.
   const headerTask = soft && root !== "overview"
@@ -67,7 +69,7 @@ export async function route(opts = {}) {
           if (id) await renderInstanceDetail(id, params, { soft });
           else await renderInstancesList(params, { soft });
         } else if (root === "operations") {
-          await renderOperations(params);
+          await renderOperations(params, isCurrent);
         } else if (root === "hints") {
           await renderHintsPage(params, { soft });
         } else if (root === "metrics") {
@@ -75,13 +77,14 @@ export async function route(opts = {}) {
         } else if (root === "live") {
           await renderLive(params, { soft });
         } else if (root === "settings") {
-          if (!soft) await renderSettingsPage();
+          await renderSettingsPage();
         } else if (!soft) {
           navigate("overview");
         }
       })(),
     ]);
   } catch (err) {
+    if (!isCurrent()) return;
     // Browser console only — Admin Console App process logs do not capture SPA errors.
     console.error("[Admin UI] route failed", err);
     if (soft && mainHasContent()) return;

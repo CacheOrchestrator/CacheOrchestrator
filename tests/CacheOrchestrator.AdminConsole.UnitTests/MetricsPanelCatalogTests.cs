@@ -70,12 +70,12 @@ public class MetricsPanelCatalogTests
 
         string share = MetricsPanelCatalog.BuildPromQl("factory_share", null);
         Assert.Contains(MetricsPanelCatalog.OcRequests, share, StringComparison.Ordinal);
-        Assert.Contains(MetricsPanelCatalog.FactoryRuns, share, StringComparison.Ordinal);
+        Assert.Contains("served_by=~", share, StringComparison.Ordinal);
 
         string stale = MetricsPanelCatalog.BuildPromQl("dc_stale_share", null);
-        Assert.Contains(MetricsPanelCatalog.DcRequests, stale, StringComparison.Ordinal);
+        Assert.DoesNotContain(MetricsPanelCatalog.DcRequests, stale, StringComparison.Ordinal);
         Assert.Contains(MetricsPanelCatalog.OcRequests, stale, StringComparison.Ordinal);
-        Assert.Contains("result=\"stale\"", stale, StringComparison.Ordinal);
+        Assert.Contains("served_by=\"stale\"", stale, StringComparison.Ordinal);
     }
 
     [Fact]

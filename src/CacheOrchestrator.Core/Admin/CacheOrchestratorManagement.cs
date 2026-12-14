@@ -96,8 +96,12 @@ internal sealed class CacheOrchestratorManagement : ICacheOrchestratorManagement
         try
         {
             AdminLiveStatsRawSnapshot snap = _stats.GetRawSnapshot();
-            foreach (AdminDomainCountersDto d in snap.Domains)
-                requests += RequestDenominator(d);
+            // The response can belong to a different domain from its reads.
+            // Use operation estimates only when there are no HTTP outcomes anywhere.
+            requests = snap.Domains.Sum(d =>
+                d.OutputCacheHits + d.OutputCacheMisses + d.OutputCacheBypass + d.OutputCacheOff);
+            if (requests == 0)
+                requests = snap.Domains.Sum(RequestDenominator);
             if (requests == 0)
             {
                 foreach (AdminEndpointCountersDto e in snap.UnassignedEndpoints)

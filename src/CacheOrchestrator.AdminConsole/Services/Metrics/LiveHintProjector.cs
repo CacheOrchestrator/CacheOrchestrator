@@ -46,7 +46,7 @@ internal static class LiveHintProjector
     /// <summary>Projects a live domain rate row into Overview-compatible domain stats.</summary>
     public static AdminDomainStatsDto ToDomainStats(LiveEntityRateDto e, AdminDomainConfigDto? config = null)
     {
-        long requests = EstimateRequests(e.RequestRate);
+        long requests = e.Counts?.Requests ?? EstimateRequests(e.RequestRate);
         (AdminLayerDto? outputCache, AdminDataCacheLayerDto? dataCache, AdminPipelineDto? pipe) = BuildLayers(requests, e);
         return new AdminDomainStatsDto
         {
@@ -64,7 +64,7 @@ internal static class LiveHintProjector
     /// <summary>Projects a live endpoint rate row into Overview-compatible endpoint stats.</summary>
     public static AdminEndpointStatsDto ToEndpointStats(LiveEntityRateDto e)
     {
-        long requests = EstimateRequests(e.RequestRate);
+        long requests = e.Counts?.Requests ?? EstimateRequests(e.RequestRate);
         (AdminLayerDto? outputCache, AdminDataCacheLayerDto? dataCache, AdminPipelineDto? pipe) = BuildLayers(requests, e);
         return new AdminEndpointStatsDto
         {
@@ -115,15 +115,22 @@ internal static class LiveHintProjector
         long requests,
         LiveEntityRateDto e)
     {
+        if (e.Counts is { } counts)
+        {
+            var layers = counts.BuildLayers();
+            return (layers.OutputCache, layers.DataCache, layers.Pipeline);
+        }
+
         // Prefer share-based projection so factory/hit rules see the same ratios as Live KPIs.
-        double outputCacheHit = Clamp01(e.OutputCacheHitShare) ?? 0;
-        double dataCacheHit = Clamp01(e.DataCacheHitShare) ?? 0;
-        double factory = Clamp01(e.FactoryShare) ?? 0;
-        double fail = Clamp01(e.FactoryFailShare) ?? 0;
+        double outputCacheHit = ValidShare(e.OutputCacheHitShare) ?? 0;
+        double dataCacheHit = ValidShare(e.DataCacheHitShare) ?? 0;
+        double factory = ValidShare(e.FactoryShare) ?? 0;
+        double fail = ValidShare(e.FactoryFailShare) ?? 0;
 
         long outputCacheHits = (long)Math.Round(requests * outputCacheHit);
         long outputCacheMisses = Math.Max(0, requests - outputCacheHits);
-        long dataCacheHits = (long)Math.Round(requests * dataCacheHit);
+        // Legacy projections have no grouping. A factory request takes precedence over a fresh hit.
+        long dataCacheHits = outputCacheHit + dataCacheHit + factory > 1 ? 0 : (long)Math.Round(requests * dataCacheHit);
         long factoryRuns = (long)Math.Round(requests * factory);
         long factoryFailures = (long)Math.Round(requests * fail);
         long dataCacheMisses = Math.Max(factoryRuns, 0);
@@ -135,8 +142,8 @@ internal static class LiveHintProjector
         return (outputCache, dataCache, pipe);
     }
 
-    private static double? Clamp01(double? v) =>
-        v is double d && !double.IsNaN(d) && !double.IsInfinity(d)
-            ? Math.Clamp(d, 0, 1)
+    private static double? ValidShare(double? v) =>
+        v is double d and >= 0 and <= 1
+            ? d
             : null;
 }

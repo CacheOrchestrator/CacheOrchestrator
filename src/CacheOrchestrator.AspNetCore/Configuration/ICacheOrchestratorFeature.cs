@@ -77,6 +77,28 @@ internal sealed class CacheFactoryExecutionFeature
 {
     public string? DirectFactoryDomain { get; set; }
     public bool DataCacheObserved { get; set; }
+    public bool DataOnlyCallbackRegistered { get; set; }
+
+    // One serving outcome per response. Factory work wins over hits in either read order.
+    public string ServedBy { get; private set; } = "direct";
+
+    public void Observe(string result)
+    {
+        if (result == "stale" || (result == "fail" && ServedBy != "stale")
+            || ServedBy == "direct" || (ServedBy == "dc" && result != "hit"))
+        {
+            ServedBy = result switch
+            {
+                "hit" => "dc",
+                "miss" => "factory",
+                "stale" => "stale",
+                "fail" => "fail",
+                "bypass" => "bypass",
+                _ => "off"
+            };
+        }
+    }
+
     public bool DirectFactoryRecorded { get; set; }
     public long DirectFactoryStartedTimestamp { get; set; }
 }

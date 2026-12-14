@@ -22,7 +22,7 @@ import {
   readMultiSelect,
 } from "./filters.js";
 import { esc, METRIC_TITLES, num, pct } from "./format.js";
-import { navigate, setBreadcrumb, setNavActive } from "./router.js";
+import { currentNavigation, navigate, setBreadcrumb, setNavActive } from "./router.js";
 import { bindEmptyStateActions, emptyStateHtml } from "./tables.js";
 import {
   appendMetricsRangeParams,
@@ -81,6 +81,7 @@ let lastPanelMap = new Map();
  * @param {{ soft?: boolean }} [opts]
  */
 export async function renderMetrics(params = new URLSearchParams(), opts = {}) {
+  const isCurrent = currentNavigation();
   const soft = !!opts.soft;
   setNavActive("metrics");
   setBreadcrumb([]);
@@ -89,7 +90,9 @@ export async function renderMetrics(params = new URLSearchParams(), opts = {}) {
   let status;
   try {
     status = await api("/api/metrics/status");
+    if (!isCurrent()) return;
   } catch (err) {
+    if (!isCurrent()) return;
     if (soft && mainHasContent()) return;
     paintPage(`<div class="card">${emptyStateHtml("error", {
       title: "Cannot load metrics status",
@@ -145,6 +148,7 @@ export async function renderMetrics(params = new URLSearchParams(), opts = {}) {
     const cfg = await api("/api/domains");
     domainOpts = (cfg.data || []).map((d) => ({ id: d.name, label: d.name }));
   } catch { /* empty multi-select */ }
+  if (!isCurrent()) return;
 
   let summary = null;
   let series = null;
@@ -161,8 +165,10 @@ export async function renderMetrics(params = new URLSearchParams(), opts = {}) {
         api("/api/metrics/summary?" + summaryQ.toString()),
         api("/api/metrics/series?" + seriesQ.toString()),
       ]);
+      if (!isCurrent()) return;
     }
   } catch (err) {
+    if (!isCurrent()) return;
     if (soft && mainHasContent()) return;
     paintPage(`<div class="card">${emptyStateHtml("error", { detail: err.message })}</div>`, soft);
     bindEmptyStateActions(main());

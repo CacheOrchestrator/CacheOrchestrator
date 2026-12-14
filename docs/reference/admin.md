@@ -277,13 +277,14 @@ Designed for curl/scripts and Management API hosts: process-lifetime counters wi
 
 **Prefer** Prometheus for multi-instance and time windows. Admin Console App traffic UI is Prom-only.
 
-The Admin Console App derives presentation shares and rates from Prometheus window counters, not from the Admin API raw snapshot. Its request denominator is:
+The Admin Console App derives shares and rates from Prometheus counters. Each HTTP response contributes one Output Cache outcome, including `off` for a data-only endpoint. At response start, `served_by` identifies an Output Cache hit, a response built entirely from fresh Data Cache hits, or a request that required factory work. One hit and one miss count as two reads and **one** factory-served request in either order. Two misses count as two factory runs and still only one factory-served request.
 
 ```text
-requests = (outputCacheHits+outputCacheMisses+outputCacheBypass+outputCacheOff) if > 0
-         else (dataCacheHits+dataCacheMisses+dataCacheStale+dataCacheBypass)
-factoryShare = factoryRuns / requests
+requests = outputCacheHits + outputCacheMisses + outputCacheBypass + outputCacheOff
+factoryShare = requests with factory work / requests
 ```
+
+With only operation counters, Admin estimates traffic from Data Cache events or, if absent, factory runs. Older series lack request grouping. Ambiguous multi-read traffic can appear under **Other**. Raw counters and layer rates retain each operation.
 
 ### Stats model (shares vs rates)
 
@@ -304,9 +305,9 @@ The application/origin work needed to produce a response is the **factory**. Adm
 | Admin label | API / JSON field | Formula |
 |-------------|------------------|---------|
 | **Output Cache hit share** | `oc.hitShare` / pipeline `outputCacheHitShare` | `outputCacheHits / requests` |
-| **Data Cache hit share** | `dataCache.hitShare` / pipeline `dataCacheHitShare` | `dataCacheHits / requests` (fresh hits only) |
-| **FA run / Factory share** | `fc.factoryShare` | `factoryRuns / requests` |
-| **Data Cache stale %** (overlay) | `dataCache.staleShare` / pipeline `staleShare` | `stale / requests` (also included in factory run) |
+| **Data Cache hit share** | `dataCache.hitShare` / pipeline `dataCacheHitShare` | `requests served by fresh reads alone / requests` |
+| **FA run / Factory share** | `dataCache.factoryShare` | `requests with factory work / requests` |
+| **Data Cache stale %** (overlay) | `dataCache.staleShare` / pipeline `staleShare` | `requests with a stale read / requests` (included in factory share) |
 
 These three shares (Output Cache hit, Data Cache hit, factory run) use the same request denominator and form the exclusive pipeline bar. **Data Cache stale %** is extra information, not a fourth segment. Layer **bypass** is an authentication or `no-store` skip; disabled Output Cache is `off`. **Layer rates**, such as Data Cache miss rate among requests that reached Data Cache, remain on detail views. Prefer factory share when asking “how often did the origin run?”; see [admin hints](../contributor/admin-hints.md).
 
@@ -419,7 +420,7 @@ When **not configured**, statistics and charts are unavailable (UI shows Metrics
 
 Overview, Domains, Endpoints, detail **traffic**, header KPIs, and **Hints** use `/api/stats/window` only. **Green underline** = current config/identity (Version, TTL, …), not the window. Admin API process counters are **not** used for Admin Console App stats.
 
-Window aggregates use Prometheus **`increase(metric[range])`** over the selected Range (the same principle as chart `rate` / `increase`), so domains and endpoints that had traffic mid-window still count even if OTEL later stops exporting those labels. Instant `now − offset` is not used for that reason. Rows with **zero requests** and no invalidations in the window are omitted from domain and endpoint tables; charts may still draw historical curves for series present in TSDB. A new series with only one scrape may under-count until the next scrape (fallback: current value when the series did not exist at the start of the window). Output Cache, Data Cache, and invalidation series group by `domain` / `result`; endpoints group by `route`. Factory duration uses histogram `_sum` / `_count`. Data Cache meter `result=fail` maps a hard factory exception to a factory failure. Per-instance views use scrape label `instance_id` (lab: `playground-1`); missing labels become **`undefined`**.
+Window aggregates use Prometheus **`increase(metric[range])`** over the selected Range (the same principle as chart `rate` / `increase`), so domains and endpoints that had traffic mid-window still count even if OTEL later stops exporting those labels. Instant `now − offset` is not used for that reason. Rows with **zero requests** and no invalidations in the window are omitted from domain and endpoint tables; charts may still draw historical curves for series present in TSDB. A new series with only one scrape may under-count until the next scrape (fallback: current value when the series did not exist at the start of the window). Group by `domain` and `result`, retaining `served_by` for Output Cache and `route` for endpoints. Factory duration uses histogram `_sum` / `_count`. Data Cache meter `result=fail` maps a hard factory exception to a factory failure. Per-instance views use scrape label `instance_id` (lab: `playground-1`); missing labels become **`undefined`**.
 
 `HintEngine` runs on window domain/endpoint rows. Config-only rules still receive Admin domain config when fan-out succeeds. Rules needing factory-failure rates need `result=fail` or `stale` samples in the window.
 

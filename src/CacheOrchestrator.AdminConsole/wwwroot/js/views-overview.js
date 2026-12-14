@@ -20,7 +20,7 @@ import {
   sortEndpoints,
   sortInstances,
 } from "./filters.js";
-import { navigate, setBreadcrumb } from "./router.js";
+import { currentNavigation, navigate, setBreadcrumb } from "./router.js";
 import * as shell from "./shell.js";
 import {
   allInstancesDown,
@@ -42,6 +42,7 @@ import {
 } from "./views-shared.js";
 
 export async function renderOverview(params = new URLSearchParams(), opts = {}) {
+  const isCurrent = currentNavigation();
   const soft = !!opts.soft;
   setBreadcrumb([]);
 
@@ -56,7 +57,9 @@ export async function renderOverview(params = new URLSearchParams(), opts = {}) 
   let o;
   try {
     o = await api("/api/overview");
+    if (!isCurrent()) return;
   } catch (err) {
+    if (!isCurrent()) return;
     if (soft && mainHasContent()) return; // keep previous page on soft failure
     if (cached) return; // keep cached paint
     paintPage(`<div class="card">${emptyStateHtml("error", {
@@ -69,12 +72,15 @@ export async function renderOverview(params = new URLSearchParams(), opts = {}) 
   shell.setLastOverview(o);
   // Header traffic KPIs come from Prometheus; health from overview.
   await shell.refreshHeader({ silent: soft });
+  if (!isCurrent()) return;
   await paintOverviewBody(o, params, soft);
 }
 
 export async function paintOverviewBody(o, params, soft) {
+  const isCurrent = currentNavigation();
   // All traffic from Prometheus only. Overview API = instance health.
   const windowStats = await fetchWindowStatsIfNeeded();
+  if (!isCurrent()) return;
   const promOk = windowStats && windowStats.status === "Connected";
 
   const offline = allInstancesDown(o.instances);
@@ -91,6 +97,7 @@ export async function paintOverviewBody(o, params, soft) {
     const cfgFan = await api("/api/domains");
     verByName = Object.fromEntries((cfgFan.data || []).map((d) => [d.name, d.version]));
   } catch { /* optional */ }
+  if (!isCurrent()) return;
   const srcDomains = promOk ? (windowStats.domains || []) : [];
   const srcEndpoints = promOk ? (windowStats.endpoints || []) : [];
   const domainsForTable = srcDomains.map((d) =>

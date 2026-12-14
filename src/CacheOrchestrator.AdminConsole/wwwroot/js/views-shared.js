@@ -129,40 +129,21 @@ export function sliceWindowStatsForInstance(windowStats, instanceId, reportedId)
 }
 
 /**
- * Rebuild pipeline shares from per-row OC/DC counters (same formula as AdminStatsMath.BuildAll).
- * Used for instance detail: cluster window stats are not instance-scoped.
- * @param {Array<{ outputCache?: object, dataCache?: object }>|null|undefined} rows
- * @returns {object|null}
+ * Combine classified request shares, weighted by each row's request count.
+ * Operation totals can exceed the number of HTTP requests.
  */
 export function aggregatePipelineFromStatsRows(rows) {
-  let outputCacheHits = 0, outputCacheMisses = 0, outputCacheBypass = 0, outputCacheOff = 0;
-  let dataCacheHits = 0, dataCacheMisses = 0, dataCacheStale = 0, dataCacheBypass = 0;
-  let factoryRuns = 0;
-  for (const r of rows || []) {
-    const oc = r.outputCache || r.oc || {};
-    const fc = r.dataCache || r.dataCache || {};
-    outputCacheHits += Number(oc.hits) || 0;
-    outputCacheMisses += Number(oc.misses) || 0;
-    outputCacheBypass += Number(oc.bypass) || 0;
-    outputCacheOff += Number(oc.off) || 0;
-    dataCacheHits += Number(fc.hits) || 0;
-    dataCacheMisses += Number(fc.misses) || 0;
-    dataCacheStale += Number(fc.stale) || 0;
-    dataCacheBypass += Number(fc.bypass) || 0;
-    factoryRuns += Number(fc.factoryRuns) || 0;
+  const sums = { outputCacheHitShare: 0, dataCacheHitShare: 0, staleShare: 0, factoryShare: 0, otherShare: 0 };
+  let requests = 0;
+  for (const row of rows || []) {
+    const n = Number(row.requests) || 0;
+    if (!row.pipeline || n <= 0) continue;
+    requests += n;
+    for (const key of Object.keys(sums)) sums[key] += n * (row.pipeline[key] ?? 0);
   }
-  const ocTraffic = outputCacheHits + outputCacheMisses + outputCacheBypass + outputCacheOff;
-  const fcTraffic = dataCacheHits + dataCacheMisses + dataCacheStale + dataCacheBypass;
-  const requests = ocTraffic > 0 ? ocTraffic : (fcTraffic > 0 ? fcTraffic : factoryRuns);
-  if (requests <= 0) return null;
-  const share = (n) => n / requests;
-  return {
-    outputCacheHitShare: share(outputCacheHits),
-    dataCacheHitShare: share(dataCacheHits),
-    staleShare: share(dataCacheStale),
-    factoryShare: share(factoryRuns),
-    otherShare: share(Math.max(0, requests - outputCacheHits - dataCacheHits - factoryRuns)),
-  };
+  if (!requests) return null;
+  for (const key of Object.keys(sums)) sums[key] /= requests;
+  return sums;
 }
 
 export function metricsRequiredEmpty(detail) {

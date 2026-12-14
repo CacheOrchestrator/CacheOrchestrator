@@ -30,7 +30,7 @@ import {
   sortSelectHtml,
 } from "./filters.js";
 import { severityStack } from "./hints.js";
-import { navigate, setBreadcrumb, setNavActive } from "./router.js";
+import { currentNavigation, navigate, setBreadcrumb, setNavActive } from "./router.js";
 import {
   bindEmptyStateActions,
   bindEntityTableClicks,
@@ -63,6 +63,7 @@ function rateOrDash(v) {
  * @param {{ soft?: boolean }} [opts]
  */
 export async function renderLive(params = new URLSearchParams(), opts = {}) {
+  const isCurrent = currentNavigation();
   const soft = !!opts.soft;
   setBreadcrumb([]);
   setNavActive("live");
@@ -81,7 +82,9 @@ export async function renderLive(params = new URLSearchParams(), opts = {}) {
   let snap;
   try {
     snap = await api("/api/live");
+    if (!isCurrent()) return;
   } catch (err) {
+    if (!isCurrent()) return;
     if (soft && mainHasContent()) return;
     paintPage(`<div class="card">${emptyStateHtml("error", { detail: err.message })}</div>`, soft);
     bindEmptyStateActions(main());

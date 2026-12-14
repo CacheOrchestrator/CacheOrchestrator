@@ -51,6 +51,8 @@ public sealed class VarnishEdgeDockerTests(VarnishFixture varnish)
             ["Cache:Domains:catalog:Edge:TtlSeconds"] = "4",
             ["Cache:Domains:catalog:Edge:StaleWhileRevalidateSeconds"] = "0"
         });
+        var clock = new MutableTimeProvider(DateTimeOffset.UtcNow);
+        builder.Services.AddSingleton<TimeProvider>(clock);
         builder.Services.AddCacheOrchestrator(builder.Configuration);
         builder.Services.AddCacheOrchestratorEdge(
             builder.Configuration,
@@ -67,7 +69,7 @@ public sealed class VarnishEdgeDockerTests(VarnishFixture varnish)
             .CacheOutputWithDomain("catalog");
         await app.StartAsync(TestContext.Current.CancellationToken);
         ICacheOrchestratorManagement management = app.Services.GetRequiredService<ICacheOrchestratorManagement>();
-        DateTimeOffset firstUpdate = DateTimeOffset.UtcNow.AddSeconds(7);
+        DateTimeOffset firstUpdate = clock.GetUtcNow().AddSeconds(7);
         await SetScheduledUpdateAsync(management, firstUpdate);
 
         using var client = new HttpClient { BaseAddress = proxy.Address };
@@ -81,11 +83,15 @@ public sealed class VarnishEdgeDockerTests(VarnishFixture varnish)
         calmHit.Headers.GetValues("Cache-Status").Should().ContainSingle("Varnish; hit");
         (await calmHit.Content.ReadAsStringAsync(TestContext.Current.CancellationToken)).Should().Be("1");
 
+        // Varnish expires its own entries in real time. Only the origin schedule advances here.
+        clock.SetUtcNow(firstUpdate.AddSeconds(-2));
         using HttpResponseMessage approaching = await WaitForMissAsync(client, "/ccs-flow", TimeSpan.FromSeconds(6));
         int approachingTtl = GetOriginEdgeTtl(approaching);
-        approachingTtl.Should().BeInRange(2, 3).And.BeLessThan(4);
+        approachingTtl.Should().Be(2);
+        approaching.Headers.GetValues("X-CacheOrchestrator").Single().Should().Contain("phase=approaching");
         (await approaching.Content.ReadAsStringAsync(TestContext.Current.CancellationToken)).Should().Be("2");
 
+        clock.SetUtcNow(firstUpdate);
         using HttpResponseMessage hold = await WaitForMissAsync(client, "/ccs-flow", TimeSpan.FromSeconds(5));
         GetOriginEdgeTtl(hold).Should().Be(2);
         hold.Headers.GetValues("X-CacheOrchestrator").Single().Should().Contain("phase=hold");
@@ -104,7 +110,7 @@ public sealed class VarnishEdgeDockerTests(VarnishFixture varnish)
         versionPurged.Headers.GetValues("X-CacheOrchestrator").Single().Should().Contain("phase=hold");
         (await versionPurged.Content.ReadAsStringAsync(TestContext.Current.CancellationToken)).Should().Be("4");
 
-        await SetScheduledUpdateAsync(management, DateTimeOffset.UtcNow.AddMinutes(1));
+        await SetScheduledUpdateAsync(management, clock.GetUtcNow().AddMinutes(1));
         using HttpResponseMessage existingEntry = await client.GetAsync(
             "/ccs-flow",
             TestContext.Current.CancellationToken);

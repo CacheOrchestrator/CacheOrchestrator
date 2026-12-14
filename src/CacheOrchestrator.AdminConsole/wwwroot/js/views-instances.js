@@ -27,7 +27,7 @@ import {
   sortSelectHtml,
 } from "./filters.js";
 import { severityStack } from "./hints.js";
-import { navigate, setBreadcrumb } from "./router.js";
+import { currentNavigation, navigate, setBreadcrumb } from "./router.js";
 import * as shell from "./shell.js";
 import {
   bindEmptyStateActions,
@@ -47,6 +47,7 @@ import {
 } from "./views-shared.js";
 
 export async function renderInstancesList(params = new URLSearchParams(), opts = {}) {
+  const isCurrent = currentNavigation();
   const soft = !!opts.soft;
   setBreadcrumb([]);
   const search = params.get("search") || "";
@@ -60,13 +61,16 @@ export async function renderInstancesList(params = new URLSearchParams(), opts =
       api("/api/overview"),
       fetchWindowStatsIfNeeded(),
     ]);
+    if (!isCurrent()) return;
   } catch (err) {
+    if (!isCurrent()) return;
     if (soft && mainHasContent()) return;
     paintPage(`<div class="card">${emptyStateHtml("error", { detail: err.message })}</div>`, soft);
     bindEmptyStateActions(main());
     return;
   }
   await shell.refreshHeader({ silent: soft });
+  if (!isCurrent()) return;
   const promOk = windowStats?.status === "Connected";
   const hintSum = promOk && windowStats.hintSummary ? windowStats.hintSummary : overview.hintSummary;
   shell.updateNavHintsBadge(hintSum);
@@ -96,6 +100,7 @@ export async function renderInstancesList(params = new URLSearchParams(), opts =
         </div>`;
     }
   } catch { /* optional */ }
+  if (!isCurrent()) return;
 
   const bannerHtml = connectivityBanner(overview.instances || []);
   const tableHtml = instanceTableHtml(list);
@@ -143,6 +148,7 @@ export async function renderInstancesList(params = new URLSearchParams(), opts =
 }
 
 export async function renderInstanceDetail(id, params = new URLSearchParams(), opts = {}) {
+  const isCurrent = currentNavigation();
   const soft = !!opts.soft;
   const domSort = params.get("domSort") || "requests";
   const epSort = params.get("epSort") || "requests";
@@ -153,6 +159,7 @@ export async function renderInstanceDetail(id, params = new URLSearchParams(), o
     api("/api/instances"),
     fetchWindowStatsIfNeeded(),
   ]);
+  if (!isCurrent()) return;
   const inst = instances.find((i) => i.id === id);
   const startedTitle = inst?.startedAtUtc
     ? new Date(inst.startedAtUtc).toISOString()

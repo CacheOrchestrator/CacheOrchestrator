@@ -17,12 +17,13 @@ import {
   severityStack,
   summarizeHints,
 } from "./hints.js";
-import { navigate, setBreadcrumb } from "./router.js";
+import { currentNavigation, navigate, setBreadcrumb } from "./router.js";
 import * as shell from "./shell.js";
 import { bindEmptyStateActions, emptyStateHtml } from "./tables.js";
 import { fetchWindowStatsIfNeeded, metricsRequiredEmpty } from "./views-shared.js";
 
 export async function renderHintsPage(params, opts = {}) {
+  const isCurrent = currentNavigation();
   const soft = !!opts.soft;
   setBreadcrumb([]);
   const selDomains = parseCsvParam(params, "domains");
@@ -32,6 +33,7 @@ export async function renderHintsPage(params, opts = {}) {
   beginPageLoad(soft, `<div class="card"><p class="muted">Loading hints…</p></div>`);
 
   const windowStats = await fetchWindowStatsIfNeeded();
+  if (!isCurrent()) return;
 
   const promOk = windowStats?.status === "Connected";
   const statsForHints = promOk

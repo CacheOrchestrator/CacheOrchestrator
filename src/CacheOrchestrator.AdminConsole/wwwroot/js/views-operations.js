@@ -5,7 +5,7 @@
 import { api } from "./api.js";
 import { $, main } from "./dom.js";
 import { esc } from "./format.js";
-import { setBreadcrumb } from "./router.js";
+import { beginNavigation, setBreadcrumb } from "./router.js";
 import * as shell from "./shell.js";
 import { shortError } from "./views-shared.js";
 
@@ -23,7 +23,7 @@ function overlayCatalog(catalog) {
   return (catalog || []).filter((s) => s.runtimeOverlay);
 }
 
-export async function renderOperations(params) {
+export async function renderOperations(params, isCurrent = beginNavigation()) {
   setBreadcrumb([]);
   const domainParam = params.get("domain") || "";
   const action = normalizeAction(params.get("action") || "invalidate");
@@ -34,6 +34,7 @@ export async function renderOperations(params) {
     api("/api/domain-settings/catalog").catch(() => ({ settings: [] })),
   ]);
 
+  if (!isCurrent()) return;
   const domains = (domainsFan?.data || [])
     .map((d) => d.name)
     .filter(Boolean)
@@ -284,6 +285,7 @@ export async function renderOperations(params) {
 
   $("#opForm").addEventListener("submit", async (ev) => {
     ev.preventDefault();
+    if (!isCurrent()) return;
     const a = normalizeAction(actionEl.value);
     const dom = $("#opDomain").value.trim();
     const out = $("#opResult");
@@ -301,6 +303,7 @@ export async function renderOperations(params) {
 
     if (unreachableIds.length) {
       const ok = await confirmRunWithUnreachable(unreachableIds);
+      if (!isCurrent()) return;
       if (!ok) {
         $("#opModeUsed").textContent = "Cancelled";
         out.textContent = "Cancelled — operation not sent.";
@@ -350,11 +353,13 @@ export async function renderOperations(params) {
           }),
         });
       }
+      if (!isCurrent()) return;
       renderModeUsed(result);
       renderWriteAlert(result);
       out.textContent = formatResultJson(result);
       shell.refreshHeader();
     } catch (err) {
+      if (!isCurrent()) return;
       const body = err?.body;
       if (err?.status === 409 && body && Array.isArray(body.results)) {
         renderModeUsed(body);

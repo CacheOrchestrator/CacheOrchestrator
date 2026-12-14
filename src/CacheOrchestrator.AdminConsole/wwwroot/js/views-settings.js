@@ -5,10 +5,11 @@
 import { api } from "./api.js";
 import { $, beginPageLoad, main, paintPage } from "./dom.js";
 import { esc, num } from "./format.js";
-import { setBreadcrumb, setNavActive } from "./router.js";
+import { currentNavigation, setBreadcrumb, setNavActive } from "./router.js";
 import { bindEmptyStateActions, emptyStateHtml } from "./tables.js";
 
 export async function renderSettingsPage() {
+  const isCurrent = currentNavigation();
   setNavActive("settings");
   setBreadcrumb([]);
   beginPageLoad(false, `<div class="card"><p class="muted">Loading settings…</p></div>`);
@@ -16,7 +17,9 @@ export async function renderSettingsPage() {
   let payload;
   try {
     payload = await api("/api/hints/rules");
+    if (!isCurrent()) return;
   } catch (err) {
+    if (!isCurrent()) return;
     paintPage(`<div class="card">${emptyStateHtml("error", { detail: err.message })}</div>`, false);
     bindEmptyStateActions(main());
     return;
@@ -170,8 +173,10 @@ export async function renderSettingsPage() {
   $("#btnHintsReload")?.addEventListener("click", async () => {
     try {
       await api("/api/hints/reload", { method: "POST", body: "{}" });
+      if (!isCurrent()) return;
       await renderSettingsPage();
     } catch (err) {
+      if (!isCurrent()) return;
       alert("Reload failed: " + err.message);
     }
   });
@@ -187,11 +192,13 @@ export async function renderSettingsPage() {
           method: "PUT",
           body: JSON.stringify({ enabled: !!cb.checked }),
         });
+        if (!isCurrent()) return;
         // Same code may appear in domain + endpoint rows — keep checkboxes in sync.
         main().querySelectorAll(".hint-rule-enabled").forEach((el) => {
           if (el !== cb && el.getAttribute("data-code") === code) el.checked = cb.checked;
         });
       } catch (err) {
+        if (!isCurrent()) return;
         cb.checked = !cb.checked;
         alert("Could not update rule: " + err.message);
       } finally {

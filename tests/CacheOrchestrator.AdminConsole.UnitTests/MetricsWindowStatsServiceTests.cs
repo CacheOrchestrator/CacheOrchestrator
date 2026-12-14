@@ -39,7 +39,7 @@ public class MetricsWindowStatsServiceTests
 
                 // Domain tables roll up from per-instance series.
                 if (promQl.Contains(MetricsPanelCatalog.OcRequests, StringComparison.Ordinal)
-                    && promQl.Contains("sum by (domain,result,instance_id)", StringComparison.Ordinal))
+                    && promQl.Contains("sum by (domain,result,instance_id,served_by)", StringComparison.Ordinal))
                 {
                     return
                     [
@@ -59,7 +59,7 @@ public class MetricsWindowStatsServiceTests
                 }
 
                 if (promQl.Contains(MetricsPanelCatalog.OcRequests, StringComparison.Ordinal)
-                    && promQl.Contains("sum by (route,result,domain)", StringComparison.Ordinal))
+                    && promQl.Contains("sum by (route,result,domain,served_by)", StringComparison.Ordinal))
                 {
                     return
                     [
@@ -133,6 +133,39 @@ public class MetricsWindowStatsServiceTests
     }
 
     [Fact]
+    public async Task MultiReadWindow_RollsUpRequestOutcomesIndependentlyOfOperations()
+    {
+        ScriptedMetricsClient client = new()
+        {
+            Probe = new MetricsProbeResult { Succeeded = true },
+            InstantHandler = query =>
+            {
+                if (!query.Contains("sum by (domain,"))
+                    return [];
+                PrometheusInstantSample Row(int n, string result, string source) => Sample(n,
+                    ("domain", "catalog"), ("instance_id", "a"), ("result", result), ("served_by", source));
+                if (query.Contains("served_by"))
+                    return [Row(1, "miss", "dc"), Row(2, "miss", "factory")];
+                if (query.Contains(MetricsPanelCatalog.DcRequests))
+                    return [Row(3, "hit", ""), Row(3, "miss", "")];
+                if (query.Contains(MetricsPanelCatalog.FactoryRuns))
+                    return [Row(3, "miss", "")];
+                return [];
+            }
+        };
+        var service = CreateSut(new MetricsStoreOptions { Enabled = true, BaseUrl = "http://localhost:9090" }, client);
+        var window = await service.GetAsync("1h", null, null, cancellationToken: TestContext.Current.CancellationToken);
+        var domain = Assert.Single(window.Domains);
+        Assert.Equal(3, window.TotalRequests);
+        Assert.Equal(3, domain.DataCache.FactoryRuns);
+        Assert.Equal(3, domain.DataCache.Hits);
+        Assert.Equal(2d / 3, window.FactoryShare);
+        Assert.Equal(2d / 3, domain.Impact!.FactoryShare);
+        Assert.Equal(1d / 3, domain.Pipeline.DataCacheHitShare);
+        Assert.Equal(0, domain.Pipeline.OtherShare);
+    }
+
+    [Fact]
     public async Task GetAsync_ZeroTrafficSamples_AreDroppedFromTables()
     {
         ScriptedMetricsClient client = new()
@@ -141,7 +174,7 @@ public class MetricsWindowStatsServiceTests
             InstantHandler = promQl =>
             {
                 if (promQl.Contains(MetricsPanelCatalog.OcRequests, StringComparison.Ordinal)
-                    && promQl.Contains("sum by (domain,result,instance_id)", StringComparison.Ordinal))
+                    && promQl.Contains("sum by (domain,result,instance_id,served_by)", StringComparison.Ordinal))
                 {
                     // Value 0 must not create a table row.
                     return [Sample(0, ("domain", "idle"), ("result", "hit"), ("instance_id", "app-1"))];

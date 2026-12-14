@@ -917,6 +917,27 @@ internal sealed class DomainDataCacheService : IDomainDataCache
         long? elapsedTicks,
         long? resultSizeBytes = null)
     {
+        CacheFactoryExecutionFeature execution = CacheFactoryExecutionFeatureAccessor.GetOrCreate(http);
+        execution.Observe(result);
+        // Data-only endpoints have no Output Cache callback to count the HTTP request.
+        if (!execution.DataOnlyCallbackRegistered && !http.Response.HasStarted
+            && !DomainOutputCachePolicy.HasResponsePolicy(http) && execution.DirectFactoryDomain != "_"
+            && (_adminStats.IsEnabled || CacheOrchestratorMetrics.IsOutputCacheEnabled))
+        {
+            execution.DataOnlyCallbackRegistered = true;
+            http.Response.OnStarting(static state =>
+            {
+                (HttpContext context, IAdminStatsCollector stats, string domain, CacheFactoryExecutionFeature feature) =
+                    ((HttpContext, IAdminStatsCollector, string, CacheFactoryExecutionFeature))state;
+                CacheOrchestratorMetricsHttpExtensions.ResolveEndpointKeys(context,
+                    stats.IsEnabled, CacheOrchestratorMetrics.IsOutputCacheEnabled, out string? endpoint, out string? route);
+                CacheOrchestratorMetrics.RecordOutput(domain, "off", route, feature.ServedBy);
+                if (stats.IsEnabled)
+                    stats.RecordOutput(endpoint, domain, "off");
+                return Task.CompletedTask;
+            }, (http, _adminStats, metricsDomain, execution));
+        }
+
         CacheOrchestratorMetricsHttpExtensions.ResolveEndpointKeys(
             http,
             forAdminStats: _adminStats.IsEnabled,

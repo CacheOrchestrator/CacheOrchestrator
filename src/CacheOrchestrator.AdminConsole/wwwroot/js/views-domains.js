@@ -32,7 +32,7 @@ import {
   sortSelectHtml,
 } from "./filters.js";
 import { hintBadges, recommendationsSectionHtml } from "./hints.js";
-import { navigate, setBreadcrumb } from "./router.js";
+import { currentNavigation, navigate, setBreadcrumb } from "./router.js";
 import {
   bindEmptyStateActions,
   bindEntityTableClicks,
@@ -50,6 +50,7 @@ import { mountDetailMetrics } from "./views-metrics.js";
 import { fetchWindowStatsIfNeeded, metricsRequiredEmpty } from "./views-shared.js";
 
 export async function renderDomainsList(params, opts = {}) {
+  const isCurrent = currentNavigation();
   const soft = !!opts.soft;
   setBreadcrumb([]);
   const search = params.get("search") || "";
@@ -60,7 +61,9 @@ export async function renderDomainsList(params, opts = {}) {
   let instanceList = [];
   try {
     instanceList = await api("/api/instances");
+    if (!isCurrent()) return;
   } catch (err) {
+    if (!isCurrent()) return;
     if (soft && mainHasContent()) return;
     paintPage(`<div class="card">${emptyStateHtml("error", { detail: err.message })}</div>`, soft);
     bindEmptyStateActions(main());
@@ -72,21 +75,25 @@ export async function renderDomainsList(params, opts = {}) {
   let promOk = false;
   try {
     const w = await fetchWindowStatsIfNeeded();
+    if (!isCurrent()) return;
     if (w?.status === "Connected") {
       promOk = true;
       domains = w.domains || [];
       try {
         const cfgFan = await api("/api/domains");
+        if (!isCurrent()) return;
         const ver = Object.fromEntries((cfgFan.data || []).map((d) => [d.name, d]));
         domains = domains.map((d) => {
           const a = ver[d.name];
           return a ? { ...d, version: a.version || d.version, versionIsRuntimeOverride: a.versionIsRuntimeOverride } : d;
         });
       } catch { /* optional version overlay */ }
+      if (!isCurrent()) return;
     } else {
       loadError = w?.error || "Metrics not connected.";
     }
   } catch (err) {
+    if (!isCurrent()) return;
     loadError = err.message;
   }
 
@@ -141,6 +148,7 @@ export async function renderDomainsList(params, opts = {}) {
 }
 
 export async function renderDomainDetail(name, params = new URLSearchParams(), opts = {}) {
+  const isCurrent = currentNavigation();
   const soft = !!opts.soft;
   const epSort = params.get("epSort") || "requests";
   setBreadcrumb([]);
@@ -150,6 +158,7 @@ export async function renderDomainDetail(name, params = new URLSearchParams(), o
     api("/api/domains").catch(() => ({ data: [] })),
     fetchWindowStatsIfNeeded(),
   ]);
+  if (!isCurrent()) return;
   let d = windowStats?.status === "Connected"
     ? (windowStats.domains || []).find((x) => x.name === name)
     : null;

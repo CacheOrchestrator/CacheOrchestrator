@@ -17,6 +17,8 @@ Domains with `VaryByCookies` or sensitive `VaryByHeaders` and methods with custo
 
 Update Admin PATCH clients to send `clientCache.scheduledUpdateUtc` with an explicit UTC designator or offset. Local times and partial dates now return HTTP 400. Upgrade receivers before issuing new schedules. With multiple Console targets, direct writes now cover the configured addresses unless static membership proves coverage. Include all required targets, particularly with Service Discovery. Long HttpBus deduplication windows retain results for the configured interval, including periods beyond one hour.
 
+The `cache_orchestrator.oc.requests` counter adds the `served_by` label. Sum across it to retain previous result totals. Data-only endpoints contribute an `off` outcome. Upgrade the Console and allow a full metrics window after upgrading the last host before comparing [request shares](../reference/admin.md#stats-model-shares-vs-rates). Older series can only approximate the grouping of multiple reads per request.
+
 ## Choose the application composition
 
 Libraries target .NET 8 and .NET 10. Use a serviced .NET 10 runtime for production. The net8.0 asset remains available for compatibility with existing applications. Microsoft ended .NET 8 servicing on November 10, 2026. See the [.NET support policy](https://dotnet.microsoft.com/en-us/platform/support/policy/dotnet-core). Admin Console is a separate .NET 10 application. The [composition recipes](../how-to/composition.md) show complete registrations for web applications, HTTP-free workers, FusionCache, HybridCache, Redis and EF invalidation.

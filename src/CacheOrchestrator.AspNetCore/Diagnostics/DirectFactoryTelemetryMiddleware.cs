@@ -68,6 +68,8 @@ internal sealed class DirectFactoryTelemetryMiddleware
             return;
 
         execution.DirectFactoryRecorded = true;
+        if (failed)
+            execution.Observe("fail");
         long elapsedTicks = Stopwatch.GetTimestamp() - execution.DirectFactoryStartedTimestamp;
         double elapsedMs = elapsedTicks * 1000d / Stopwatch.Frequency;
 

@@ -6,6 +6,20 @@
 import { $, main } from "./dom.js";
 import { esc } from "./format.js";
 
+// A hash can be visited more than once while an earlier request is still in flight.
+let generation = 0;
+
+export function currentNavigation() {
+  const started = generation;
+  const hash = location.hash;
+  return () => generation === started && location.hash === hash;
+}
+
+export function beginNavigation() {
+  generation++;
+  return currentNavigation();
+}
+
 /** Parse `location.hash` into path + URLSearchParams. */
 export function parseHash() {
   const raw = (location.hash || "#/overview").replace(/^#\/?/, "");

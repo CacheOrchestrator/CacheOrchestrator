@@ -353,7 +353,6 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
         }
 
         // A handler may switch its Data Cache domain. Keep the OC decision tied to the endpoint.
-        http.Items[OutputOptionsKey] = opts;
         context.EnableOutputCaching = true;
         context.AllowCacheLookup = true;
         context.AllowCacheStorage = true;
@@ -708,6 +707,8 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
         options.ClientForcePrivateWhenAuthenticated && options.ClientCacheability == ClientCacheability.Public
         && DomainAuthEvaluator.HasAuthSignal(http, options);
 
+    internal static bool HasResponsePolicy(HttpContext http) => http.Items.ContainsKey(OutputOptionsKey);
+
     private static void RegisterResponseHeaders(
         HttpContext http,
         DomainHttpCacheOptions opts,
@@ -715,6 +716,7 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
         ClientCacheClass? forceClient = null,
         CacheVaryMaterial? vary = null)
     {
+        http.Items[OutputOptionsKey] = opts;
         if (forceClient is null && http.RequestServices.GetService<ICacheResponseContributor>() is not null)
             CacheResponseTagStaging.Initialize(http, opts.Domain);
         IReadOnlyList<string>? varyNames = vary?.ResponseVaryHeaderNames;
@@ -788,7 +790,8 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
             forMetrics: CacheOrchestratorMetrics.IsOutputCacheEnabled,
             out string? endpointKey,
             out string? metricsRoute);
-        CacheOrchestratorMetrics.RecordOutput(config.Domain, ocMetric, metricsRoute);
+        string servedBy = hit ? "oc" : httpContext.Features.Get<CacheFactoryExecutionFeature>()?.ServedBy ?? "direct";
+        CacheOrchestratorMetrics.RecordOutput(config.Domain, ocMetric, metricsRoute, servedBy);
 
         if (adminOn)
         {

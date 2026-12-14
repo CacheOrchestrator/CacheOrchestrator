@@ -34,27 +34,8 @@ public class LiveStatsServiceTests
             Probe = new MetricsProbeResult { Succeeded = true, LatencyMs = 1 },
             InstantHandler = promQl =>
             {
-                // Cluster OC rate (no "by")
-                if (promQl.Contains($"sum(rate({MetricsPanelCatalog.OcRequests}[1m]))", StringComparison.Ordinal)
-                    && !promQl.Contains("by (", StringComparison.Ordinal)
-                    && !promQl.Contains("result=", StringComparison.Ordinal))
-                {
-                    return [Sample(12.5)];
-                }
-
-                if (promQl.Contains("sum by (domain)", StringComparison.Ordinal)
-                    && promQl.Contains(MetricsPanelCatalog.OcRequests, StringComparison.Ordinal)
-                    && !promQl.Contains("result=", StringComparison.Ordinal))
-                {
-                    return [Sample(12.5, ("domain", "catalog"))];
-                }
-
-                if (promQl.Contains("sum by (route,domain)", StringComparison.Ordinal)
-                    && promQl.Contains(MetricsPanelCatalog.OcRequests, StringComparison.Ordinal)
-                    && !promQl.Contains("result=", StringComparison.Ordinal))
-                {
-                    return [Sample(12.5, ("route", "GET /api/catalog"), ("domain", "catalog"))];
-                }
+                if (promQl.Contains("served_by", StringComparison.Ordinal))
+                    return [Sample(12.5, ("route", "GET /api/catalog"), ("domain", "catalog"), ("result", "hit"), ("served_by", "oc"))];
 
                 if (promQl.Contains("sum by (instance_id)", StringComparison.Ordinal))
                 {
@@ -110,26 +91,10 @@ public class LiveStatsServiceTests
             Probe = new MetricsProbeResult { Succeeded = true, LatencyMs = 1 },
             InstantHandler = promQl =>
             {
-                if (promQl.Contains($"sum(rate({MetricsPanelCatalog.OcRequests}[1m]))", StringComparison.Ordinal)
-                    && !promQl.Contains("by (", StringComparison.Ordinal)
-                    && !promQl.Contains("result=", StringComparison.Ordinal))
-                {
-                    return [Sample(10)];
-                }
-
-                if (promQl.Contains("sum by (domain)", StringComparison.Ordinal)
-                    && promQl.Contains(MetricsPanelCatalog.OcRequests, StringComparison.Ordinal)
-                    && !promQl.Contains("result=", StringComparison.Ordinal))
-                {
-                    return [Sample(10, ("domain", "hot"))];
-                }
-
-                if (promQl.Contains("sum by (domain)", StringComparison.Ordinal)
-                    && promQl.Contains(MetricsPanelCatalog.FactoryRuns, StringComparison.Ordinal))
-                {
-                    // Factory rate ≈ OC rate → factory share ~1.0
-                    return [Sample(10, ("domain", "hot"))];
-                }
+                if (promQl.Contains("served_by", StringComparison.Ordinal))
+                    return [Sample(10, ("domain", "hot"), ("result", "miss"), ("served_by", "factory"))];
+                if (promQl.Contains(MetricsPanelCatalog.FactoryRuns, StringComparison.Ordinal))
+                    return [Sample(20, ("domain", "hot"), ("result", "miss"))];
 
                 return [];
             },
@@ -151,6 +116,11 @@ public class LiveStatsServiceTests
         LiveSnapshotDto snap = await sut.GetAsync(TestContext.Current.CancellationToken);
         snap.Status.Should().Be(MetricsStoreStatusCodes.Connected);
         snap.Domains.Should().ContainSingle(d => d.Name == "hot");
+        Assert.Equal(20, snap.Cluster.FactoryRate);
+        Assert.Equal(1, snap.Cluster.FactoryShare);
+        Assert.Equal(600, snap.Domains.Single().Requests);
+        Assert.Equal(1200, snap.Domains.Single().DataCache.FactoryRuns);
+        Assert.Equal(1, snap.Domains.Single().Pipeline.FactoryShare);
         (snap.HintSummary.Warning + snap.HintSummary.Critical).Should().BeGreaterThan(0);
     }
 

@@ -12,6 +12,8 @@ namespace CacheOrchestrator.AdminConsole.Services.Metrics;
 /// </summary>
 public static class MetricsPanelCatalog
 {
+    private const string FactoryRequestFilter = "served_by=~\"direct|factory|off|bypass|stale|fail\"";
+
     /// <summary>Default OTel/Prometheus counter names (dots → underscores, <c>_total</c>).</summary>
     public const string OcRequests = "cache_orchestrator_oc_requests_total";
     public const string DcRequests = "cache_orchestrator_dc_requests_total";
@@ -129,7 +131,7 @@ public static class MetricsPanelCatalog
             Id = "dc_stale_share",
             Title = "DC stale share",
             Description =
-                "Fail-safe stale serves as a share of Output Cache-accounted requests in this window (DC stale / OC request rate). Rising values mean fail-safe is covering factory or timeout issues.",
+                "Share of requests that served at least one stale value. Rising values mean fail-safe is covering factory or timeout issues.",
             Unit = "percent",
         },
         new()
@@ -222,7 +224,8 @@ public static class MetricsPanelCatalog
 
         string selector = BuildLabelSelector(domains, instanceIds, routes);
         string selectorHit = BuildLabelSelector(domains, instanceIds, routes, extra: "result=\"hit\"");
-        string selectorStale = BuildLabelSelector(domains, instanceIds, routes, extra: "result=\"stale\"");
+        string selectorStale = BuildLabelSelector(domains, instanceIds, routes, extra: "served_by=\"stale\"");
+        string selectorFactory = BuildLabelSelector(domains, instanceIds, routes, extra: FactoryRequestFilter);
         string rw = SanitizeDuration(rateWindow);
         string by = ChooseByClause(panel.Id, domains, routes);
         string leBy = routes is { Count: > 0 }
@@ -245,7 +248,7 @@ public static class MetricsPanelCatalog
                 $" / clamp_min({by} (rate({DcRequests}{selector}[{rw}])), 1e-9)",
 
             "dc_stale_share" =>
-                $"{by} (rate({DcRequests}{selectorStale}[{rw}]))" +
+                $"{by} (rate({OcRequests}{selectorStale}[{rw}]))" +
                 $" / clamp_min({by} (rate({OcRequests}{selector}[{rw}])), 1e-9)",
 
             "invalidation_rate" =>
@@ -272,7 +275,7 @@ public static class MetricsPanelCatalog
                 $"{by} (rate({FactoryRuns}{selector}[{rw}]))",
 
             "factory_share" =>
-                $"{by} (rate({FactoryRuns}{selector}[{rw}]))" +
+                $"{by} (rate({OcRequests}{selectorFactory}[{rw}]))" +
                 $" / clamp_min({by} (rate({OcRequests}{selector}[{rw}])), 1e-9)",
 
             "factory_size_p95" =>
@@ -300,7 +303,7 @@ public static class MetricsPanelCatalog
             "invalidation_rate" => $"sum(rate({Invalidations}[{rw}]))",
             "factory_run_rate" => $"sum(rate({FactoryRuns}[{rw}]))",
             "factory_share" =>
-                $"sum(rate({FactoryRuns}[{rw}]))" +
+                $"sum(rate({OcRequests}{{{FactoryRequestFilter}}}[{rw}]))" +
                 $" / clamp_min(sum(rate({OcRequests}[{rw}])), 1e-9)",
             _ => throw new ArgumentException($"No summary query for panel '{panelId}'.", nameof(panelId)),
         };

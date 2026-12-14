@@ -1,0 +1,121 @@
+// node --experimental-vm-modules --test tests/CacheOrchestrator.AdminConsole.UnitTests/navigation.test.mjs
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import test from "node:test";
+import vm from "node:vm";
+
+async function setup() {
+  const root = {};
+  const writes = [];
+  let rejectWrite;
+  let submit;
+  const elements = { "#opAction": { value: "invalidate", addEventListener() {} },
+    "#opActionPanel": {}, "#opDomain": { value: "catalog" }, "#opModeUsed": {}, "#opResult": {},
+    "#opForm": { addEventListener(event, callback) { if (event === "submit") submit = callback; } } };
+  const location = {};
+  const context = vm.createContext({ location, URLSearchParams, console,
+    document: { querySelectorAll: () => [] } });
+  let release;
+  const delayed = new Promise(resolve => { release = resolve; });
+  let calls = 0;
+  const mocks = {
+    api(url, options) {
+      if (url === "/api/invalidate") {
+        writes.push(JSON.parse(options.body));
+        return new Promise((_, reject) => { rejectWrite = reject; });
+      }
+      return url === "/api/distribution" && ++calls === 1 ? delayed : Promise.resolve({});
+    },
+    main: () => root, $: key => elements[key], esc: String, shortError: String,
+    appendMetricsRangeParams() {}, setMetricsCapability() {},
+    setLiveChromeMode() {}, refreshHeader() {}, mainHasContent: () => true,
+    bindEmptyStateActions() {}, emptyStateHtml: () => "error",
+    renderOverview() { root.innerHTML = "overview"; },
+    renderDomainsList() {}, renderDomainDetail() {}, renderEndpointsList() {}, renderEndpointDetail() {},
+    renderHintsPage() {}, renderInstancesList() {}, renderInstanceDetail() {}, renderLive() {},
+    renderMetrics() {}, renderSettingsPage() {}
+  };
+  const fake = new vm.SyntheticModule(Object.keys(mocks), function () {
+    for (const [key, value] of Object.entries(mocks)) this.setExport(key, value);
+  }, { context });
+  const modules = new Map();
+  function load(name) {
+    if (!["./views.js", "./views-operations.js", "./router.js", "./views-shared.js"].includes(name)) return fake;
+    if (!modules.has(name)) {
+      const file = new URL("../../src/CacheOrchestrator.AdminConsole/wwwroot/js/" + name, import.meta.url);
+      modules.set(name, new vm.SourceTextModule(readFileSync(file, "utf8"), { context }));
+    }
+    return modules.get(name);
+  }
+  const views = load("./views.js");
+  await views.link(name => name === "./views-shared.js" ? fake : load(name));
+  await views.evaluate();
+  function visit(path, soft = false) {
+    location.hash = "#/" + path;
+    return views.namespace.route({ soft });
+  }
+  const shared = load("./views-shared.js");
+  await shared.link(load);
+  await shared.evaluate();
+  return { root, release, visit, shared: shared.namespace, elements, writes,
+    get submit() { return submit; }, failWrite() { rejectWrite(new Error("late write")); } };
+}
+
+for (const next of ["operations?domain=products", "overview"]) {
+  for (const error of [false, true]) {
+    test("late operations " + (error ? "error" : "success") + " after " + next, async () => {
+      const { root, visit, release } = await setup();
+      const pending = visit("operations?domain=catalog");
+      await visit(next);
+      if (next === "overview") assert.equal(root.innerHTML, "overview");
+      else {
+        assert.match(root.innerHTML, /value="products" selected/);
+        root.innerHTML += "edited";
+        await visit(next, true);
+      }
+      const current = root.innerHTML;
+      release(error ? { get recommendedMode() { throw new Error("late"); } } : {});
+      await pending;
+      assert.equal(root.innerHTML, current);
+    });
+  }
+}
+
+test("a soft refresh preserves an in-flight operations render", async () => {
+  const { root, visit, release } = await setup();
+  const first = visit("operations?domain=catalog");
+  await visit("operations?domain=catalog", true);
+  release({});
+  await first;
+  assert.match(root.innerHTML, /value="catalog" selected/);
+  await visit("operations?domain=products");
+  assert.match(root.innerHTML, /value="products" selected/);
+});
+
+test("a late failed operation and an old form cannot affect a new target", async () => {
+  const ui = await setup();
+  ui.release({});
+  await ui.visit("operations?domain=catalog");
+  const oldSubmit = ui.submit;
+  const event = { preventDefault() {} };
+  const pendingWrite = oldSubmit(event);
+  await ui.visit("operations?domain=products");
+  ui.elements["#opDomain"].value = "products";
+  ui.elements["#opModeUsed"].textContent = "edited";
+  await oldSubmit(event);
+  ui.failWrite();
+  await pendingWrite;
+  assert.deepEqual(ui.writes, [{ scope: "domain", domain: "catalog" }]);
+  assert.equal(ui.elements["#opModeUsed"].textContent, "edited");
+});
+
+test("instance pipeline weights requests independently of reads and factory runs", async () => {
+  const { shared } = await setup();
+  const pipeline = shared.aggregatePipelineFromStatsRows([
+    { requests: 1, dataCache: { hits: 1, factoryRuns: 2 }, pipeline: { factoryShare: 1 } },
+    { requests: 3, dataCache: { hits: 6 }, pipeline: { dataCacheHitShare: 1 } }
+  ]);
+  assert.equal(pipeline.factoryShare, 0.25);
+  assert.equal(pipeline.dataCacheHitShare, 0.75);
+  assert.equal(pipeline.otherShare, 0);
+});
