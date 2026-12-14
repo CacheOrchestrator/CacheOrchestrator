@@ -223,6 +223,12 @@ Most contributors should add the same dimension to both surfaces, as the example
 - Full key-shape replacement is still available via `IDomainKeyGenerator`.
 - The full application extension-point catalog is in [Extensibility](extensibility.md).
 
+### Reserved vary names
+
+Use stable application names such as `app-tenant` for `AddValue` and `AddHashedValue`. Output Cache reserves `cache-domain`, `data-version`, `cache-policy` and the prefixes `co-id:` (endpoint identity) and `co-vary:` (escaped names). Matching is case-insensitive. If a name matches, Output Cache stores the contribution under a separate key, including when the supplied name already starts with `co-vary:`. Changing either the application value or the built-in value selects a different entry. This mapping leaves Data Cache keys unchanged.
+
+Also avoid `cache-entity` and `auth-user`. Detail endpoints combine `cache-entity` with the entity tag. Strict authentication combines `auth-user` with the required identity.
+
 ## Security checklist
 
 > [!IMPORTANT]

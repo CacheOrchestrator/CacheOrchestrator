@@ -15,6 +15,7 @@ using Microsoft.Extensions.Primitives;
 using Microsoft.Net.Http.Headers;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
+using System.Text;
 
 namespace CacheOrchestrator.OutputCache;
 
@@ -30,6 +31,10 @@ namespace CacheOrchestrator.OutputCache;
 /// </remarks>
 public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadata
 {
+    private const string DomainKey = "cache-domain";
+    private const string VersionKey = "data-version";
+    private const string PolicyKey = "cache-policy";
+
     private static readonly object LoggerItemsKey = new();
     private static readonly object EndpointRestrictionKey = new();
     private static readonly object OutputOptionsKey = new();
@@ -348,12 +353,12 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
         context.CacheVaryByRules.VaryByHost = opts.OutputCacheVaryByHost;
         context.CacheVaryByRules.QueryKeys = CacheVaryMaterializer.ToOutputQueryKeys(vary.QueryKeys);
         context.CacheVaryByRules.CacheKeyPrefix = opts.OutputCacheNamespace;
-        context.CacheVaryByRules.VaryByValues["cache-domain"] = opts.Domain;
-        context.CacheVaryByRules.VaryByValues["data-version"] = opts.VersionHex;
-        context.CacheVaryByRules.VaryByValues["cache-policy"] = opts.OutputCachePolicyGeneration;
+        context.CacheVaryByRules.VaryByValues[DomainKey] = opts.Domain;
+        context.CacheVaryByRules.VaryByValues[VersionKey] = opts.VersionHex;
+        context.CacheVaryByRules.VaryByValues[PolicyKey] = opts.OutputCachePolicyGeneration;
 
         foreach ((string key, string value) in vary.Values)
-            context.CacheVaryByRules.VaryByValues[key] = value;
+            context.CacheVaryByRules.VaryByValues[OutputVaryKey(key)] = value;
 
         if (identityMaterial is not null)
             CacheIdentityApplicator.ApplyToOutputCache(context, identityMaterial);
@@ -394,6 +399,22 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
         if (http.RequestServices.GetService<ICacheResponseContributor>() is not null)
             CacheResponseTagStaging.Initialize(http, opts.Domain);
         RegisterResponseHeaders(http, opts, OutputCacheResult.Miss, vary: vary);
+    }
+
+    private static string OutputVaryKey(string key)
+    {
+        const string prefix = "co-vary:";
+        if (key.Equals(DomainKey, StringComparison.OrdinalIgnoreCase)
+            || key.Equals(VersionKey, StringComparison.OrdinalIgnoreCase)
+            || key.Equals(PolicyKey, StringComparison.OrdinalIgnoreCase)
+            || key.StartsWith(CacheIdentityApplicator.VaryValuePrefix, StringComparison.OrdinalIgnoreCase)
+            || key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+        {
+            // Preserve case-distinct names and escape the prefix itself to prevent secondary collisions.
+            return string.Concat(prefix, Convert.ToHexString(Encoding.UTF8.GetBytes(key)));
+        }
+
+        return key;
     }
 
     private static void AppendResponseVary(HttpResponse response, IReadOnlyList<string> headerNames)

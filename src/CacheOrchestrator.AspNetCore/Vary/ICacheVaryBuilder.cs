@@ -6,6 +6,9 @@ namespace CacheOrchestrator.Vary;
 /// <remarks>
 /// Do not pass raw secrets (Bearer tokens, cookies, API keys) to <see cref="AddValue"/>.
 /// Use <see cref="AddHashedValue"/> so the library hashes them before they enter keys or vary dictionaries.
+/// Prefer application names such as <c>app-tenant</c>. For both value methods, Output Cache stores
+/// contributions named <c>cache-domain</c>, <c>data-version</c>, <c>cache-policy</c> or starting with
+/// <c>co-id:</c> or <c>co-vary:</c> separately from built-in dimensions (case-insensitive matching).
 /// </remarks>
 public interface ICacheVaryBuilder
 {

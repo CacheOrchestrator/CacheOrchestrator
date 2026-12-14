@@ -1,5 +1,6 @@
 using CacheOrchestrator.Configuration;
 using CacheOrchestrator.Entity;
+using CacheOrchestrator.Identity;
 using CacheOrchestrator.OutputCache;
 using CacheOrchestrator.Vary;
 using Microsoft.AspNetCore.Http;
@@ -333,6 +334,41 @@ public class DomainOutputCachePolicyTests
         context.CacheVaryByRules.VaryByValues["data-version"].ToString().Should().Be($"{versionHash:x16}");
         context.CacheVaryByRules.VaryByValues.Should().ContainKey("cache-policy");
         context.CacheVaryByRules.CacheKeyPrefix.Should().Be("test-oc");
+    }
+
+    private sealed class CollidingVaryContributor : ICacheVaryContributor
+    {
+        public void Contribute(CacheVaryContext context, ICacheVaryBuilder builder)
+        {
+            builder.AddValue("cache-policy", "a|b");
+            builder.AddHashedValue(" CACHE-POLICY ", "secret");
+            builder.AddValue("co-vary:" + Convert.ToHexString(Encoding.UTF8.GetBytes("cache-policy")), "literal");
+            builder.AddValue("data-version", string.Empty);
+            builder.AddValue("co-id:q", "app-query");
+            builder.AddValue("app-tenant", "shop");
+        }
+    }
+
+    [Fact]
+    public async Task CacheRequestAsync_KeepsReservedNamesAndEscapedContributionsDistinct()
+    {
+        var policy = new DomainOutputCachePolicy("products");
+        var options = CreateEffectiveConfig(version: "v1");
+        DomainCachePolicyGeneration.Apply(options);
+        var (context, _) = CreateContext(customOptions: options, varyContributor: new CollidingVaryContributor());
+
+        await policy.CacheRequestAsync(context, TestContext.Current.CancellationToken);
+        CacheIdentityApplicator.ApplyToOutputCache(context,
+            new CacheIdentityMaterial([new KeyValuePair<string, string>("q", "contract-query")]));
+
+        var values = context.CacheVaryByRules.VaryByValues;
+        values["cache-policy"].Should().Be(options.OutputCachePolicyGeneration);
+        values["data-version"].Should().Be(options.VersionHex);
+        values["co-id:q"].Should().Be("contract-query");
+        values["app-tenant"].Should().Be("shop");
+        values.Where(pair => pair.Key.StartsWith("co-vary:", StringComparison.Ordinal))
+            .Select(pair => pair.Value).Should().BeEquivalentTo(
+                new[] { "a|b", "h:" + CacheVaryMaterializer.HashSegment("secret"), "literal", string.Empty, "app-query" });
     }
 
     [Fact]
@@ -708,7 +744,8 @@ public class DomainOutputCachePolicyTests
         TimeProvider? timeProvider = null,
         CacheOrchestratorHttpOptions? httpOptions = null,
         ICacheResponseContributor? contributor = null,
-        DomainHttpCacheOptions? customOptions = null)
+        DomainHttpCacheOptions? customOptions = null,
+        ICacheVaryContributor? varyContributor = null)
     {
         var http = new DefaultHttpContext();
         var responseFeature = new OnStartingResponseFeature();
@@ -738,6 +775,8 @@ public class DomainOutputCachePolicyTests
         var services = new ServiceCollection();
         services.AddSingleton(domainConfig);
         services.AddSingleton<CacheVaryMaterializer>();
+        if (varyContributor is not null)
+            services.AddSingleton(varyContributor);
         services.AddSingleton(typeof(ILogger<DomainOutputCachePolicy>), NullLogger<DomainOutputCachePolicy>.Instance);
         services.AddSingleton(timeProvider ?? TimeProvider.System);
         if (contributor is not null)

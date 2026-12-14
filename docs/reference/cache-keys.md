@@ -204,6 +204,8 @@ The library does **not** emit a single custom string of the form `{domain}:{vers
 | Auth user | `VaryByValues["auth-user"]` when authenticated traffic is cached and `VaryOutputCacheByUser` is true |
 | Endpoint cache identity | `VaryByValues["co-id:{name}"]` from `CacheIdentityMaterial` when a named contract or content-hash binding produced values. Url identity (default GET/HEAD, or `CacheIdentities.Url`) adds no `co-id:*` entries. |
 
+Custom `AddValue` and `AddHashedValue` contributions that match [reserved vary names](vary.md#reserved-vary-names) such as `cache-policy` get separate Output Cache dimensions.
+
 ### Tags (Output Cache)
 
 | Tag | When |

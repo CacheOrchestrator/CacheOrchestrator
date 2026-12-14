@@ -171,6 +171,70 @@ public class OutputCacheHttpLifecycleTests
             ? string.Join(",", v)
             : string.Empty;
 
+    private sealed class ReservedNameContributor(string name) : ICacheVaryContributor
+    {
+        public void Contribute(CacheVaryContext context, ICacheVaryBuilder builder) =>
+            builder.AddValue(name, context.HttpContext.Request.Headers["X-View"].ToString());
+    }
+
+    [Theory]
+    [InlineData("cache-policy")]
+    [InlineData("Cache-Policy")]
+    [InlineData("cache-domain")]
+    [InlineData("CACHE-DOMAIN")]
+    [InlineData("data-version")]
+    [InlineData("Data-Version")]
+    public async Task ReservedVaryName_PreservesBothApplicationAndBuiltInDimensions(string name)
+    {
+        var source = new ReloadableMemoryConfigurationSource(new Dictionary<string, string?>());
+        var config = BaseConfig("catalog");
+        foreach (var item in BaseConfig("other"))
+            config[item.Key] = item.Value;
+
+        int calls = 0;
+        var (client, app) = await StartAsync(config, a =>
+        {
+            a.MapGet("/reserved", () => $"response-{Interlocked.Increment(ref calls)}")
+                .CacheOutputWithDomain(http => http.Request.Headers["X-Domain"].ToString());
+        }, varyContributor: new ReservedNameContributor(name), overrides: source);
+        await using var host = app;
+        using var httpClient = client;
+
+        string domain = "catalog";
+        async Task AssertReadAsync(string view, string status, string expected)
+        {
+            var (response, diagnostic, body) = await GetAsync(client, "/reserved",
+                new() { ["X-Domain"] = domain, ["X-View"] = view });
+            using (response)
+            {
+                response.EnsureSuccessStatusCode();
+                diagnostic.Should().Contain(status);
+                body.Should().Be(expected);
+            }
+        }
+
+        await AssertReadAsync("a", "oc=miss", "response-1");
+        await AssertReadAsync("b", "oc=miss", "response-2");
+        await AssertReadAsync("a", "oc=hit", "response-1");
+
+        // Change just the built-in dimension. Anonymous requests have no Authorization material.
+        switch (name.ToLowerInvariant())
+        {
+            case "cache-policy":
+                source.Provider!.SetAndReload("Cache:Domains:catalog:AuthVaryIncludeAuthorizationHash", "false");
+                break;
+            case "cache-domain":
+                domain = "other";
+                break;
+            case "data-version":
+                source.Provider!.SetAndReload("Cache:Domains:catalog:Version", "v2");
+                break;
+        }
+
+        await AssertReadAsync("a", "oc=miss", "response-3");
+        await AssertReadAsync("a", "oc=hit", "response-3");
+    }
+
     [Theory]
     [InlineData("Cache-Control", "no-store")]
     [InlineData("Authorization", "Bearer test")]
