@@ -116,12 +116,14 @@ public class MetricsPanelCatalogTests
         Assert.Throws<ArgumentException>(() => MetricsPanelCatalog.BuildPromQl("request_rate", ["bad;drop"]));
     }
 
-    [Fact]
-    public void WindowCounter_UsesTheExpressionExercisedByPromtool()
+    [Theory]
+    [InlineData("5m")]
+    [InlineData("900s")]
+    public void WindowCounter_UsesTheExpressionExercisedByPromtool(string duration)
     {
         using var stream = typeof(MetricsPanelCatalogTests).Assembly.GetManifestResourceStream("WindowCounters.yml");
         using var reader = new StreamReader(stream!);
-        string expression = MetricsPanelCatalog.BuildWindowCountPromQl("domain", "events_total", "5m");
+        string expression = MetricsPanelCatalog.BuildWindowCountPromQl("domain", "events_total", duration);
         Assert.Contains($"expr: '{expression}'", reader.ReadToEnd());
     }
 }

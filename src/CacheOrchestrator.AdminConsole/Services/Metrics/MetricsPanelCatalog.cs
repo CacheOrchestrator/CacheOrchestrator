@@ -403,11 +403,11 @@ public static class MetricsPanelCatalog
         string baseline = $"{m} offset {rw}";
         string resets = $"resets({m}[{inclusive}])";
 
-        // Without a baseline, increase() loses the first observation. Add each
-        // pre-reset value to the final one. For a single drop ending below the
-        // peak, the exact pre-reset value is available even on a coarse grid.
+        // A chart step can skip the last scrape before a reset. Sample counter
+        // drops independently at 5s for short windows. Bound subquery work for
+        // long ranges to about 1,440 comparisons per series.
         long seconds = MetricsRange.ParseStepSeconds(rw);
-        string step = MetricsRange.StepForDuration(TimeSpan.FromSeconds(Math.Min(seconds, 31L * 86400)));
+        string step = $"{Math.Max(5, (seconds + 1439) / 1440)}s";
         string peak = $"((max_over_time({m}[{rw}]) > {last}) and ({resets} == 1))";
         string drops = $"sum_over_time(({m} offset {step} > {m})[{rw}:{step}])";
         string newSeries = $"(({last} + ({peak} or {drops})) unless {baseline})";
