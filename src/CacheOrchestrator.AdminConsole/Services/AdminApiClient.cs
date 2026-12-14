@@ -312,11 +312,11 @@ public sealed class AdminApiClient : IAdminApiClient
     {
         T? value = payload.Deserialize<T>(JsonOptions);
         if (request is not null && value is CacheInvalidationResult result && result.Succeeded)
-            ValidateInvalidation(payload, result, ExpectedScope(request));
+            ValidateInvalidation(payload, result, ExpectedTarget(request));
         return value;
     }
 
-    private static void ValidateInvalidation(JsonElement payload, CacheInvalidationResult result, string? scope)
+    private static void ValidateInvalidation(JsonElement payload, CacheInvalidationResult result, (string Scope, HashSet<string> Tags) target)
     {
         // Succeeded is computed by Core. Check the original field before trusting that projection.
         foreach (JsonProperty property in payload.EnumerateObject())
@@ -326,10 +326,15 @@ public sealed class AdminApiClient : IAdminApiClient
             {
                 throw new JsonException("Invalidation was not confirmed.");
             }
-            if (scope is not null && property.Name.Equals("scope", StringComparison.OrdinalIgnoreCase)
-                && result.Scope != scope)
+            if (property.Name.Equals("scope", StringComparison.OrdinalIgnoreCase) && result.Scope != target.Scope)
             {
                 throw new JsonException("Invalidation target does not match the request.");
+            }
+            // The description cannot distinguish two tags from one tag containing a comma.
+            if (property.Name.Equals("tags", StringComparison.OrdinalIgnoreCase)
+                && (property.Value.ValueKind != JsonValueKind.Array || !target.Tags.SetEquals(result.Tags)))
+            {
+                throw new JsonException("Invalidation tags do not match the request.");
             }
             if (!property.Name.Equals("parts", StringComparison.OrdinalIgnoreCase))
                 continue;
@@ -341,24 +346,31 @@ public sealed class AdminApiClient : IAdminApiClient
             {
                 if (result.Parts[index++] is not { Succeeded: true } child)
                     throw new JsonException("Incomplete invalidation part.");
-                ValidateInvalidation(part, child, null);
+                ValidateInvalidation(part, child, target);
             }
         }
     }
 
-    private static string? ExpectedScope(AdminInvalidateRequest request)
+    private static (string Scope, HashSet<string> Tags) ExpectedTarget(AdminInvalidateRequest request)
     {
         string domain = DomainName.Normalize(request.Domain);
         string kind = DomainName.NormalizeEntityKind(request.EntityKind);
-        return (request.Scope ?? "domain").Trim().ToLowerInvariant() switch
+        string id = DomainName.NormalizeResourceId(request.EntityId);
+        switch ((request.Scope ?? "domain").Trim().ToLowerInvariant())
         {
-            "domain" => domain,
-            "entitykind" => $"{domain}/{kind}",
-            "entity" => $"{domain}/{kind}/{DomainName.NormalizeResourceId(request.EntityId)}",
-            "tags" => string.Join(',', (request.Tags ?? []).Where(t => !string.IsNullOrWhiteSpace(t))
-                .Select(t => t.Trim()).Distinct(StringComparer.Ordinal)),
-            _ => null
-        };
+            case "domain" when domain.Length > 0:
+                return (domain, [CacheTags.Domain(domain)]);
+            case "entitykind" when domain.Length > 0 && kind.Length > 0:
+                return ($"{domain}/{kind}", [CacheTags.EntityKind(domain, kind)]);
+            case "entity" when domain.Length > 0 && kind.Length > 0 && id.Length > 0:
+                return ($"{domain}/{kind}/{id}", [CacheTags.Entity(domain, kind, id)]);
+            case "tags":
+                string[] tags = (request.Tags ?? []).Where(t => !string.IsNullOrWhiteSpace(t))
+                    .Select(t => t.Trim()).Distinct(StringComparer.Ordinal).ToArray();
+                return (string.Join(',', tags), new HashSet<string>(tags, StringComparer.Ordinal));
+            default:
+                throw new JsonException("Invalid invalidation target.");
+        }
     }
 
     private static HashSet<string> ReadEffectiveFields(string raw)

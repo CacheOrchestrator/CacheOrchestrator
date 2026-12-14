@@ -159,7 +159,7 @@ public class AdminApiClientTests
         string json = System.Text.Json.JsonSerializer.Serialize(new
         {
             localApplied = true,
-            result = new CacheInvalidationResult("catalog", [], true, localSuccess),
+            result = new CacheInvalidationResult("catalog", ["domain:catalog"], true, localSuccess),
             peerFailures = new[] { new { peerId = "b", error = "timeout" } }
         });
         RecordingHandler handler = new((_, _) => JsonResponse(json, HttpStatusCode.Conflict));
@@ -493,6 +493,42 @@ public class AdminApiClientTests
              "result":{"scope":"catalog","dataCacheSucceeded":true,"outputSucceeded":true,"succeeded":false}}
             """, HttpStatusCode.Conflict);
         var result = await client.InvalidateAsync(new() { Domain = "catalog", Scope = "domain" },
+            TestContext.Current.CancellationToken);
+        Assert.False(result.Results.Single(r => r.InstanceId == "a").Succeeded);
+        Assert.Equal("timeout", result.Results.Single(r => r.InstanceId == "b").Error);
+    }
+
+    [Theory]
+    [InlineData("domain", """{"scope":"catalog","tags":["domain:other"]}""", false)]
+    [InlineData("domain", """{"scope":"catalog","tags":["domain:catalog"]}""", true)]
+    [InlineData("domain", """{"scope":"catalog","tags":[]}""", false)]
+    [InlineData("domain", """{"parts":[{"scope":"other","dataCacheSucceeded":true,"outputSucceeded":true}]}""", false)]
+    [InlineData("domain", """{"parts":[{"tags":["domain:other"],"dataCacheSucceeded":true,"outputSucceeded":true}]}""", false)]
+    [InlineData("tags", """{"scope":"a,b","tags":["a,b"]}""", false)]
+    [InlineData("tags", """{"scope":"a,b","tags":["a"]}""", false)]
+    [InlineData("tags", """{"scope":"a,b","tags":["b","a"]}""", true)]
+    [InlineData("entity", """{"tags":["entity:catalog:product:Ab%2FC"]}""", true)]
+    [InlineData("entity", """{"tags":["entity:catalog:product:ab%2Fc"]}""", false)]
+    [InlineData("entityKind", """{"tags":["entitykind:catalog:product"]}""", true)]
+    [InlineData("entityKind", """{"tags":["entitykind:catalog:other"]}""", false)]
+    public async Task InvalidationReceipt_RequiresActualTarget(string scope, string fields, bool valid)
+    {
+        string payload = """{"dataCacheSucceeded":true,"outputSucceeded":true,"clusterPublish":{"peers":[]},""" + fields[1..];
+        var result = await SingleOrigin(Bus, payload).InvalidateAsync(new()
+        {
+            Domain = "Catalog", Scope = scope, EntityKind = "Product", EntityId = "Ab/C", Tags = ["a", " b ", "a"]
+        }, TestContext.Current.CancellationToken);
+        Assert.Equal(valid, result.Outcome == WriteOutcomes.Success);
+    }
+
+    [Fact]
+    public async Task InvalidationConflict_CommaWithinTagDoesNotConfirmTwoSeparateTags()
+    {
+        var client = SingleOrigin(Bus, """
+            {"localApplied":true,"peerFailures":[{"peerId":"b","error":"timeout"}],
+             "result":{"scope":"a,b","tags":["a","b"],"dataCacheSucceeded":true,"outputSucceeded":true}}
+            """, HttpStatusCode.Conflict);
+        var result = await client.InvalidateAsync(new() { Scope = "tags", Tags = ["a,b"] },
             TestContext.Current.CancellationToken);
         Assert.False(result.Results.Single(r => r.InstanceId == "a").Succeeded);
         Assert.Equal("timeout", result.Results.Single(r => r.InstanceId == "b").Error);
