@@ -16,6 +16,7 @@ public sealed class AdminFanOutService
     private readonly AdminConsoleOptions _options;
     private readonly TimeProvider _time;
     private readonly InstanceReachabilityCache _reachability;
+    private long _lastVersionTicks;
 
     public AdminFanOutService(
         IAdminApiClient client,
@@ -272,7 +273,9 @@ public sealed class AdminFanOutService
 
         AdminVersionRequest body = new()
         {
-            Version = request.Version,
+            Version = !plan.Distribute && string.IsNullOrWhiteSpace(request.Version)
+                ? NextFanOutVersion()
+                : request.Version,
             Distribute = plan.Distribute
         };
 
@@ -353,10 +356,30 @@ public sealed class AdminFanOutService
         }.WithWriteOutcome();
     }
 
-    /// <summary>
-    /// Maps Admin API outcomes to Console results. A 409 cluster-publish incomplete response
-    /// (origin applied, peers failed) expands into origin success + per-peer failure rows.
-    /// </summary>
+    private string NextFanOutVersion()
+    {
+        // The bus origin already generates a shared stamp. Direct fan-out needs one here.
+        long previous, next;
+        do
+        {
+            previous = Volatile.Read(ref _lastVersionTicks);
+            next = Math.Max(_time.GetUtcNow().UtcTicks, previous + 1);
+        }
+        while (Interlocked.CompareExchange(ref _lastVersionTicks, next, previous) != previous);
+
+        return $"rt-{next:x}";
+    }
+
+    private static string? InvalidationError(CacheInvalidationResult? result) => result switch
+    {
+        null => "Invalidation result missing.",
+        { IsSkipped: true } => "Invalidation skipped.",
+        { Succeeded: true } => null,
+        { DataCacheSucceeded: true } => "Output Cache invalidation failed.",
+        { OutputSucceeded: true } => "Data Cache invalidation failed.",
+        _ => "Data Cache and Output Cache invalidation failed."
+    };
+
     /// <summary>Expands Admin API outcomes (including bus peer failures) into Console result rows.</summary>
     public static IReadOnlyList<InstanceCallResultDto> ExpandWriteResults<T>(
         IEnumerable<InstanceCallOutcome<T>> outcomes)
@@ -364,14 +387,19 @@ public sealed class AdminFanOutService
         List<InstanceCallResultDto> results = [];
         foreach (InstanceCallOutcome<T> o in outcomes)
         {
-            if (o.LocalApplied && o.PeerFailures.Count > 0)
+            // A reachable origin may have failed to evict one or both cache layers.
+            bool peerFailure = o.LocalApplied && o.PeerFailures.Count > 0;
+            string? localError = (o.Succeeded || peerFailure) && typeof(T) == typeof(CacheInvalidationResult)
+                ? InvalidationError(o.Value as CacheInvalidationResult)
+                : null;
+            if (peerFailure || localError is not null)
             {
                 results.Add(new InstanceCallResultDto
                 {
                     InstanceId = o.InstanceId,
-                    Succeeded = true,
+                    Succeeded = localError is null,
                     StatusCode = o.StatusCode,
-                    Error = "Applied locally; peer publish incomplete.",
+                    Error = localError ?? "Applied locally; peer publish incomplete.",
                     LatencyMs = o.LatencyMs,
                 });
 

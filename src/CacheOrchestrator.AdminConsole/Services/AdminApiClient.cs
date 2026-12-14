@@ -148,11 +148,11 @@ public sealed class AdminApiClient : IAdminApiClient
         try
         {
             using HttpResponseMessage response = await client
-                .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+                .SendAsync(request, HttpCompletionOption.ResponseContentRead, cancellationToken)
                 .ConfigureAwait(false);
 
-            sw.Stop();
             string raw = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            sw.Stop();
             if (!response.IsSuccessStatusCode)
             {
                 if ((int)response.StatusCode == StatusCodes.Status409Conflict
@@ -171,6 +171,7 @@ public sealed class AdminApiClient : IAdminApiClient
                             : incomplete.Error.Trim(),
                         LatencyMs = sw.Elapsed.TotalMilliseconds,
                         LocalApplied = true,
+                        Value = incomplete.Result is TResponse local ? local : default,
                         PeerFailures = incomplete.PeerFailures
                             .Where(p => !string.IsNullOrWhiteSpace(p.PeerId))
                             .ToArray(),
@@ -224,7 +225,7 @@ public sealed class AdminApiClient : IAdminApiClient
             sw.Stop();
             return Fail<TResponse>(instance.Id, null, "Request timed out.", sw.Elapsed.TotalMilliseconds);
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
+        catch (Exception ex) when (ex is HttpRequestException or JsonException)
         {
             sw.Stop();
             return Fail<TResponse>(instance.Id, null, ex.Message, sw.Elapsed.TotalMilliseconds);

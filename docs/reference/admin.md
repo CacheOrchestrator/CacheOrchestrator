@@ -153,6 +153,10 @@ With **`distribute: true`**, Admin API applies the change on the origin first, t
 
 Admin Console App write APIs return **200** only when every contacted instance succeeded; otherwise **409** with `outcome` (`partialFailure` / `failed`), `failedInstanceIds`, and `warning`. Operations UI confirms before Run when probes show down instances, and shows a critical alert on incomplete writes.
 
+The Console checks the local invalidation result even when the instance returns HTTP 200. A failed Data Cache or Output Cache eviction, a skipped operation or a missing result cannot confirm success. A reachable instance can report an eviction failure and still receive the next request.
+
+An empty **Bump version** field generates one stamp for the entire operation. The Console generates it in fan-out mode and the origin generates it in bus-distribute mode. After a partial fan-out, copy `data.effective.version` from the result into the Version field to retry the same stamp.
+
 Never combine full Admin Console App fan-out **and** `distribute:true` for the same action — the Admin Console App chooses one path automatically.
 
 Receive path for peers: `MapCacheOrchestratorHttpBus()` (not gated on `Admin:Enabled`).
@@ -357,7 +361,7 @@ Section: `AdminConsole` → `AdminConsoleOptions`.
 | Key | Description |
 |-----|-------------|
 | `ApiKey` | Sent as `X-CacheOrchestrator-Admin-Key` to every instance (**must match** each app’s `Cache:Admin:ApiKey`) |
-| `RequestTimeoutMs` | Per-call timeout (1–120000) |
+| `RequestTimeoutMs` | Per-instance HTTP timeout in milliseconds (1–120000), including response headers and body. Reported latency includes the body transfer. |
 | `Parallelism` | Max concurrent fan-out (1–64) |
 | `DownReprobeSeconds` | After an instance is Down, skip HTTP to it for this many seconds (5–300, default 15), then re-probe |
 | `AdminApiPathPrefix` | Path on each instance (must match `RoutePrefix`) |

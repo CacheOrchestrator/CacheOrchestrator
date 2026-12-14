@@ -59,10 +59,10 @@ public sealed class InstanceCallOutcome<T>
     /// <summary>Configured instance id.</summary>
     public required string InstanceId { get; init; }
 
-    /// <summary>Whether the call succeeded and produced a value.</summary>
+    /// <summary>Transport and decoding outcome. The invalidation payload reports eviction success separately.</summary>
     public bool Succeeded { get; init; }
 
-    /// <summary>Deserialized payload when succeeded.</summary>
+    /// <summary>Deserialized payload, including the local invalidation result on a cluster publish conflict.</summary>
     public T? Value { get; init; }
 
     /// <summary>HTTP status when a response was received.</summary>

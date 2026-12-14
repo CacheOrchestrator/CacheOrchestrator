@@ -98,6 +98,51 @@ public class AdminFanOutServiceTests
     }
 
     [Fact]
+    public async Task InvalidateAsync_LocalFailureIsVisibleAndDoesNotMarkTheInstanceDown()
+    {
+        FakeAdminApiClient client = new();
+        client.Invalidations["b"] = new("catalog", [], true, false);
+        AdminFanOutService sut = CreateSut(client,
+            new AdminInstanceOptions { Id = "a", Url = "http://a" },
+            new AdminInstanceOptions { Id = "b", Url = "http://b" });
+        AdminConsoleInvalidateRequest request = new() { Domain = "catalog" };
+
+        var partial = await sut.InvalidateAsync(request, TestContext.Current.CancellationToken);
+
+        partial.Outcome.Should().Be(WriteOutcomes.PartialFailure);
+        partial.FailedInstanceIds.Should().Equal("b");
+        partial.Results.Single(r => r.InstanceId == "b").Error.Should().Contain("Output Cache");
+        client.Invalidations.Clear();
+        var retry = await sut.InvalidateAsync(request, TestContext.Current.CancellationToken);
+        retry.Outcome.Should().Be(WriteOutcomes.Success);
+        client.InvalidateCalls.Count(id => id == "b").Should().Be(2);
+    }
+
+    [Theory]
+    [InlineData("data", "Data Cache")]
+    [InlineData("both", "Data Cache and Output Cache")]
+    [InlineData("skipped", "skipped")]
+    [InlineData("missing", "missing")]
+    public async Task InvalidateAsync_RequiresConfirmedLocalSuccess(string scenario, string expected)
+    {
+        FakeAdminApiClient client = new();
+        client.Invalidations["a"] = scenario switch
+        {
+            "data" => new("catalog", [], false, true),
+            "both" => new("catalog", [], false, false),
+            "skipped" => CacheInvalidationResult.Skipped("nothing to evict"),
+            _ => null
+        };
+        AdminFanOutService sut = CreateSut(client, new AdminInstanceOptions { Id = "a", Url = "http://a" });
+
+        var result = await sut.InvalidateAsync(new() { Domain = "catalog" }, TestContext.Current.CancellationToken);
+
+        result.Outcome.Should().Be(WriteOutcomes.Failed);
+        result.FailedInstanceIds.Should().Equal("a");
+        result.Results.Single().Error.Should().Contain(expected);
+    }
+
+    [Fact]
     public void ExpandWriteResults_ClusterPublishIncomplete_MarksOriginAppliedAndPeersFailed()
     {
         InstanceCallOutcome<object?> origin = new()
@@ -264,6 +309,42 @@ public class AdminFanOutServiceTests
         result.Results.Should().OnlyContain(r => r.Succeeded);
         result.Data.Should().NotBeNull();
         result.Data.Select(d => d.Name).Should().BeEquivalentTo(["catalog", "maps"]);
+    }
+
+    [Fact]
+    public async Task SetVersionAsync_AutomaticVersionIsSharedAcrossTargetsAndUniquePerOperation()
+    {
+        FakeAdminApiClient client = new();
+        TestMutableTimeProvider time = new(DateTimeOffset.Parse("2026-01-01T00:00:00Z"));
+        AdminFanOutService sut = CreateSut(client, time, 15,
+            new AdminInstanceOptions { Id = "a", Url = "http://a" },
+            new AdminInstanceOptions { Id = "b", Url = "http://b" });
+
+        await sut.SetVersionAsync("catalog", new(), TestContext.Current.CancellationToken);
+        await sut.SetVersionAsync("catalog", new() { Version = "  " }, TestContext.Current.CancellationToken);
+
+        string first = $"rt-{time.GetUtcNow().UtcTicks:x}";
+        client.Versions.Should().HaveCount(4);
+        client.Versions.Take(2).Should().Equal(first, first);
+        client.Versions[2].Should().StartWith("rt-").And.NotBe(first);
+        client.Versions[3].Should().Be(client.Versions[2]);
+    }
+
+    [Fact]
+    public async Task SetVersionAsync_PartialFanOutReturnsStampForExplicitRetry()
+    {
+        FakeAdminApiClient client = new();
+        client.FailHealth.Add("b");
+        AdminFanOutService sut = CreateSut(client,
+            new AdminInstanceOptions { Id = "a", Url = "http://a" },
+            new AdminInstanceOptions { Id = "b", Url = "http://b" });
+        await sut.GetInstancesAsync(TestContext.Current.CancellationToken);
+
+        var partial = await sut.SetVersionAsync("catalog", new(), TestContext.Current.CancellationToken);
+
+        partial.Outcome.Should().Be(WriteOutcomes.PartialFailure);
+        var applied = Assert.IsType<AdminDomainMutationResultDto>(partial.Data);
+        applied.Effective.Version.Should().StartWith("rt-").And.Be(client.Versions.Single());
     }
 
     [Fact]
@@ -437,8 +518,10 @@ public class AdminFanOutServiceTests
         catalog.Settings.Should().BeEmpty();
     }
 
-    [Fact]
-    public async Task SetVersionAsync_WhenBusAvailable_UsesSingleOriginDistribute()
+    [Theory]
+    [InlineData("v9")]
+    [InlineData(null)]
+    public async Task SetVersionAsync_WhenBusAvailable_UsesSingleOriginDistribute(string? version)
     {
         FakeAdminApiClient client = new();
         client.ClusterInfo["a"] = new AdminApiClusterInfoDto
@@ -454,13 +537,14 @@ public class AdminFanOutServiceTests
 
         FanOutResultDto<object?> result = await sut.SetVersionAsync(
             "catalog",
-            new AdminConsoleVersionRequest { Version = "v9" },
+            new AdminConsoleVersionRequest { Version = version },
             TestContext.Current.CancellationToken);
 
         result.DistributionMode.Should().Be(DistributionModes.BusDistribute);
         result.Distribute.Should().BeTrue();
         client.VersionCalls.Should().Equal("a:catalog");
         client.LastVersionBody!.Distribute.Should().BeTrue();
+        client.LastVersionBody.Version.Should().Be(version);
     }
 
     private static AdminFanOutService CreateSut(params AdminInstanceOptions[] instances) =>
@@ -494,6 +578,8 @@ public class AdminFanOutServiceTests
         public HashSet<string> FailCatalog { get; } = new(StringComparer.Ordinal);
         public Dictionary<string, int> HealthCallCountById { get; } = new(StringComparer.Ordinal);
         public List<string> InvalidateCalls { get; } = [];
+        public Dictionary<string, CacheInvalidationResult?> Invalidations { get; } = [];
+        public List<string?> Versions { get; } = [];
         public List<string> VersionCalls { get; } = [];
         public List<string> SettingsCalls { get; } = [];
         public Dictionary<string, AdminApiClusterInfoDto> ClusterInfo { get; } = new(StringComparer.Ordinal);
@@ -542,7 +628,9 @@ public class AdminFanOutServiceTests
                 return Task.FromResult(Fail<CacheInvalidationResult>(instance.Id, "down"));
             InvalidateCalls.Add(instance.Id);
             LastInvalidateBody = body;
-            return Task.FromResult(Ok(instance.Id, CacheInvalidationResult.Skipped("test")));
+            if (!Invalidations.TryGetValue(instance.Id, out CacheInvalidationResult? result))
+                result = new("catalog", [], true, true);
+            return Task.FromResult(Ok<CacheInvalidationResult>(instance.Id, result!));
         }
 
         public Task<InstanceCallOutcome<AdminDomainMutationResultDto>> SetVersionAsync(
@@ -552,6 +640,7 @@ public class AdminFanOutServiceTests
             CancellationToken cancellationToken = default)
         {
             VersionCalls.Add(instance.Id + ":" + domain);
+            Versions.Add(body.Version);
             LastVersionBody = body;
             return Task.FromResult(Ok(instance.Id, new AdminDomainMutationResultDto
             {

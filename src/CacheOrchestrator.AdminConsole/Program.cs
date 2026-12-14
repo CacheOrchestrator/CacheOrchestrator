@@ -29,7 +29,7 @@ builder.Services.AddHttpClient(AdminApiClient.HttpClientName)
     .ConfigureHttpClient((sp, client) =>
     {
         AdminConsoleOptions opts = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<AdminConsoleOptions>>().Value;
-        client.Timeout = TimeSpan.FromMilliseconds(Math.Max(500, opts.RequestTimeoutMs));
+        client.Timeout = TimeSpan.FromMilliseconds(opts.RequestTimeoutMs);
     });
 
 builder.Services.AddHttpClient(PrometheusMetricsQueryClient.HttpClientName)

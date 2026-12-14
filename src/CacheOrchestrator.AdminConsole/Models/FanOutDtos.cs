@@ -1,3 +1,6 @@
+using CacheOrchestrator.Invalidation;
+using System.Text.Json.Serialization;
+
 namespace CacheOrchestrator.AdminConsole.Models;
 
 /// <summary>How a write operation was delivered to instances.</summary>
@@ -186,6 +189,10 @@ public sealed class AdminApiClusterPublishIncompleteDto
 
     /// <summary>True when the origin already applied the mutation locally.</summary>
     public bool LocalApplied { get; set; }
+
+    // The origin can report failed local evictions alongside failed peer delivery.
+    [JsonInclude]
+    internal CacheInvalidationResult? Result { get; set; }
 
     /// <summary>Peers that did not apply.</summary>
     public List<AdminApiPeerFailureDto>? PeerFailures { get; set; }

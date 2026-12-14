@@ -93,6 +93,41 @@ public class AdminApiClientTests
     }
 
     [Fact]
+    public async Task InvalidateAsync_ConflictWithoutLocalResultCannotConfirmSuccess()
+    {
+        RecordingHandler handler = new((_, _) => JsonResponse(
+            """{"localApplied":true,"peerFailures":[{"peerId":"b","error":"timeout"}]}""",
+            HttpStatusCode.Conflict));
+        var outcome = await CreateSut(handler, "k").InvalidateAsync(
+            new() { Id = "a", Url = "http://a" }, new() { Domain = "catalog" },
+            TestContext.Current.CancellationToken);
+
+        var rows = AdminFanOutService.ExpandWriteResults([outcome]);
+        rows.Should().HaveCount(2).And.OnlyContain(r => !r.Succeeded);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task InvalidateAsync_ConflictPreservesLocalResultAndPeerFailure(bool localSuccess)
+    {
+        string json = System.Text.Json.JsonSerializer.Serialize(new
+        {
+            localApplied = true,
+            result = new CacheInvalidationResult("catalog", [], true, localSuccess),
+            peerFailures = new[] { new { peerId = "b", error = "timeout" } }
+        });
+        RecordingHandler handler = new((_, _) => JsonResponse(json, HttpStatusCode.Conflict));
+        var outcome = await CreateSut(handler, "k").InvalidateAsync(
+            new() { Id = "a", Url = "http://a" }, new() { Domain = "catalog" },
+            TestContext.Current.CancellationToken);
+
+        var rows = AdminFanOutService.ExpandWriteResults([outcome]);
+        rows.Single(r => r.InstanceId == "a").Succeeded.Should().Be(localSuccess);
+        rows.Single(r => r.InstanceId == "b").Succeeded.Should().BeFalse();
+    }
+
+    [Fact]
     public async Task GetHealthAsync_JsonErrorProperty_IsReturned()
     {
         RecordingHandler handler = new((_, _) => JsonResponse(
@@ -174,13 +209,85 @@ public class AdminApiClientTests
         await act.Should().ThrowAsync<ArgumentException>().WithParameterName("instance");
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task GetDomainsAsync_TimeoutCoversHeadersAndBody(bool delayHeaders)
+    {
+        AdminApiClient sut = CreateSut(new DelayedHandler(delayHeaders), "k", timeoutMs: 100);
+        var outcome = await sut.GetDomainsAsync(
+            new() { Id = "a", Url = "http://a" }, TestContext.Current.CancellationToken);
+
+        outcome.Succeeded.Should().BeFalse();
+        outcome.Error.Should().Be("Request timed out.");
+    }
+
+    [Fact]
+    public async Task GetDomainsAsync_LatencyIncludesSuccessfulBodyRead()
+    {
+        AdminApiClient sut = CreateSut(new DelayedHandler(false, 60), "k");
+        var outcome = await sut.GetDomainsAsync(
+            new() { Id = "a", Url = "http://a" }, TestContext.Current.CancellationToken);
+
+        outcome.Succeeded.Should().BeTrue();
+        outcome.LatencyMs.Should().BeGreaterThan(30);
+    }
+
+    [Fact]
+    public async Task GetDomainsAsync_CallerCancellationDuringBodyReadPropagates()
+    {
+        using var caller = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        DelayedHandler handler = new(false);
+        AdminApiClient sut = CreateSut(handler, "k");
+        var pending = sut.GetDomainsAsync(new() { Id = "a", Url = "http://a" }, caller.Token);
+        await handler.BodyStarted.Task.WaitAsync(TimeSpan.FromSeconds(5), caller.Token);
+        await caller.CancelAsync();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => pending);
+    }
+
+    private sealed class DelayedHandler(bool delayHeaders, int delayMs = 1000) : HttpMessageHandler
+    {
+        public TaskCompletionSource BodyStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            if (delayHeaders)
+                await Task.Delay(delayMs, cancellationToken);
+            return new HttpResponseMessage(HttpStatusCode.OK) { Content = new DelayedContent(BodyStarted, delayMs) };
+        }
+    }
+
+    private sealed class DelayedContent(TaskCompletionSource started, int delayMs) : HttpContent
+    {
+        protected override Task SerializeToStreamAsync(Stream stream, TransportContext? context) =>
+            SerializeToStreamAsync(stream, context, CancellationToken.None);
+
+        protected override async Task SerializeToStreamAsync(
+            Stream stream, TransportContext? context, CancellationToken cancellationToken)
+        {
+            started.TrySetResult();
+            await Task.Delay(delayMs, cancellationToken);
+            await stream.WriteAsync("[]"u8.ToArray(), cancellationToken);
+        }
+
+        protected override bool TryComputeLength(out long length)
+        {
+            length = 2;
+            return true;
+        }
+    }
+
     private static AdminApiClient CreateSut(
         HttpMessageHandler handler,
         string apiKey,
-        string adminApiPathPrefix = "/cache-admin/local")
+        string adminApiPathPrefix = "/cache-admin/local",
+        int timeoutMs = 5000)
     {
         ServiceCollection services = new();
         services.AddHttpClient(AdminApiClient.HttpClientName)
+            .ConfigureHttpClient(client => client.Timeout = TimeSpan.FromMilliseconds(timeoutMs))
             .ConfigurePrimaryHttpMessageHandler(() => handler);
         ServiceProvider sp = services.BuildServiceProvider();
 
@@ -188,7 +295,7 @@ public class AdminApiClientTests
         {
             ApiKey = apiKey,
             AdminApiPathPrefix = adminApiPathPrefix,
-            RequestTimeoutMs = 5000,
+            RequestTimeoutMs = timeoutMs,
         };
 
         return new AdminApiClient(
