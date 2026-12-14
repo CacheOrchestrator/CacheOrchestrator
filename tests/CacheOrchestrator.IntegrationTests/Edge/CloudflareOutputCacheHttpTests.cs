@@ -415,11 +415,15 @@ public class CloudflareOutputCacheHttpTests
     }
 
     private static WebApplication BuildCatalogApp(bool strict = false, bool authenticated = false,
-        Action<ConfigurationManager>? configure = null, IEdgeInvalidationQueue? queue = null, ICacheIdentityContract? contract = null, bool revision = false)
+        Action<ConfigurationManager>? configure = null, IEdgeInvalidationQueue? queue = null, ICacheIdentityContract? contract = null, bool revision = false,
+        bool kestrel = false)
     {
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
         builder.Logging.ClearProviders();
-        builder.WebHost.UseTestServer();
+        if (kestrel)
+            builder.WebHost.UseUrls("http://127.0.0.1:0");
+        else
+            builder.WebHost.UseTestServer();
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Cache:Namespace"] = "edge-test",
@@ -1173,5 +1177,55 @@ public class CloudflareOutputCacheHttpTests
         using var response = await client.GetAsync("/selector", token);
         Assert.True(response.Headers.CacheControl!.NoStore);
         Assert.Equal("no-store", response.Headers.GetValues("Cloudflare-CDN-Cache-Control").Single());
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task TemplateHeader_SeparatesAbsentAndEmptyOnKestrel(bool output, bool configured)
+    {
+        await using var app = BuildCatalogApp(kestrel: true, configure: config =>
+        {
+            config["Cache:Domains:catalog:OutputCache:Enabled"] = output.ToString();
+            if (configured)
+                config["Cache:Domains:catalog:VaryByHeaders:0"] = "X-View";
+        });
+        int calls = 0, fills = 0;
+        app.MapGet("/view/{order}", (HttpContext http, IDomainDataCache cache) =>
+        {
+            calls++;
+            http.Response.OnStarting(() =>
+            {
+                http.Response.Headers.Vary = "Accept, Accept-Encoding, X-View";
+                return Task.CompletedTask;
+            });
+            return cache.GetOrSetAsync(http, _ =>
+            {
+                fills++;
+                return Task.FromResult("value=" + (http.Request.Headers["X-View"].FirstOrDefault() ?? "absent"));
+            }, http.RequestAborted);
+        }).CacheOutputWithDomainTemplate("catalog{header:X-View}");
+
+        var token = TestContext.Current.CancellationToken;
+        await app.StartAsync(token);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        foreach (bool reverse in new[] { false, true })
+        {
+            string?[] values = reverse ? ["", null, "-"] : [null, "", "-"];
+            foreach (string? value in values.Concat(values))
+            {
+                using var request = new HttpRequestMessage(HttpMethod.Get, "/view/" + reverse);
+                if (value is not null)
+                    Assert.True(request.Headers.TryAddWithoutValidation("X-View", value));
+                using var response = await client.SendAsync(request, token);
+                Assert.Equal("value=" + (value ?? "absent"), await response.Content.ReadAsStringAsync(token));
+                Assert.True(response.Headers.CacheControl!.Public);
+                Assert.Contains("X-View", response.Headers.Vary);
+            }
+        }
+        Assert.Equal(6, fills);
+        Assert.Equal(output ? 6 : 12, calls);
     }
 }

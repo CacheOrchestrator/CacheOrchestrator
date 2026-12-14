@@ -13,7 +13,7 @@ Upgrade readers and invalidators together. Data Cache uses the new `co31:` prefi
 
 Budget for higher factory and database load while the new generation warms. URL-shaped data keys now include `PathBase`, even with public-address variation disabled. Check both the root URL and each mount. Before routing requests back to an older generation, invalidate its affected domains or use a fresh namespace and purge old Edge copies.
 
-Header tokens in domain templates now separate raw selector values in both server caches and add non-sensitive names to response `Vary`. Unbound methods on those templates use `no-store`. Sensitive selectors and templates with response variation disabled use `no-store`. Header-selected domains disable shared Edge reuse. An unresolved template keeps `no-store` through response startup.
+Header tokens in domain templates now separate raw selector values in both server caches and add non-sensitive names to response `Vary`. Output Cache distinguishes a missing selector from a present empty value. Drain older hosts and purge public variants that may have been stored under the earlier policy. Unbound methods on those templates use `no-store`. Sensitive selectors and templates with response variation disabled use `no-store`. Header-selected domains disable shared Edge reuse. An unresolved template keeps `no-store` through response startup.
 
 Check that each HttpBus origin receives JSON acknowledgements from the configured apply endpoint. A success status with an empty body or a fallback page now reports incomplete delivery. If Console cannot verify membership or distribution, check the per-target results and effective version before retrying.
 

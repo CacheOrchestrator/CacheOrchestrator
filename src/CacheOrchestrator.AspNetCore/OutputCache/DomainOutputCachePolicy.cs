@@ -375,6 +375,13 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
             {
                 string headerName = vary.HeaderNames[i];
                 StringValues values = http.Request.Headers[headerName];
+                // Native OC treats missing and empty as the same value. Mark both
+                // states so neither can reuse an ambiguous entry from an older host.
+                if (values.Count == 0 || (values.Count == 1 && string.IsNullOrEmpty(values[0])))
+                {
+                    context.CacheVaryByRules.VaryByValues["co-vary:presence:" + headerName.ToUpperInvariant()] =
+                        values.Count == 0 ? "absent" : "empty";
+                }
                 if (values.Count > 1)
                     currentHeaders = ApplyRepeatedHeaderVary(context, currentHeaders, headerName, values);
                 else if (!currentHeaders.Contains(headerName))
