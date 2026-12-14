@@ -5,6 +5,8 @@ This directory contains the release checks shared by local development and [CI](
 | File or directory | Purpose |
 |---|---|
 | [verify-release.ps1](verify-release.ps1) | Check inventories, build, run unit and integration tests, pack libraries, validate package assets and test NuGet consumers. |
+| [api-compatibility.ps1](api-compatibility.ps1) | Select the previous stable release on NuGet.org and restore its packages for [API comparison](../docs/contributor/releasing.md#nuget-package-validation-pack-time). |
+| [test-api-compatibility.ps1](test-api-compatibility.ps1) | Run offline checks for baseline selection, including maintenance branches, prereleases and missing versions. |
 | [verify-docs.ps1](verify-docs.ps1) | Check tracked Markdown files for local links, heading anchors and valid JSON/JSONC examples. External URLs are not fetched. Stage new documents before running it. |
 | [smoke-admin.ps1](smoke-admin.ps1) | Exercise the Admin Console Docker image behind an authenticated proxy with healthy and unavailable origins; retain configuration and container logs. |
 | [ReleaseProjects.props](ReleaseProjects.props) | Shared inventory of publishable libraries, used by the build, package checks and consumer project. |
@@ -28,7 +30,7 @@ Run the commands from the repository root in PowerShell 7. Source builds use the
 | `Inventory` | Check package/API inventories and discover test projects. |
 | `Build` | Build the solution in Release configuration. |
 | `Tests` | Run every declared test framework with TRX and coverage; requires a matching Release build. Empty, skipped or failed runs and missing coverage fail validation. |
-| `Pack` | Pack every library and check package assets, versions and analyzer placement; requires a matching Release build and an empty package output directory. |
+| `Pack` | Validate public API compatibility, assets, versions and analyzer placement. Requires a matching Release build and an empty package output directory. Minor and patch candidates also need NuGet.org access and the previous stable release tag. |
 | `Consumers` | Validate existing packages, then restore, build and run isolated consumers under SDK 8 and SDK 10. |
 | `All` (default) | Run Build, Tests, Pack and Consumers in order. |
 

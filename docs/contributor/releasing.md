@@ -104,15 +104,17 @@ dotnet pack src/CacheOrchestrator.Core/CacheOrchestrator.Core.csproj \
   -c Release --no-build -o ./nupkg
 ```
 
-The repository does not set `PackageValidationBaselineVersion`, so this gate does **not** compare packages against nuget.org by default. To compare a release against a chosen baseline version:
+The shared [release script](../../eng/verify-release.ps1) also compares minor and patch releases against published packages. Both the build and publish workflows run this check in the Pack phase, before any upload. To run it locally after a Release build:
 
-```bash
-dotnet pack src/CacheOrchestrator.Core/CacheOrchestrator.Core.csproj \
-  -c Release --no-build -o ./nupkg \
-  -p:PackageValidationBaselineVersion=3.0.0
+```powershell
+./eng/verify-release.ps1 -Phase Pack -Artifacts _local/api-check
 ```
 
-Use the latest applicable stable version from the same major line. Baseline validation may restore that package from configured NuGet sources and therefore requires network access when it is not already cached. Intentional major-version breaks belong in the public API baseline and release notes, not in blanket package-validation suppressions.
+The script uses the MinVer package version, including for release candidates. It selects the highest listed stable version of `CacheOrchestrator` on NuGet.org below the candidate in the same major line. This excludes the candidate itself on retries and later versions on maintenance branches. A new major version (`X.0.0`) starts a fresh baseline.
+
+The matching Git tag provides the previous package inventory. Each existing library must pass SDK ApiCompat against its published package, including parameter names. New libraries still undergo framework and asset checks. A removed package, missing release tag, unavailable baseline or incompatible API fails validation. See `api-restore.log` and the individual `pack-*.log` files in the artifacts directory. Reference packages stay under `api-baseline/`, outside the publish directory.
+
+Use the shared script for this check. Plain `dotnet pack` only runs the project-level checks shown above. API comparison covers signatures, while application tests cover runtime behavior.
 
 ### Packaged analyzer consumer smoke
 

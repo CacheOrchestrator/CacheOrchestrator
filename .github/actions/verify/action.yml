@@ -22,9 +22,11 @@ runs:
     - name: Admin Console navigation and instance statistics
       shell: bash
       run: node --experimental-vm-modules --test tests/CacheOrchestrator.AdminConsole.UnitTests/navigation.test.mjs
-    - name: Pack every library and validate assets
+    - name: Pack libraries and validate assets and public API compatibility
       shell: pwsh
-      run: ./eng/verify-release.ps1 -Phase Pack
+      run: |
+        ./eng/test-api-compatibility.ps1
+        ./eng/verify-release.ps1 -Phase Pack
     - name: Test actual NuGet consumers and analyzer
       shell: pwsh
       run: ./eng/verify-release.ps1 -Phase Consumers

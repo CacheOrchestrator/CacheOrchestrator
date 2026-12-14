@@ -10,6 +10,7 @@ param(
 $ErrorActionPreference = 'Stop'
 $PSNativeCommandUseErrorActionPreference = $false
 Set-StrictMode -Version Latest
+. "$PSScriptRoot/api-compatibility.ps1"
 $repo = Split-Path $PSScriptRoot -Parent
 if (-not [IO.Path]::IsPathRooted($Artifacts)) { $Artifacts = Join-Path $repo $Artifacts }
 $Artifacts = [IO.Path]::GetFullPath($Artifacts)
@@ -75,8 +76,32 @@ try {
         New-Item -ItemType Directory -Force $packageDirectory | Out-Null
         # Never silently mix artifacts from different commits/versions.
         if (Get-ChildItem $packageDirectory -File) { throw "Package directory must be empty: $packageDirectory" }
+        Invoke-DotNet "$Artifacts/minver.log" @('msbuild', 'src/CacheOrchestrator/CacheOrchestrator.csproj',
+            '-nologo', '-t:MinVer', '-p:Configuration=Release', '-getProperty:PackageVersion')
+        $candidate = (Get-Content "$Artifacts/minver.log" -Raw).Trim()
+        $baselineVersion = Get-PublishedApiBaseline $candidate
+        $baselines = @{}
+        if ($baselineVersion) {
+            $previous = @(Get-ApiBaselinePackages $baselineVersion $packages)
+            $baselines = Restore-ApiBaseline $baselineVersion $previous $Artifacts
+            Write-Output "Checking $candidate against $($baselines.Count) published packages from $baselineVersion."
+        } else {
+            Write-Output "Major release $candidate starts a new public API baseline."
+        }
         foreach ($name in $packages) {
-            Invoke-DotNet "$Artifacts/pack-$name.log" @('pack', "src/$name/$name.csproj", '-c', 'Release', '--no-build', '-o', $packageDirectory)
+            $pack = @('pack', "src/$name/$name.csproj", '-c', 'Release', '--no-build', '-o', $packageDirectory)
+            if ($baselines.ContainsKey($name)) {
+                # The SDK normally shares its incremental validation marker with plain dotnet pack.
+                $marker = "$Artifacts/api-baseline/$name-$([guid]::NewGuid()).checked"
+                $pack += @("-p:PackageValidationBaselinePath=$($baselines[$name])",
+                    '-p:ApiCompatEnableRuleCannotChangeParameterName=true', "-p:_ApiCompatValidatePackageSemaphoreFile=$marker")
+            } elseif ($baselineVersion) {
+                Write-Output "New package $name has no baseline in $baselineVersion."
+            }
+            Invoke-DotNet "$Artifacts/pack-$name.log" $pack
+            if ($baselines.ContainsKey($name) -and -not (Test-Path -LiteralPath $marker)) {
+                throw "Package validation did not run for $name."
+            }
         }
     }
     if ($Phase -in 'Pack', 'Consumers', 'All') {
@@ -115,6 +140,9 @@ try {
                 }
             }
             finally { $zip.Dispose() }
+        }
+        if ($Phase -ne 'Consumers' -and $candidate -ne $version) {
+            throw "Packed version $version differs from API validation candidate $candidate."
         }
         Write-Output "Validated $($packages.Count) packages and symbol packages at $version."
         $version | Set-Content "$Artifacts/package-version.txt"
