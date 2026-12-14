@@ -1,0 +1,29 @@
+# Run with promtool test rules WindowCounters.yml
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'events_total{domain="reset"}'
+        values: '100 110 0 1 4 7'
+      - series: 'events_total{domain="new"}'
+        values: '_ _ _ _ _ 5'
+      - series: 'events_total{domain="gone"}'
+        values: '4 8 10 stale _ _'
+      - series: 'events_total{domain="shared",instance_id="a"}'
+        values: '100 110 0 1 4 7'
+      - series: 'events_total{domain="shared",instance_id="b"}'
+        values: '4 8 10 10 10 10'
+      - series: 'events_total{domain="shared",instance_id="c"}'
+        values: '_ _ _ _ _ 5'
+    promql_expr_test:
+      - expr: 'sum by (domain) ((round(increase(events_total[5m1ms])) and (resets(events_total[5m1ms]) > 0)) or ((last_over_time(events_total[5m]) - events_total offset 5m) >= 0) or last_over_time(events_total[5m]))'
+        eval_time: 5m
+        exp_samples:
+          - labels: '{domain="reset"}'
+            value: 17
+          - labels: '{domain="shared"}'
+            value: 28
+          - labels: '{domain="new"}'
+            value: 5
+          - labels: '{domain="gone"}'
+            value: 6

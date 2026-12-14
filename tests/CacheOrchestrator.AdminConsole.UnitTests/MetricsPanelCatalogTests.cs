@@ -53,8 +53,10 @@ public class MetricsPanelCatalogTests
 
         Assert.Contains("last_over_time(", q, StringComparison.Ordinal);
         Assert.Contains("offset 900s", q, StringComparison.Ordinal);
-        Assert.Contains("unless on (domain,result)", q, StringComparison.Ordinal);
-        Assert.DoesNotContain("increase(", q, StringComparison.Ordinal);
+        Assert.Contains("and (resets(", q, StringComparison.Ordinal);
+        Assert.Contains("or last_over_time(", q, StringComparison.Ordinal);
+        Assert.DoesNotContain("round(", MetricsPanelCatalog.BuildWindowCountPromQl(
+            "domain", MetricsPanelCatalog.FactoryDurationSum, "900s"));
     }
 
     [Fact]
@@ -112,5 +114,14 @@ public class MetricsPanelCatalogTests
         Assert.Contains(@"app\\.1", query);
         Assert.Contains(@"GET /foo/\\{id:int\\?\\}", query);
         Assert.Throws<ArgumentException>(() => MetricsPanelCatalog.BuildPromQl("request_rate", ["bad;drop"]));
+    }
+
+    [Fact]
+    public void WindowCounter_UsesTheExpressionExercisedByPromtool()
+    {
+        using var stream = typeof(MetricsPanelCatalogTests).Assembly.GetManifestResourceStream("WindowCounters.yml");
+        using var reader = new StreamReader(stream!);
+        string expression = MetricsPanelCatalog.BuildWindowCountPromQl("domain", "events_total", "5m");
+        Assert.Contains($"expr: '{expression}'", reader.ReadToEnd());
     }
 }

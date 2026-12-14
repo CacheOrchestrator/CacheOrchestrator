@@ -379,8 +379,7 @@ public static class MetricsPanelCatalog
     }
 
     /// <summary>
-    /// Window event count for Console tables: <c>last_over_time − offset</c>, with new-series fallback.
-    /// Do not use bare <c>increase()</c> here — see <c>MetricsWindowStatsService</c>.
+    /// Estimate each source counter before summing, retaining first and last observations.
     /// </summary>
     /// <param name="byLabels">Prometheus <c>sum by (...)</c> label list.</param>
     /// <param name="metricSelector">Metric name plus optional <c>{…}</c> selector (no trailing space).</param>
@@ -393,13 +392,16 @@ public static class MetricsPanelCatalog
         string m = metricSelector.Trim();
         string by = byLabels.Trim();
         string rw = rangeDuration.Trim();
-        return
-            "clamp_min((" +
-            $"sum by ({by}) (last_over_time({m}[{rw}]))" +
-            $" - sum by ({by}) ({m} offset {rw})" +
-            $") or sum by ({by}) (" +
-            $"last_over_time({m}[{rw}]) unless on ({by}) {m} offset {rw}" +
-            "), 0)";
+        // PromQL ranges exclude their left boundary. Include the baseline scrape when
+        // detecting resets, but keep the original range for new or disappearing series.
+        string inclusive = rw.EndsWith("ms", StringComparison.Ordinal) ? rw : rw + "1ms";
+        string increase = $"increase({m}[{inclusive}])";
+        if (!m.StartsWith(FactoryDurationSum, StringComparison.Ordinal))
+            increase = $"round({increase})";
+
+        string last = $"last_over_time({m}[{rw}])";
+        return $"sum by ({by}) (({increase} and (resets({m}[{inclusive}]) > 0)) " +
+            $"or (({last} - {m} offset {rw}) >= 0) or {last})";
     }
 
     /// <summary>Only allow safe label fragments (alnum, underscore, hyphen, dot).</summary>
