@@ -99,7 +99,7 @@ Configure a domain in `appsettings.json`:
       "catalog": {
         "Version": "1",
         "DataCache": { "TtlSeconds": 300 },
-        "OutputCache": { "TtlSeconds": 120 },
+        "OutputCache": { "TtlSeconds": 120, "ETagMode": "None" },
         "ClientCache": { "Cacheability": "Public", "TtlSeconds": 60 }
       }
     }
@@ -137,7 +137,8 @@ app.MapGet("/api/products/{id:int}", async (HttpContext http, int id, IDomainDat
     var product = await cache.GetOrSetEntityAsync(http, ct => LoadProductAsync(id, ct));
     return product is null ? Results.NotFound() : Results.Json(product);
 })
-.CacheOutputWithDomain("catalog", entityKind: "products", resourceRouteKey: "id");
+.CacheOutputWithDomain("catalog", entityKind: "products", resourceRouteKey: "id")
+.WithIntegerEntityId<int>();
 ```
 
 When that product changes, invalidate only that entity across Output Cache and Data Cache:

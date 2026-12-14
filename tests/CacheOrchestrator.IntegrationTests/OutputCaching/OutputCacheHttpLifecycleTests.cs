@@ -273,6 +273,52 @@ public class OutputCacheHttpLifecycleTests
     }
 
     [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task NumericAliases_OnlyShareTagsAndDataWhenOptedIn(bool numeric)
+    {
+        var (client, app) = await StartAsync(BaseConfig("catalog"), a =>
+        {
+            var endpoint = a.MapGet("/items/{id:int}", (HttpContext http, IDomainDataCache cache) =>
+                cache.GetOrSetEntityAsync<string>(http, _ => Task.FromResult<string?>("item")))
+                .CacheOutputWithDomain("catalog", resourceRouteKey: "id", entityKind: "items");
+            if (numeric)
+                endpoint.WithIntegerEntityId<int>();
+        });
+        await using var host = app;
+        using var httpClient = client;
+        await GetAsync(client, "/items/004");
+        var (_, canonical, _) = await GetAsync(client, "/items/4");
+        canonical.Should().Contain(numeric ? "dc=hit" : "dc=miss");
+        await app.Services.GetRequiredService<ICacheOrchestratorInvalidator>()
+            .InvalidateEntityAsync("catalog", "items", 4, TestContext.Current.CancellationToken);
+        var (_, alias, _) = await GetAsync(client, "/items/004");
+        alias.Should().Contain(numeric ? "oc=miss" : "oc=hit");
+    }
+
+    [Fact]
+    public async Task MutableProduct_ConditionalGetAfterRefresh_ReturnsUpdatedBody()
+    {
+        var config = BaseConfig("catalog", d => d["Cache:Domains:catalog:OutputCache:ETagMode"] = "None");
+        string value = "old";
+        var (client, app) = await StartAsync(config, a =>
+            a.MapGet("/items/{id:int}", () => value)
+                .CacheOutputWithDomain("catalog", resourceRouteKey: "id", entityKind: "items"));
+        await using var host = app;
+        using var httpClient = client;
+        var (original, _, _) = await GetAsync(client, "/items/4");
+        original.Headers.ETag.Should().BeNull();
+        value = "new";
+        await app.Services.GetRequiredService<ICacheOrchestratorInvalidator>()
+            .InvalidateEntityAsync("catalog", "items", 4, TestContext.Current.CancellationToken);
+        await GetAsync(client, "/items/4");
+        var (response, diagnostic, body) = await GetAsync(client, "/items/4", new() { ["If-None-Match"] = "W/\"previous\"" });
+        response.EnsureSuccessStatusCode();
+        body.Should().Be("new");
+        diagnostic.Should().Contain("oc=hit");
+    }
+
+    [Theory]
     [InlineData("Abc", "abc")]
     [InlineData("abc", "Abc")]
     public async Task EntityId_CaseVariants_HaveIndependentResponsesAndEvictions(string firstId, string secondId)

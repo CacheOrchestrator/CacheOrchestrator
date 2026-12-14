@@ -8,7 +8,7 @@ How the **Data Cache** and Output Cache decide that two requests are the **same*
 - **Domain** — the policy group (`products`, `product-detail`).
 - **Request material** — what varies inside a domain: path, route, query, host, encoding, resource id, and optional **endpoint cache identity** (`co-id:*`).
 
-**Tags** (`domain:{name}`, `entity:{domain}:{entityKind}:{id}`) group entries for purge. They are not part of lookup. A tag can delete an entry whose key never contains the domain name.
+**Tags** (`domain:{name}`, `entity:{domain}:{entityKind}:{id}`) group entries for purge. The Output Cache detail key also uses the primary entity tag to preserve case-sensitive identity.
 
 ```
 Lookup  → key identity (this document)
@@ -118,6 +118,8 @@ Value casing remains significant for path, route, query, header, and custom vary
 #### Entity keys (`GetOrSetEntityAsync`)
 
 Primary kind and resource id come from the request (`[CacheDomain]` / `CacheOutputWithDomain` with `resourceRouteKey`, or `SetEntityIdentity`).
+
+For integer detail routes, append `.WithIntegerEntityId<int>()` after `.CacheOutputWithDomain("catalog", resourceRouteKey: "id", entityKind: "products")`. Match the handler and route constraint, for example `long` for `{id:long}`. The two URLs ending in `004` and `4` still have distinct HTTP paths. Both use ID `4` for entity Data Cache lookup and for invalidation with the integer 4. Use this only for numeric keys. Omit it for opaque codes where leading zeroes matter. Unparseable values retain the original text for normal routing and binding. Purge old aliases when enabling it.
 
 | Input | Included |
 |-------|----------|

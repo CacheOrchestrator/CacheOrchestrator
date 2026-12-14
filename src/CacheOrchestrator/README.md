@@ -23,7 +23,7 @@ dotnet add package CacheOrchestrator
       "catalog": {
         "Version": "1",
         "DataCache": { "TtlSeconds": 300 },
-        "OutputCache": { "TtlSeconds": 60 },
+        "OutputCache": { "TtlSeconds": 60, "ETagMode": "None" },
         "ClientCache": { "Cacheability": "Public", "TtlSeconds": 30 }
       }
     }
@@ -41,10 +41,11 @@ app.UseCacheOrchestrator();
 
 app.MapGet("/api/products/{id:int}", async (HttpContext http, int id, IDomainDataCache cache) =>
 {
-    var data = await cache.GetOrSetAsync(http, ct => LoadProductAsync(id, ct));
+    var data = await cache.GetOrSetEntityAsync(http, token => LoadProductAsync(id, token));
     return Results.Json(data);
 })
-.CacheOutputWithDomain("catalog");
+.CacheOutputWithDomain("catalog", entityKind: "products", resourceRouteKey: "id")
+.WithIntegerEntityId<int>();
 ```
 
 More layouts (Redis, Hybrid, libraries, EF): [packages.md](https://github.com/CacheOrchestrator/CacheOrchestrator/blob/main/docs/guide/packages.md) · [composition how-to](https://github.com/CacheOrchestrator/CacheOrchestrator/blob/main/docs/how-to/composition.md).

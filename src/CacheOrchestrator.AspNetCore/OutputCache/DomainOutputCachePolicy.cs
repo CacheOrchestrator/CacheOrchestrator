@@ -433,7 +433,10 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
         if (!http.Request.RouteValues.TryGetValue(ResourceRouteKey, out object? raw) || raw is null)
             return null;
 
-        string normalized = DomainName.NormalizeResourceId(raw.ToString());
+        string text = raw.ToString() ?? string.Empty;
+        if (http.GetEndpoint()?.Metadata.GetMetadata<EndpointConventionBuilderExtensions.IntegerEntityId>() is { } integer)
+            text = integer.Format(text);
+        string normalized = DomainName.NormalizeResourceId(text);
         if (string.IsNullOrEmpty(normalized))
             return null;
 

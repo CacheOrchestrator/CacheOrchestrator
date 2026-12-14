@@ -1,1 +1,2 @@
 #nullable enable
+static CacheOrchestrator.OutputCache.EndpointConventionBuilderExtensions.WithIntegerEntityId<TId>(this Microsoft.AspNetCore.Builder.RouteHandlerBuilder! builder) -> Microsoft.AspNetCore.Builder.RouteHandlerBuilder!
