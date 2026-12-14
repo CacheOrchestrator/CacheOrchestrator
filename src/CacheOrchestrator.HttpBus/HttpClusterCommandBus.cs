@@ -67,13 +67,27 @@ internal sealed class HttpClusterCommandBus : IClusterCommandBus
         int timeoutMs = Math.Clamp(bus.PeerTimeoutMs, 100, 120_000);
         int parallelism = Math.Clamp(bus.MaxParallelism, 1, 64);
 
-        IReadOnlyList<ClusterPeer> peers = await _membership.GetPeersAsync(cancellationToken).ConfigureAwait(false);
+        IReadOnlyList<ClusterPeer> peers;
+        try
+        {
+            peers = await _membership.GetPeersAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (HttpRequestException ex)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return new ClusterPublishResult(
+                [new ClusterPeerPublishOutcome { PeerId = "(discovery)", Succeeded = false, Error = ex.Message }]);
+        }
+
+        // Discovery labels are positional. Only the receiver can identify a self-delivery
+        // by comparing the command's origin with its actual instance ID.
+        bool syntheticIds = _membership is ServiceDiscoveryClusterMembership;
         string selfId = _instanceId.InstanceId;
 
         List<ClusterPeer> targets = [];
         foreach (ClusterPeer peer in peers)
         {
-            if (string.Equals(peer.Id, selfId, StringComparison.OrdinalIgnoreCase))
+            if (!syntheticIds && string.Equals(peer.Id, selfId, StringComparison.OrdinalIgnoreCase))
                 continue;
             targets.Add(peer);
         }

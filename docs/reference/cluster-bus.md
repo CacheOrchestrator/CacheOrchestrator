@@ -39,7 +39,7 @@ Package README: [src/CacheOrchestrator.HttpBus/README.md](../../src/CacheOrchest
 Origin: Invalidate* / Admin distribute
    → local apply
    → IClusterCommandBus.PublishAsync → ClusterPublishResult (per-peer)
-        → membership peers (except self)
+        → membership peers (skip known self, ignore self-delivery on receive)
         → POST {peer}{prefix}/cluster/apply
              → ApplyLocal only (no re-publish)
 ```
@@ -140,7 +140,7 @@ Root identity and bus options live under **`Cache`**:
 | `CommandMaxAgeSeconds` | `300` | Reject commands older than this; valid range 1–86400 |
 | `ClockSkewSeconds` | `30` | Accept commands this many seconds into the future; valid range 0–3600 |
 | `Static.Instances` | `[]` | `{ Id, Url }` peers (Static membership) |
-| `ServiceDiscovery.ServiceName` | empty | Logical service name for SD |
+| `ServiceDiscovery.ServiceName` | empty | Required for discovery when the bus uses ServiceDiscovery |
 | `ServiceDiscovery.DefaultScheme` | `http` | Scheme when building peer URLs / query |
 | `ServiceDiscovery.CacheSeconds` | `15` | In-process peer list cache |
 
@@ -193,7 +193,9 @@ Host configuration should expose endpoints, for example:
 ```
 
 Bare names are normalized to `http://{ServiceName}` so the configuration endpoint provider matches (scheme-required query).  
-Peer `Id` values are synthetic (`app1-0`, …); anti-echo still uses `OriginInstanceId` on receive.
+Discovery assigns positional labels such as `app1-0` to addresses. These labels can change when endpoints are reordered. The bus sends to every discovered address, including any address labeled like the current instance. A receiver compares `OriginInstanceId` with its own instance ID and ignores its own commands. Static membership still skips self before sending.
+
+An exception during discovery or a missing service name with the bus enabled produces a failed `(discovery)` outcome in `ClusterPublishResult`. The cluster info probe returns HTTP 503. Distributed Admin writes report HTTP 409 after the local change, with `localApplied: true` and the discovery error in `peerFailures`. Once discovery is available again, retry using the same version or explicitly invalidate the affected domain. A successful lookup with no peers remains an empty success.
 
 ---
 

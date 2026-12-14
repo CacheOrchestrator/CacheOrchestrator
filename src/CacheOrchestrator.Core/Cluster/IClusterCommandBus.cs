@@ -13,7 +13,8 @@ public interface IClusterCommandBus
     bool IsEnabled { get; }
 
     /// <summary>
-    /// Delivers <paramref name="command"/> to peers (excluding self) and returns per-peer outcomes.
+    /// Delivers <paramref name="command"/> to peers and returns per-peer outcomes.
+    /// A receiver must ignore a command from its own instance when discovery cannot identify self.
     /// Implementations should not throw for individual peer HTTP/timeout failures — report them in
     /// <see cref="ClusterPublishResult"/>. Transport/setup failures may still throw.
     /// </summary>

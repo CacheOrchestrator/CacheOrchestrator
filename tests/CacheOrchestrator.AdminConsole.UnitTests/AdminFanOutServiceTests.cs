@@ -246,6 +246,28 @@ public class AdminFanOutServiceTests
     }
 
     [Fact]
+    public async Task DiscoveryOutage_DirectFanOutCannotConfirmClusterSuccess()
+    {
+        FakeAdminApiClient client = new();
+        client.DiscoveryUnavailable.Add("a");
+        var sut = CreateSut(client, new AdminInstanceOptions { Id = "a", Url = "http://a" });
+
+        var invalidation = await sut.InvalidateAsync(new() { Domain = "catalog" }, TestContext.Current.CancellationToken);
+        var version = await sut.SetVersionAsync("catalog", new(), TestContext.Current.CancellationToken);
+        foreach (var write in new[] { invalidation, version })
+        {
+            write.Distribute.Should().BeFalse();
+            write.Results.Should().ContainSingle(r => r.InstanceId == "a" && r.Succeeded);
+            write.FailedInstanceIds.Should().Equal("(discovery)");
+            write.Outcome.Should().Be(WriteOutcomes.PartialFailure);
+        }
+
+        client.DiscoveryUnavailable.Clear();
+        var retry = await sut.InvalidateAsync(new() { Domain = "catalog" }, TestContext.Current.CancellationToken);
+        retry.Outcome.Should().Be(WriteOutcomes.Success);
+    }
+
+    [Fact]
     public async Task GetDistributionCapabilityAsync_ReportsBusPreferredOrigin()
     {
         FakeAdminApiClient client = new();
@@ -576,6 +598,7 @@ public class AdminFanOutServiceTests
         public HashSet<string> FailHealth { get; } = new(StringComparer.Ordinal);
         public HashSet<string> Unhealthy { get; } = new(StringComparer.Ordinal);
         public HashSet<string> FailCatalog { get; } = new(StringComparer.Ordinal);
+        public HashSet<string> DiscoveryUnavailable { get; } = new(StringComparer.Ordinal);
         public Dictionary<string, int> HealthCallCountById { get; } = new(StringComparer.Ordinal);
         public List<string> InvalidateCalls { get; } = [];
         public Dictionary<string, CacheInvalidationResult?> Invalidations { get; } = [];
@@ -689,6 +712,15 @@ public class AdminFanOutServiceTests
             AdminInstanceOptions instance,
             CancellationToken cancellationToken = default)
         {
+            if (DiscoveryUnavailable.Contains(instance.Id))
+            {
+                return Task.FromResult(new InstanceCallOutcome<AdminApiClusterInfoDto>
+                {
+                    InstanceId = instance.Id,
+                    StatusCode = 503,
+                    Error = "Cluster discovery unavailable."
+                });
+            }
             if (ClusterInfo.TryGetValue(instance.Id, out AdminApiClusterInfoDto? info))
                 return Task.FromResult(Ok(instance.Id, info));
 

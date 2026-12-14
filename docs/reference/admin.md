@@ -150,6 +150,7 @@ With **`distribute: true`**, Admin API applies the change on the origin first, t
 |------------|-----------------|
 | No bus | **fan-out** — HTTP to every target with `distribute:false` |
 | Bus enabled (Static/ServiceDiscovery) | **bus-distribute** — one healthy origin with `distribute:true` (peers via bus) |
+| Cluster info returned 503 and no usable bus origin was found | **fan-out** to configured instances. A `(discovery)` failure marks cluster delivery as unconfirmed even when every direct call succeeds. |
 
 Admin Console App write APIs return **200** only when every contacted instance succeeded; otherwise **409** with `outcome` (`partialFailure` / `failed`), `failedInstanceIds`, and `warning`. Operations UI confirms before Run when probes show down instances, and shows a critical alert on incomplete writes.
 

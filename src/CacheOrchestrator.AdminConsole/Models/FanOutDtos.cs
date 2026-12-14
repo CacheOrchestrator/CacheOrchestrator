@@ -121,6 +121,8 @@ public sealed class AdminApiClusterInfoDto
 /// <summary>Aggregated cluster distribution capability for Admin Console App UI.</summary>
 public sealed class ClusterDistributionCapabilityDto
 {
+    internal bool DiscoveryUnavailable { get; init; }
+
     /// <summary>Recommended mode for writes when target is <c>all</c>.</summary>
     public required string RecommendedMode { get; init; }
 

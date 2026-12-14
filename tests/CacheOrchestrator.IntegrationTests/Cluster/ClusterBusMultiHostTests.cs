@@ -15,6 +15,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.ServiceDiscovery;
 using System.Net;
 using System.Collections.Concurrent;
 using System.Net.Http.Json;
@@ -733,8 +734,10 @@ public class ClusterBusMultiHostTests
         h3.Hits.Count.Should().Be(2);
     }
 
-    [Fact]
-    public async Task ServiceDiscoveryMembership_ResolvesPeersFromConfiguration()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ServiceDiscovery_SyntheticLabelsDoNotIdentifyTheOrigin(bool originFirst)
     {
         string serviceName = "svc-" + Guid.NewGuid().ToString("N")[..6];
         int portA = GetFreePort();
@@ -744,8 +747,8 @@ public class ClusterBusMultiHostTests
 
         Dictionary<string, string?> sdExtra = new()
         {
-            [$"Services:{serviceName}:http:0"] = $"127.0.0.1:{portA}",
-            [$"Services:{serviceName}:http:1"] = $"127.0.0.1:{portB}",
+            [$"Services:{serviceName}:http:0"] = $"127.0.0.1:{(originFirst ? portA : portB)}",
+            [$"Services:{serviceName}:http:1"] = $"127.0.0.1:{(originFirst ? portB : portA)}",
             ["Cache:Cluster:Bus:Membership"] = "ServiceDiscovery",
             ["Cache:Cluster:Bus:ServiceDiscovery:ServiceName"] = serviceName,
             ["Cache:Cluster:Bus:ServiceDiscovery:DefaultScheme"] = "http",
@@ -753,7 +756,7 @@ public class ClusterBusMultiHostTests
         };
 
         await using ClusterHost a = await StartHostOnPortAsync(
-            "node-a", ns, domain, "/api/sd", portA,
+            $"{serviceName}-0", ns, domain, "/api/sd", portA,
             peers: [],
             apiKey: "k",
             adminEnabled: false,
@@ -761,7 +764,7 @@ public class ClusterBusMultiHostTests
             extraConfig: sdExtra);
 
         await using ClusterHost b = await StartHostOnPortAsync(
-            "node-b", ns, domain, "/api/sd", portB,
+            $"{serviceName}-1", ns, domain, "/api/sd", portB,
             peers: [],
             apiKey: "k",
             adminEnabled: false,
@@ -785,6 +788,82 @@ public class ClusterBusMultiHostTests
         (await b.Client.GetAsync("/api/sd", Ct)).EnsureSuccessStatusCode();
         a.Hits.Count.Should().Be(2);
         b.Hits.Count.Should().Be(2);
+
+        var management = a.App.Services.GetRequiredService<ICacheOrchestratorManagement>();
+        var result = await management.SetVersionAsync(domain, new() { Version = "v2", Distribute = true }, Ct);
+        result.ClusterPublish!.AllSucceeded.Should().BeTrue();
+        management.GetDomain(domain)!.Version.Should().Be("v2");
+        b.App.Services.GetRequiredService<ICacheOrchestratorManagement>().GetDomain(domain)!.Version.Should().Be("v2");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ServiceDiscovery_ResolverOutageIsReportedAndCanRecover(bool adminEnabled)
+    {
+        const string domain = "sd-dom";
+        const string serviceName = "catalog";
+        string ns = "it-discovery-" + Guid.NewGuid().ToString("N");
+        int port = GetFreePort();
+        await using ClusterHost peer = await StartHostOnPortAsync(
+            "peer", ns, domain, "/api/sd", port, [], "k", adminEnabled);
+        var outage = new FailingDiscoveryFactory();
+        await using ClusterHost origin = await StartHostOnPortAsync(
+            "origin", ns, domain, "/api/sd", GetFreePort(), [], "k", adminEnabled,
+            membership: "ServiceDiscovery",
+            extraConfig: new()
+            {
+                ["Cache:Cluster:Bus:ServiceDiscovery:ServiceName"] = serviceName,
+                [$"Services:{serviceName}:http:0"] = $"127.0.0.1:{port}"
+            },
+            configureServices: (services, _) =>
+                services.Insert(0, ServiceDescriptor.Singleton<IServiceEndpointProviderFactory>(outage)));
+
+        var management = origin.App.Services.GetRequiredService<ICacheOrchestratorManagement>();
+        var change = new AdminVersionRequest { Version = "v2", Distribute = true };
+        var result = await management.SetVersionAsync(domain, change, Ct);
+        result.ClusterPublish!.AllSucceeded.Should().BeFalse();
+        result.ClusterPublish.Failures.Should().ContainSingle();
+        management.GetDomain(domain)!.Version.Should().Be("v2");
+        var remote = peer.App.Services.GetRequiredService<ICacheOrchestratorManagement>();
+        remote.GetDomain(domain)!.Version.Should().Be("v1");
+        var invalidation = await origin.App.Services.GetRequiredService<ICacheOrchestratorInvalidator>()
+            .InvalidateDomainAsync(domain, Ct);
+        invalidation.ClusterPublish!.AllSucceeded.Should().BeFalse();
+        using var probe = await origin.Client.GetAsync("/cache-admin/local/cluster/info", Ct);
+        probe.StatusCode.Should().Be(HttpStatusCode.ServiceUnavailable);
+        if (adminEnabled)
+        {
+            using var response = await origin.Client.PostAsJsonAsync(
+                $"/cache-admin/local/domains/{domain}/version", change, Ct);
+            response.StatusCode.Should().Be(HttpStatusCode.Conflict);
+            using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync(Ct));
+            json.RootElement.GetProperty("localApplied").GetBoolean().Should().BeTrue();
+            json.RootElement.GetProperty("peerFailures").GetArrayLength().Should().Be(1);
+        }
+
+        outage.Unavailable = false;
+        var retry = await management.SetVersionAsync(domain, change, Ct);
+        retry.ClusterPublish!.AllSucceeded.Should().BeTrue();
+        remote.GetDomain(domain)!.Version.Should().Be("v2");
+        var membership = origin.App.Services.GetRequiredService<IClusterMembership>();
+        using var canceled = new CancellationTokenSource();
+        canceled.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => membership.GetPeersAsync(canceled.Token));
+    }
+
+    private sealed class FailingDiscoveryFactory : IServiceEndpointProviderFactory
+    {
+        public bool Unavailable { get; set; } = true;
+
+        public bool TryCreateProvider(ServiceEndpointQuery query,
+            [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out IServiceEndpointProvider? provider)
+        {
+            if (Unavailable)
+                throw new InvalidOperationException("Simulated discovery outage");
+            provider = null;
+            return false;
+        }
     }
 
     [Fact]

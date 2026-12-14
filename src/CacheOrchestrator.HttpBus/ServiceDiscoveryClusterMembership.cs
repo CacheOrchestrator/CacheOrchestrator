@@ -45,14 +45,15 @@ internal sealed class ServiceDiscoveryClusterMembership : IClusterMembership
     /// <inheritdoc />
     public async Task<IReadOnlyList<ClusterPeer>> GetPeersAsync(CancellationToken cancellationToken = default)
     {
-        HttpBusServiceDiscoveryOptions sd =
-            _options.CurrentValue.Cluster.Bus.ServiceDiscovery;
+        cancellationToken.ThrowIfCancellationRequested();
+        HttpBusTransportOptions bus = _options.CurrentValue.Cluster.Bus;
+        HttpBusServiceDiscoveryOptions sd = bus.ServiceDiscovery;
 
         string? configuredName = sd.ServiceName;
         if (string.IsNullOrWhiteSpace(configuredName))
         {
-            _logger.LogWarning(
-                "Cluster:Bus:Membership=ServiceDiscovery but ServiceName is empty; returning no peers.");
+            if (bus.Enabled)
+                throw new HttpRequestException("Cluster service discovery requires a service name.");
             return [];
         }
 
@@ -82,11 +83,12 @@ internal sealed class ServiceDiscoveryClusterMembership : IClusterMembership
             source = await _resolver.GetEndpointsAsync(queryName, cancellationToken)
                 .ConfigureAwait(false);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             _logger.LogWarning(ex, "Service discovery failed for service '{ServiceName}'", queryName);
-            return [];
+            throw new HttpRequestException("Cluster service discovery failed.", ex);
         }
+        cancellationToken.ThrowIfCancellationRequested();
 
         string peerIdPrefix = configuredName.Trim();
         if (peerIdPrefix.Contains("://", StringComparison.Ordinal))

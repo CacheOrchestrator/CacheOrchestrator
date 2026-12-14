@@ -65,7 +65,17 @@ public static class AdminApi
         group.MapGet("/cluster/info", async (
             ICacheOrchestratorManagement management,
             CancellationToken cancellationToken) =>
-            Results.Ok(await management.GetClusterInfoAsync(cancellationToken).ConfigureAwait(false)));
+        {
+            try
+            {
+                return Results.Ok(await management.GetClusterInfoAsync(cancellationToken).ConfigureAwait(false));
+            }
+            catch (HttpRequestException)
+            {
+                return Results.Json(new { error = "Cluster discovery unavailable." },
+                    statusCode: StatusCodes.Status503ServiceUnavailable);
+            }
+        });
 
         // Process-lifetime raw counters. Prefer OTEL/Prometheus for time-window analytics.
         // Kept for external tools; Admin Console stats UI uses Prometheus only.

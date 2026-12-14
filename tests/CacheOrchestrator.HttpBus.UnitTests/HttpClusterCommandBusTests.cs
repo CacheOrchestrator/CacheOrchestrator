@@ -162,6 +162,34 @@ public class HttpClusterCommandBusTests
     }
 
     [Fact]
+    public async Task PublishAsync_SuccessfulEmptyMembershipRemainsSuccessful()
+    {
+        IClusterMembership membership = Substitute.For<IClusterMembership>();
+        membership.GetPeersAsync(Arg.Any<CancellationToken>()).Returns(Array.Empty<ClusterPeer>());
+        var bus = CreateBus(membership, "a", true, new ThrowingHandler());
+
+        var result = await bus.PublishAsync(CreateCommand("a"), TestContext.Current.CancellationToken);
+
+        result.AllSucceeded.Should().BeTrue();
+        result.Peers.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task PublishAsync_CancellationDuringDiscoveryPropagates()
+    {
+        using var source = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        IClusterMembership membership = Substitute.For<IClusterMembership>();
+        membership.GetPeersAsync(Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            source.Cancel();
+            return Task.FromCanceled<IReadOnlyList<ClusterPeer>>(source.Token);
+        });
+        var bus = CreateBus(membership, "a", true, new ThrowingHandler());
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => bus.PublishAsync(CreateCommand("a"), source.Token));
+    }
+
+    [Fact]
     public async Task PublishAsync_WhenOnlySelf_ReturnsEmpty()
     {
         IClusterMembership membership = Substitute.For<IClusterMembership>();

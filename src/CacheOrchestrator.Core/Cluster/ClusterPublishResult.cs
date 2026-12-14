@@ -12,7 +12,7 @@ public sealed class ClusterPublishResult
     /// <summary>Empty success (no peers to contact, or bus no-op).</summary>
     public static ClusterPublishResult Empty { get; } = new([]);
 
-    /// <summary>Per-peer delivery outcomes (excludes self).</summary>
+    /// <summary>Delivery outcomes. Discovery may include a self-delivery ignored by the receiver.</summary>
     public IReadOnlyList<ClusterPeerPublishOutcome> Peers { get; }
 
     /// <summary>

@@ -210,14 +210,18 @@ public sealed class AdminFanOutService
 
         InstanceClusterProbeDto? preferred = probes.FirstOrDefault(p => p.BusEnabled);
         bool busAvailable = preferred is not null;
+        bool discoveryUnavailable = !busAvailable && outcomes.Any(o => o.StatusCode == StatusCodes.Status503ServiceUnavailable);
 
         return new ClusterDistributionCapabilityDto
         {
             BusAvailable = busAvailable,
+            DiscoveryUnavailable = discoveryUnavailable,
             PreferredBusOriginId = preferred?.Id,
             RecommendedMode = busAvailable ? DistributionModes.BusDistribute : DistributionModes.FanOut,
             Summary = busAvailable
                 ? $"Cluster bus available — prefer single origin ({preferred!.Id}) with distribute:true (peers apply via bus)."
+                : discoveryUnavailable
+                ? "Cluster discovery unavailable. Direct fan-out can only confirm configured instances."
                 : "No cluster bus detected — Admin Console App will HTTP fan-out to each target with distribute:false.",
             Instances = probes
         };
@@ -253,7 +257,7 @@ public sealed class AdminFanOutService
         return new FanOutResultDto<object?>
         {
             Data = null,
-            Results = ExpandWriteResults(outcomes),
+            Results = ExpandWriteResults(outcomes, plan.DiscoveryUnavailable),
             DistributionMode = plan.Mode,
             DistributionSummary = plan.Summary,
             BusOriginInstanceId = plan.BusOriginInstanceId,
@@ -291,7 +295,7 @@ public sealed class AdminFanOutService
         return new FanOutResultDto<object?>
         {
             Data = outcomes.FirstOrDefault(o => o.Succeeded)?.Value,
-            Results = ExpandWriteResults(outcomes),
+            Results = ExpandWriteResults(outcomes, plan.DiscoveryUnavailable),
             DistributionMode = plan.Mode,
             DistributionSummary = plan.Summary,
             BusOriginInstanceId = plan.BusOriginInstanceId,
@@ -348,7 +352,7 @@ public sealed class AdminFanOutService
         return new FanOutResultDto<object?>
         {
             Data = outcomes.FirstOrDefault(o => o.Succeeded)?.Value,
-            Results = ExpandWriteResults(outcomes),
+            Results = ExpandWriteResults(outcomes, plan.DiscoveryUnavailable),
             DistributionMode = plan.Mode,
             DistributionSummary = plan.Summary,
             BusOriginInstanceId = plan.BusOriginInstanceId,
@@ -382,7 +386,10 @@ public sealed class AdminFanOutService
 
     /// <summary>Expands Admin API outcomes (including bus peer failures) into Console result rows.</summary>
     public static IReadOnlyList<InstanceCallResultDto> ExpandWriteResults<T>(
-        IEnumerable<InstanceCallOutcome<T>> outcomes)
+        IEnumerable<InstanceCallOutcome<T>> outcomes) => ExpandWriteResults(outcomes, discoveryUnavailable: false);
+
+    private static IReadOnlyList<InstanceCallResultDto> ExpandWriteResults<T>(
+        IEnumerable<InstanceCallOutcome<T>> outcomes, bool discoveryUnavailable)
     {
         List<InstanceCallResultDto> results = [];
         foreach (InstanceCallOutcome<T> o in outcomes)
@@ -424,6 +431,17 @@ public sealed class AdminFanOutService
             results.Add(o.ToResultDto());
         }
 
+        if (discoveryUnavailable)
+        {
+            results.Add(new InstanceCallResultDto
+            {
+                InstanceId = "(discovery)",
+                Succeeded = false,
+                StatusCode = StatusCodes.Status503ServiceUnavailable,
+                Error = "Cluster discovery unavailable. Delivery beyond the configured instances is unconfirmed."
+            });
+        }
+
         return results;
     }
 
@@ -461,8 +479,10 @@ public sealed class AdminFanOutService
             Distribute: false,
             Mode: DistributionModes.FanOut,
             BusOriginInstanceId: null,
-            Summary:
-                $"fan-out to {all.Count} instance(s) [{ids}] with distribute:false (each process applies locally).");
+            Summary: capability.DiscoveryUnavailable
+                ? capability.Summary
+                : $"fan-out to {all.Count} instance(s) [{ids}] with distribute:false (each process applies locally).",
+            DiscoveryUnavailable: capability.DiscoveryUnavailable);
     }
 
     private sealed record WriteDistributionPlan(
@@ -470,7 +490,8 @@ public sealed class AdminFanOutService
         bool Distribute,
         string Mode,
         string? BusOriginInstanceId,
-        string Summary);
+        string Summary,
+        bool DiscoveryUnavailable = false);
 
     /// <summary>
     /// Parallel fan-out. When <paramref name="skipKnownDown"/> is true, instances marked Down

@@ -10,7 +10,8 @@ public interface IClusterMembership
     string Kind { get; }
 
     /// <summary>
-    /// Returns known peers (may include self; bus excludes self by <c>InstanceId</c>).
+    /// Returns known peers, which may include the local instance. Discovery labels
+    /// can be synthetic. Receivers ignore commands from their own instance ID.
     /// </summary>
     /// <param name="cancellationToken">Cancellation token.</param>
     Task<IReadOnlyList<ClusterPeer>> GetPeersAsync(CancellationToken cancellationToken = default);

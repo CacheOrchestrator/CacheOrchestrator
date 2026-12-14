@@ -148,8 +148,16 @@ internal static class ClusterReceiveApi
                 IOptionsMonitor<CacheOrchestratorOptions> options,
                 CancellationToken cancellationToken) =>
             {
-                IReadOnlyList<ClusterPeer> peers =
-                    await membership.GetPeersAsync(cancellationToken).ConfigureAwait(false);
+                IReadOnlyList<ClusterPeer> peers;
+                try
+                {
+                    peers = await membership.GetPeersAsync(cancellationToken).ConfigureAwait(false);
+                }
+                catch (HttpRequestException)
+                {
+                    return Results.Json(new { error = "Cluster discovery unavailable." },
+                        statusCode: StatusCodes.Status503ServiceUnavailable);
+                }
 
                 return Results.Ok(new
                 {
