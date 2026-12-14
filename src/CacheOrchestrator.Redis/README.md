@@ -36,6 +36,9 @@ dotnet add package CacheOrchestrator.Redis
 ```
 
 ```csharp
+using CacheOrchestrator.DependencyInjection;
+using CacheOrchestrator.Redis;
+
 builder.Services.AddCacheOrchestrator(builder.Configuration, o => o.AddRedisBackend());
 
 var app = builder.Build();

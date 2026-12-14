@@ -468,7 +468,7 @@ public class AdminFanOutServiceTests
             new AdminDomainConfigDto
             {
                 Name = "catalog",
-                Version = "1",
+                Version = "other",
                 DataCacheInstanceName = "default",
             },
             new AdminDomainConfigDto
@@ -490,6 +490,28 @@ public class AdminFanOutServiceTests
         result.Results.Should().OnlyContain(r => r.Succeeded);
         result.Data.Should().NotBeNull();
         result.Data.Select(d => d.Name).Should().BeEquivalentTo(["catalog", "maps"]);
+        result.Results.Select(r => r.DomainVersions!["catalog"]).Should().BeEquivalentTo(["1", "other"]);
+    }
+
+    [Theory]
+    [InlineData(200)]
+    [InlineData(400)]
+    public async Task Application_failure_does_not_skip_the_next_write(int statusCode)
+    {
+        var client = Substitute.For<IAdminApiClient>();
+        client.GetClusterInfoAsync(Arg.Any<AdminInstanceOptions>(), Arg.Any<CancellationToken>())
+            .Returns(new InstanceCallOutcome<AdminApiClusterInfoDto> { InstanceId = "a", Succeeded = true,
+                Value = new AdminApiClusterInfoDto { InstanceId = "a", Membership = "Null" } });
+        client.SetVersionAsync(Arg.Any<AdminInstanceOptions>(), "catalog", Arg.Any<AdminVersionRequest>(), Arg.Any<CancellationToken>())
+            .Returns(new InstanceCallOutcome<AdminDomainMutationResultDto> { InstanceId = "a",
+                Succeeded = statusCode == 200, StatusCode = statusCode });
+        var service = CreateSut(client, new AdminInstanceOptions { Id = "a", Url = "http://a" });
+        for (int i = 0; i < 2; i++)
+        {
+            var result = await service.SetVersionAsync("catalog", new(), TestContext.Current.CancellationToken);
+            result.Results.Single().Succeeded.Should().BeFalse();
+            result.Results.Single().StatusCode.Should().Be(statusCode);
+        }
     }
 
     [Fact]
@@ -727,7 +749,10 @@ public class AdminFanOutServiceTests
         result.Distribute.Should().BeTrue();
         client.VersionCalls.Should().Equal("a:catalog");
         client.LastVersionBody!.Distribute.Should().BeTrue();
-        client.LastVersionBody.Version.Should().Be(version);
+        if (version is null)
+            client.LastVersionBody.Version.Should().StartWith("rt-");
+        else
+            client.LastVersionBody.Version.Should().Be(version);
     }
 
     private static AdminFanOutService CreateSut(params AdminInstanceOptions[] instances) =>

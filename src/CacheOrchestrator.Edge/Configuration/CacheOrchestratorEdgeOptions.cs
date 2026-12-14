@@ -67,7 +67,7 @@ public sealed class EdgeQueueOptions
     public int MaxParallelism { get; set; } = 1;
 
     /// <summary>Seconds per enqueue attempt. Zero waits until cancellation or shutdown. Expiry raises a TimeoutException.</summary>
-    public int EnqueueTimeoutSeconds { get; set; }
+    public int EnqueueTimeoutSeconds { get; set; } = 2;
 
     /// <summary>Maximum provider calls attempted for a transient failure.</summary>
     public int MaxAttempts { get; set; } = 3;

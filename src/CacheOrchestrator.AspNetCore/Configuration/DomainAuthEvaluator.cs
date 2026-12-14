@@ -1,3 +1,4 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Net.Http.Headers;
 using System.Security.Claims;
@@ -45,9 +46,48 @@ public static class DomainAuthEvaluator
         ArgumentNullException.ThrowIfNull(http);
         ArgumentNullException.ThrowIfNull(options);
 
-        return BypassesByMode(http, options)
-            || (options.RequireAllAuthClaims && ReadRequiredClaims(http, options) is null);
+        if (BypassesByMode(http, options) || AnonymousOnProtectedEndpoint(http))
+            return true;
+        if (options.RequireAllAuthClaims)
+            return ReadRequiredClaims(http, options) is null;
+
+        // A non-bypassed request under the default mode has no auth signal.
+        return options.AuthBypassMode != AuthBypassMode.AuthenticatedOrAuthorization
+            && options.VaryOutputCacheByUser && HasAuthSignal(http, options)
+            && !HasIdentityMaterial(http, options);
     }
+
+    // Check eligibility without building a fingerprint or hashing the header on each
+    // policy check. Keep these sources aligned with ResolveAuthenticatedVaryKey.
+    private static bool HasIdentityMaterial(HttpContext http, DomainHttpCacheOptions options)
+    {
+        ClaimsPrincipal user = http.User;
+        if (user.Identity?.IsAuthenticated == true)
+        {
+            if (!string.IsNullOrWhiteSpace(user.Identity.Name)
+                || !string.IsNullOrWhiteSpace(user.FindFirst("sub")?.Value ?? user.FindFirst(ClaimTypes.NameIdentifier)?.Value))
+            {
+                return true;
+            }
+
+            if (options.VaryByAuthClaimsArray is { } types)
+            {
+                foreach (string type in types)
+                {
+                    if (!string.IsNullOrWhiteSpace(type) && !string.IsNullOrWhiteSpace(user.FindFirst(type.Trim())?.Value))
+                        return true;
+                }
+            }
+        }
+        return options.AuthVaryIncludeAuthorizationHash
+            && !Microsoft.Extensions.Primitives.StringValues.IsNullOrEmpty(http.Request.Headers.Authorization);
+    }
+
+    private static bool AnonymousOnProtectedEndpoint(HttpContext http) =>
+        http.User.Identity?.IsAuthenticated != true
+        && http.GetEndpoint()?.Metadata is { } metadata
+        && metadata.GetMetadata<IAuthorizeData>() is not null
+        && metadata.GetMetadata<IAllowAnonymous>() is null;
 
     private static bool BypassesByMode(HttpContext http, DomainHttpCacheOptions options) =>
         GetEffectiveAuthBypassMode(options) switch
@@ -59,11 +99,14 @@ public static class DomainAuthEvaluator
         };
 
     internal static bool ShouldBypassOutputCache(HttpContext http, DomainHttpCacheOptions options) =>
-        options.RequireAllAuthClaims ? StrictIdentityChanged(http, options) : BypassesByMode(http, options);
+        options.RequireAllAuthClaims ? StrictIdentityChanged(http, options) : ShouldBypassForAuth(http, options);
 
-    internal static bool ShouldBypassDataCache(HttpContext http, DomainHttpCacheOptions options) =>
-        options.RequireAllAuthClaims ? StrictIdentityChanged(http, options)
-            : options.DataCacheRespectAuthBypass && BypassesByMode(http, options);
+    internal static bool ShouldBypassDataCache(HttpContext http, DomainHttpCacheOptions options)
+    {
+        if (options.RequireAllAuthClaims || options.DataCacheRespectAuthBypass)
+            return ShouldBypassOutputCache(http, options);
+        return AnonymousOnProtectedEndpoint(http);
+    }
 
     private sealed class StrictRequestKeys
     {

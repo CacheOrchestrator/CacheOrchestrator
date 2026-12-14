@@ -11,6 +11,11 @@
 
 ### When to take an extra step
 
+- **Admin API.** An enabled API requires a nonblank `Cache:Admin:ApiKey` at startup. Only isolated development hosts should set `Cache:Admin:AllowUnauthenticated`. Console and HttpBus clients require direct URLs and no longer follow redirects. Keep HttpBus apply bodies within 1 MiB.
+- **Authenticated caching.** Check [per-user variation](../reference/vary.md#authorization). An authentication signal with no usable user key now bypasses per-user caching. Partial bypass modes partition authenticated Data Cache reads by user. Use `RequireAllAuthClaims` for personalized data.
+- **FusionCache.** Eager refresh now defaults to off. Set `FusionCache:EagerRefreshRatio` to `0.9` to restore the previous threshold only for factories that can run outside the request.
+- **Edge.** The default queue admission timeout is two seconds per target. Check `CacheInvalidationResult.Errors` for observer failures and monitor delivery failures separately. See [delivery limits](edge.md#invalidation-and-delivery).
+
 - **Rolling deployments or Edge caching.** Drain or isolate older hosts and purge affected Edge copies. Before rollback, invalidate the old pool or give it a fresh namespace.
 - **Codes with leading zeroes.** If `004` and `4` are [different IDs](../reference/cache-keys.md#entity-keys-getorsetentityasync), bind a string and remove `:int` or `:long` from the ID parameter.
 - **Entity ETags.** [`Auto`](domain-profiles.md#choose-an-etag-policy-deliberately) omits generated ETags for entity details and collections. For immutable snapshots that need the old behavior, set `OutputCache.ETagMode` to `Version`.
@@ -70,7 +75,7 @@ Low-level store `Update` is an advanced primitive: direct callers own effective-
 
 ### Cache, wire and diagnostic compatibility
 
-Cache keys, serialized provider envelopes, cluster messages and public CLR interfaces are separate contracts. The `co3.1:` provider-key prefix, `coe1-` Edge tags, HttpBus protocol version 1 and Edge target format version 1 describe different formats. A matching prefix or wire version does not establish compatibility with older beta behavior.
+Cache keys, serialized provider envelopes, cluster messages and public CLR interfaces are separate contracts. The provider-key prefix (`co3:` in 3.0 and `co3.1:` in 3.1), `coe1-` Edge tags, HttpBus protocol version 1 and Edge target format version 1 describe different formats. A matching prefix or wire version does not establish compatibility with older beta behavior.
 
 Fusion footprint materializations assign tags before native publication. Hybrid footprint envelopes also contain a tagged validity-marker reference; readers must honor that marker. Do not share a data-cache namespace between older beta envelope readers and 3.0 readers. Ordinary and footprint APIs can share entries within the compatible 3.0 deployment.
 

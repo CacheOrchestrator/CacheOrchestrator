@@ -7,15 +7,20 @@ namespace CacheOrchestrator.HttpBus.UnitTests;
 
 public class ClusterEndpointAuthTests
 {
-    [Fact]
-    public async Task InvokeAsync_WhenNoApiKeyConfigured_CallsNext()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Empty_key_requires_explicit_opt_in(bool allow)
     {
-        ClusterEndpointAuth auth = Create(apiKey: null);
+        ClusterEndpointAuth auth = Create(apiKey: null, allow);
         object? result = await auth.InvokeAsync(
             new FakeFilterContext(new DefaultHttpContext()),
             _ => ValueTask.FromResult<object?>("ok"));
 
-        result.Should().Be("ok");
+        if (allow)
+            result.Should().Be("ok");
+        else
+            result.Should().BeOfType<UnauthorizedHttpResult>();
     }
 
     [Fact]
@@ -57,9 +62,11 @@ public class ClusterEndpointAuthTests
         result.Should().Be("ok");
     }
 
-    private static ClusterEndpointAuth Create(string? apiKey)
+    private static ClusterEndpointAuth Create(string? apiKey, bool allow = false)
     {
         HttpBusOptions options = new();
+        options.Cluster.Bus.Enabled = true;
+        options.Cluster.Bus.AllowUnauthenticated = allow;
         options.Cluster.Bus.ApiKey = apiKey;
         IOptionsMonitor<HttpBusOptions> monitor = new FixedOptionsMonitor<HttpBusOptions>(options);
         return new ClusterEndpointAuth(monitor);

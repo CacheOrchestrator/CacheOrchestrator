@@ -10,6 +10,23 @@ import {
   setMetricsCapability,
 } from "./time-range.js";
 
+// Only show a single version when every responding instance agrees.
+export function domainVersions(fan) {
+  const snapshots = (fan.results || []).filter(r => r.succeeded && r.domainVersions);
+  const versions = new Map();
+  for (const domain of fan.data || []) {
+    const rows = snapshots.map(r => [r.instanceId, Object.hasOwn(r.domainVersions, domain.name)
+      ? r.domainVersions[domain.name] : null]);
+    const drift = new Set(rows.map(([, version]) => version)).size > 1;
+    versions.set(domain.name, drift ? {
+      version: "Version mismatch",
+      versionDrift: rows.map(([id, version]) => id + " = " + (version || "missing")).join(", "),
+      versionIsRuntimeOverride: false,
+    } : { version: domain.version, versionIsRuntimeOverride: domain.versionIsRuntimeOverride });
+  }
+  return versions;
+}
+
 export function bindGotoHints(root) {
   (root || document).querySelectorAll("[data-goto-hints]").forEach((el) => {
     if (el.dataset.boundHints === "1") return;

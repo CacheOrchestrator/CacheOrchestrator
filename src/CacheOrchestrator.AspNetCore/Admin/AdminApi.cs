@@ -38,7 +38,7 @@ public static class AdminApi
             ? "/cache-admin/local"
             : opts.Admin.RoutePrefix.TrimEnd('/');
 
-        if (string.IsNullOrEmpty(opts.Admin.ApiKey))
+        if (string.IsNullOrWhiteSpace(opts.Admin.ApiKey) && opts.Admin.AllowUnauthenticated)
         {
             ILogger? logger = endpoints.ServiceProvider.GetService<ILoggerFactory>()
                 ?.CreateLogger("CacheOrchestrator.Admin");

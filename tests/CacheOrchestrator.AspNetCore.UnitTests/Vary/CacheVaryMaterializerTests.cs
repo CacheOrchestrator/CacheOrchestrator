@@ -194,14 +194,16 @@ public class CacheVaryMaterializerTests
         material.Values.Should().NotContainKey("auth-user");
     }
 
-    [Fact]
-    public void Build_AuthUser_OnFusion_WhenAuthBypassNever()
+    [Theory]
+    [InlineData(AuthBypassMode.Never)]
+    [InlineData(AuthBypassMode.AuthorizationHeaderOnly)]
+    public void Build_AuthUser_OnDataCache_WhenCookieIdentityCanBeCached(AuthBypassMode mode)
     {
         DefaultHttpContext http = CreateHttp();
         http.User = new ClaimsPrincipal(new ClaimsIdentity(
             [new Claim(ClaimTypes.Name, "bob")],
             authenticationType: "test"));
-        DomainHttpCacheOptions opts = CreateOptions(authBypassMode: AuthBypassMode.Never, varyByUser: true);
+        DomainHttpCacheOptions opts = CreateOptions(authBypassMode: mode, varyByUser: true);
 
         CacheVaryMaterial material = new CacheVaryMaterializer().Build(http, opts, CacheVarySurface.DataCache);
 

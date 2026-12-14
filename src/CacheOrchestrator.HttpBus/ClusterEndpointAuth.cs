@@ -25,13 +25,16 @@ internal sealed class ClusterEndpointAuth : IEndpointFilter
     /// <inheritdoc />
     public async ValueTask<object?> InvokeAsync(EndpointFilterInvocationContext context, EndpointFilterDelegate next)
     {
-        string? configured = HttpClusterCommandBus.ResolveApiKey(_options.CurrentValue);
-        if (string.IsNullOrEmpty(configured))
-            return await next(context).ConfigureAwait(false);
+        HttpBusOptions options = _options.CurrentValue;
+        if (!options.Cluster.Bus.Enabled)
+            return Results.NotFound();
+        string? configured = HttpClusterCommandBus.ResolveApiKey(options);
+        if (string.IsNullOrWhiteSpace(configured))
+            return options.Cluster.Bus.AllowUnauthenticated ? await next(context).ConfigureAwait(false) : Results.Unauthorized();
 
         HttpContext http = context.HttpContext;
         if (!http.Request.Headers.TryGetValue(HeaderName, out Microsoft.Extensions.Primitives.StringValues provided)
-            || provided.Count == 0
+            || provided.Count != 1
             || !FixedTimeEquals(configured, provided.ToString()))
         {
             return Results.Unauthorized();

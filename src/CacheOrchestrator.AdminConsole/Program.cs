@@ -31,6 +31,7 @@ builder.Services
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<InstanceReachabilityCache>();
 builder.Services.AddHttpClient(AdminApiClient.HttpClientName)
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false })
     .ConfigureHttpClient((sp, client) =>
     {
         AdminConsoleOptions opts = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<AdminConsoleOptions>>().Value;

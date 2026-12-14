@@ -1,5 +1,7 @@
 # CacheOrchestrator Sample Playground
 
+The Playground enables the Admin API in Development only. For other environments, supply `Cache__Admin__Enabled=true` and `Cache__Admin__ApiKey` from the host if you need it. Keep the API private. The [Compose labs](labs/README.md) set their own local credentials.
+
 The interactive companion to the [Minimal sample](../CacheOrchestrator.Minimal). Use the browser UI to follow the Getting started flow, inspect cache decisions, change domain settings, and explore Redis and multi-instance topologies without writing a new project.
 
 <img src="../../docs/assets/sample-playground.png" alt="CacheOrchestrator Sample Playground showing cache controls and response diagnostics" width="800" />

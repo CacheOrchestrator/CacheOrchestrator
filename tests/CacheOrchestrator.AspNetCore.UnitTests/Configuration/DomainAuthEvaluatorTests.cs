@@ -215,6 +215,20 @@ public class DomainAuthEvaluatorTests
         DomainAuthEvaluator.ResolveAuthenticatedVaryKey(http, opts).Should().Be("auth");
     }
 
+    [Fact]
+    public void Anonymous_protected_endpoint_and_unidentified_principal_bypass_both_stores()
+    {
+        var http = new DefaultHttpContext();
+        http.SetEndpoint(new Endpoint(null, new EndpointMetadataCollection(
+            new Microsoft.AspNetCore.Authorization.AuthorizeAttribute()), "protected"));
+        var options = new DomainHttpCacheOptions { AuthBypassMode = AuthBypassMode.Never, VaryOutputCacheByUser = true };
+        DomainAuthEvaluator.ShouldBypassOutputCache(http, options).Should().BeTrue();
+        DomainAuthEvaluator.ShouldBypassDataCache(http, options).Should().BeTrue();
+        http.User = new ClaimsPrincipal(new ClaimsIdentity("cookie"));
+        DomainAuthEvaluator.ShouldBypassOutputCache(http, options).Should().BeTrue();
+        DomainAuthEvaluator.ShouldBypassDataCache(http, options).Should().BeTrue();
+    }
+
     private static DefaultHttpContext CreateHttp(bool authenticated, bool hasAuthorization)
     {
         var http = new DefaultHttpContext();

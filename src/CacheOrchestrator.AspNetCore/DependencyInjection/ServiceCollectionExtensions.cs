@@ -137,6 +137,7 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton<CacheIdentityContractCatalog>(sp =>
             new CacheIdentityContractCatalog(sp.GetServices<ICacheIdentityContract>()));
         services.AddHostedService<CacheIdentityResolutionHostedService>();
+        services.AddHostedService<DomainAuthStartupDiagnostics>();
     }
 
     private static void RegisterHttpDomainSettingCatalog(IServiceCollection services)
@@ -152,6 +153,14 @@ public static class ServiceCollectionExtensions
         CacheOrchestratorOptions.AdminOptions admin,
         HttpAdminOptions httpAdmin)
     {
+        // Validate the startup snapshot only. A later key removal must leave the options
+        // monitor usable so the endpoint filter can deny requests until the key is restored.
+        if (httpAdmin.Enabled && !httpAdmin.AllowUnauthenticated && string.IsNullOrWhiteSpace(httpAdmin.ApiKey))
+        {
+            throw new OptionsValidationException(Options.DefaultName, typeof(CacheOrchestratorHttpOptions),
+                ["Cache:Admin:ApiKey is required when Admin is enabled. Only use Cache:Admin:AllowUnauthenticated on an isolated development network."]);
+        }
+
         if (admin.Enabled || httpAdmin.Enabled)
         {
             services.RemoveAll<IDomainRuntimeOverrideStore>();

@@ -234,7 +234,7 @@ Admin Console App's exclusive pipeline mix is **Output Cache hit + fresh Data Ca
 | `DataCache.TtlSeconds` → `DataCacheTtl` | `Duration` (capped by `FusionCache.HardTtlSeconds` if soft is larger) |
 | `FusionCache.FailSafeSeconds` | `FailSafeMaxDuration` (+ fail-safe enabled when &gt; 0) |
 | `FusionCache.JitterSeconds` | `JitterMaxDuration` |
-| `FusionCache.EagerRefreshRatio` | `EagerRefreshThreshold` (`0` = disabled) |
+| `FusionCache.EagerRefreshRatio` | `EagerRefreshThreshold` (default `0`, disabled). Enable only for factories that can safely run outside the request. |
 | `FusionCache.FactorySoftTimeoutSeconds` / `FactoryHardTimeoutSeconds` | `FactorySoftTimeout` / `FactoryHardTimeout` |
 | `FusionCache.AllowBackground*` | distributed and backplane background work |
 

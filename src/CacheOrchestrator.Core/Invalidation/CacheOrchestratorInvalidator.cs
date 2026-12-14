@@ -130,8 +130,7 @@ internal sealed class CacheOrchestratorInvalidator : ICacheOrchestratorInvalidat
         }
 
         var aggregate = CacheInvalidationResult.Aggregate(parts);
-        await NotifyAfterAsync(batch, aggregate, cancellationToken).ConfigureAwait(false);
-        return aggregate;
+        return await NotifyAfterAsync(batch, aggregate, cancellationToken).ConfigureAwait(false);
     }
 
     /// <inheritdoc />
@@ -456,7 +455,7 @@ internal sealed class CacheOrchestratorInvalidator : ICacheOrchestratorInvalidat
                 logDomain, kind, entityKind, tags.Count, dataOk, outputOk, clusterPublish?.AllSucceeded);
         }
         if (notifyObservers)
-            await NotifyAfterAsync(observerContext, result, cancellationToken).ConfigureAwait(false);
+            return await NotifyAfterAsync(observerContext, result, cancellationToken).ConfigureAwait(false);
         return result;
     }
 
@@ -610,7 +609,7 @@ internal sealed class CacheOrchestratorInvalidator : ICacheOrchestratorInvalidat
         ? CacheInvalidationOrigin.RemoteCluster
         : CacheInvalidationOrigin.Local;
 
-    private async ValueTask NotifyAfterAsync(
+    private async ValueTask<CacheInvalidationResult> NotifyAfterAsync(
         CacheInvalidationContext context,
         CacheInvalidationResult result,
         CancellationToken cancellationToken)
@@ -624,7 +623,16 @@ internal sealed class CacheOrchestratorInvalidator : ICacheOrchestratorInvalidat
             catch (Exception ex)
             {
                 _logger.LogWarning(ex, "ICacheInvalidationObserver.OnAfterInvalidateAsync failed ({Observer})", observer.GetType().Name);
+                // Keep provider details out of the public result. Local eviction succeeded
+                // independently of observer delivery.
+                string error = $"Invalidation observer {observer.GetType().Name} failed ({ex.GetType().Name}).";
+                result = new CacheInvalidationResult(result.Scope, result.Tags, result.DataCacheSucceeded,
+                    result.OutputSucceeded, [.. result.Errors, error], result.ClusterPublish, result.IsSkipped)
+                {
+                    Parts = result.Parts
+                };
             }
         }
+        return result;
     }
 }

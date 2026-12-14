@@ -287,9 +287,8 @@ public sealed class CacheVaryMaterializer
 
     /// <summary>
     /// Output Cache always applies auth-user when varying by user.
-    /// Data Cache only does so when auth caching is intentional (<see cref="AuthBypassMode.Never"/>)
-    /// or when <see cref="DomainHttpCacheOptions.VaryByAuthClaimsArray"/> is configured — preserving
-    /// Data Cache keys under the default auth-bypass modes.
+    /// Partial bypass modes can admit a cookie identity or an Authorization header.
+    /// Partition those reads too. Preserve shared data under the default full bypass.
     /// </summary>
     private static bool ShouldIncludeAuthUserVary(DomainHttpCacheOptions options, CacheVarySurface surface)
     {
@@ -299,7 +298,7 @@ public sealed class CacheVaryMaterializer
         if (options.VaryByAuthClaimsArray is { Length: > 0 })
             return true;
 
-        return DomainAuthEvaluator.GetEffectiveAuthBypassMode(options) == AuthBypassMode.Never;
+        return DomainAuthEvaluator.GetEffectiveAuthBypassMode(options) != AuthBypassMode.AuthenticatedOrAuthorization;
     }
 
     /// <summary>

@@ -36,6 +36,14 @@ internal sealed class HybridDataCacheProvider :
         Flags = HybridCacheEntryFlags.DisableLocalCacheWrite | HybridCacheEntryFlags.DisableDistributedCacheWrite
     };
 
+    // Probe L2 without consulting the stale L1. A hit repopulates L1 with the
+    // distributed entry's remaining lifetime. Never cache a default value on a miss.
+    private static readonly HybridCacheEntryOptions DistributedRecheckOptions = new()
+    {
+        Flags = HybridCacheEntryFlags.DisableLocalCacheRead | HybridCacheEntryFlags.DisableDistributedCacheWrite
+            | HybridCacheEntryFlags.DisableUnderlyingData
+    };
+
     private sealed class PreparedDomainOptions
     {
         public required DomainCacheOptions DomainOptions { get; init; }
@@ -204,7 +212,13 @@ internal sealed class HybridDataCacheProvider :
             HybridProviderCacheEntry<T>? current = await _cache.GetOrCreateAsync<HybridProviderCacheEntry<T>?>(
                 physicalKey, static _ => ValueTask.FromResult<HybridProviderCacheEntry<T>?>(null),
                 RecheckOptions, tags, cancellationToken).ConfigureAwait(false);
-            if (current?.ValidationKey == stale.ValidationKey)
+            if (current?.ValidationKey != stale.ValidationKey)
+                return;
+
+            HybridProviderCacheEntry<T>? distributed = await _cache.GetOrCreateAsync<HybridProviderCacheEntry<T>?>(
+                physicalKey, static _ => ValueTask.FromResult<HybridProviderCacheEntry<T>?>(null),
+                DistributedRecheckOptions, tags, cancellationToken).ConfigureAwait(false);
+            if (distributed is null || distributed.ValidationKey == stale.ValidationKey)
                 await _cache.RemoveAsync(physicalKey, cancellationToken).ConfigureAwait(false);
         }
         finally

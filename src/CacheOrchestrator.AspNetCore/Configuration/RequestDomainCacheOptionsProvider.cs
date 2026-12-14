@@ -146,24 +146,21 @@ internal sealed class RequestDomainCacheOptionsProvider : IRequestDomainCacheOpt
         (int clientTtl, int clientTtlMin) = DomainClientCacheSettings.ResolveTtls(
             domainSettings.ClientCache, defaults.ClientCache, overlay);
 
+        var auth = DomainAuthSettings.Resolve(domainSettings, defaults, overlay);
         var resolved = new DomainHttpCacheOptions
         {
             CoreOptions = core,
             OutputCacheEnabled = overlay?.OutputCacheEnabled
                 ?? Pick(domainSettings.OutputCache?.Enabled, defaults.OutputCache?.Enabled, true),
-            AuthBypassMode = ResolveAuthBypassMode(overlay, domainSettings, defaults),
-            VaryOutputCacheByUser = overlay?.VaryOutputCacheByUser
-                ?? Pick(domainSettings.VaryOutputCacheByUser, defaults.VaryOutputCacheByUser, true),
+            AuthBypassMode = auth.Mode,
+            VaryOutputCacheByUser = auth.VaryByUser,
             TreatAuthorizationAsAuthSignal = overlay?.TreatAuthorizationAsAuthSignal
                 ?? Pick(domainSettings.TreatAuthorizationAsAuthSignal, defaults.TreatAuthorizationAsAuthSignal, true),
             AuthVaryIncludeAuthorizationHash = overlay?.AuthVaryIncludeAuthorizationHash
                 ?? Pick(domainSettings.AuthVaryIncludeAuthorizationHash, defaults.AuthVaryIncludeAuthorizationHash, true),
-            RequireAllAuthClaims = Pick(domainSettings.RequireAllAuthClaims, defaults.RequireAllAuthClaims, false),
-            VaryByAuthClaims = overlay?.VaryByAuthClaims
-                ?? domainSettings.VaryByAuthClaims
-                ?? defaults.VaryByAuthClaims,
-            DataCacheRespectAuthBypass = overlay?.DataCacheRespectAuthBypass
-                ?? Pick(domainSettings.DataCacheRespectAuthBypass, defaults.DataCacheRespectAuthBypass, true),
+            RequireAllAuthClaims = auth.RequireAllClaims,
+            VaryByAuthClaims = auth.ClaimTypes,
+            DataCacheRespectAuthBypass = auth.DataCacheRespectAuthBypass,
             ClientForcePrivateWhenAuthenticated = overlay?.ClientForcePrivateWhenAuthenticated
                 ?? Pick(
                     domainSettings.ClientCache?.ForcePrivateWhenAuthenticated,
@@ -237,13 +234,4 @@ internal sealed class RequestDomainCacheOptionsProvider : IRequestDomainCacheOpt
 
     private static TimeSpan Seconds(int value) =>
         TimeSpan.FromSeconds(value < 0 ? 0 : value);
-
-    private static AuthBypassMode ResolveAuthBypassMode(
-        HttpDomainRuntimeOverride? overlay,
-        DomainHttpCacheSettings domain,
-        DomainHttpCacheSettings defaults) =>
-        overlay?.AuthBypassMode
-        ?? domain.AuthBypassMode
-        ?? defaults.AuthBypassMode
-        ?? AuthBypassMode.AuthenticatedOrAuthorization;
 }

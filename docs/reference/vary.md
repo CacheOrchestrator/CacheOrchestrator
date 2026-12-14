@@ -94,7 +94,7 @@ The normalization lists do **not** negotiate a representation or enumerate every
 
 There is no inverse “Output Cache respects Data Cache” setting: Output Cache owns the request bypass through `AuthBypassMode`. `DataCacheRespectAuthBypass` only decides whether Data Cache follows the same signal.
 
-HTTP Data Cache includes **auth-user** in the key only when `AuthBypassMode` is `Never` **or** `VaryByAuthClaims` is set (`ShouldIncludeAuthUserVary`). Output Cache still varies by `auth-user` whenever authenticated traffic is cached and `VaryOutputCacheByUser` is true.
+HTTP Data Cache includes **auth-user** when user variation is enabled and either `VaryByAuthClaims` is set or the bypass mode allows some authenticated traffic (`Never`, `AuthenticatedIdentityOnly` or `AuthorizationHeaderOnly`). Output Cache still varies by `auth-user` whenever authenticated traffic is cached and `VaryOutputCacheByUser` is true.
 
 ### `AuthBypassMode`
 
@@ -104,6 +104,18 @@ HTTP Data Cache includes **auth-user** in the key only when `AuthBypassMode` is 
 | `AuthenticatedIdentityOnly` | Only `User.Identity.IsAuthenticated` |
 | `AuthorizationHeaderOnly` | Only `Authorization` header |
 | `AuthenticatedOrAuthorization` | Default (Identity **or** Authorization) |
+
+### Authentication warnings at startup
+
+The ASP.NET Core host logs one warning per affected domain under `CacheOrchestrator.Configuration.DomainAuthStartupDiagnostics`. It applies `DomainDefaults` before checking overrides. With no named domains it checks the defaults alone. Domains with both server caches disabled are skipped. The check runs at startup only and leaves cache behavior unchanged.
+
+| Warning | What to check |
+|---|---|
+| `AuthorizationHeaderOnly` with `RequireAllAuthClaims=false` | Cookie authentication alone allows a cache lookup. Use `AuthenticatedOrAuthorization` to bypass signed-in requests. |
+| Partial claims or a name used as a key | Two users can share the same name or tenant. For personalized data, select a unique identifier and every relevant tenant or issuer claim, then enable `RequireAllAuthClaims`. |
+| `VaryOutputCacheByUser=false` with a policy that allows sharing | Confirm that all callers sharing the key can receive the same response. |
+| `DataCacheRespectAuthBypass=false` | Check that the factory can safely share its result when authentication bypasses Output Cache. Restore the default `true` for personalized data. |
+| Strict claims with user variation disabled or no claim types | Both server caches bypass every request. Enable user variation and supply `VaryByAuthClaims`. |
 
 **Private dashboard (cache Output Cache and Data Cache per user):**
 
@@ -127,7 +139,7 @@ Default identity selection follows this order.
 | No usable identity above, `AuthVaryIncludeAuthorizationHash` is true, and the Authorization header is nonempty | A hash of the complete Authorization header. Different tokens can produce different cache entries for the same user. |
 | No material above is available | The shared sentinel `auth`. It does not identify an individual user. |
 
-These fallbacks do not independently bypass caching. With `AuthBypassMode: Never`, callers whose selected identity material is equal can share server entries, including callers who reach `auth`. `Cache-Control: private` affects downstream caches and does not separate users in Output Cache or Data Cache.
+With user variation enabled, an authentication signal that resolves only to `auth` bypasses Output Cache and, by default, Data Cache. Equal names or partial claim sets can still share entries. Anonymous requests to endpoints carrying authorization metadata bypass both stores unless `AllowAnonymous` applies. Keep authentication and authorization ahead of Output Cache. `Cache-Control: private` affects downstream caches and does not separate users in Output Cache or Data Cache.
 
 Use the claim type names actually present after authentication/claim mapping; `ClaimTypes.NameIdentifier` is a URI, not the literal string `NameIdentifier`. For personalized responses, the application must ensure the selected material is present, stable and unique within the cache's sharing boundary. Enforce that contract in authentication before enabling per-user caching; otherwise retain the default authenticated-request bypass.
 

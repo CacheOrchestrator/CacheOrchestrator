@@ -97,9 +97,15 @@ Empty input (null domain, no tags) → `CacheInvalidationResult.Skipped(...)` wi
 
 `ICacheInvalidationObserver` receives exactly one before/after pair per public invalidation call. `InvalidateDomainsAsync` reports `CacheInvalidationKind.Domains`; inspect `result.Parts` in the after callback for individual domain, store, and cluster outcomes. Call `InvalidateDomainAsync` separately only when separate observer operations are intentional.
 
-Invalidation and a concurrent cache fill can race: a fill that completes after eviction may publish a new entry under the same Version. When a release needs a strong generation boundary, change the domain Version so old and new fills cannot share physical keys.
-
 ### Isolating concurrent entity reads
+
+Successful invalidation evicts matching entries. A read already in progress can still cache an older value under the same key after eviction.
+
+| What the application needs | What to use |
+|---|---|
+| Evict a product after a write when a late result is acceptable | Call `InvalidateEntityAsync` after commit or use [EF Core invalidation](ef-core-invalidation.md). |
+| Keep a late read of the previous price out of subsequent HTTP reads | Bind `AddEntityRevisionContract` to the product route and update the revision with the price. |
+| Isolate an entire release of a catalog | Switch every host to a new domain `Version`. Readers using the new version use different keys for the whole domain. |
 
 For frequently updated detail routes, register a named `AddEntityRevisionContract` and bind it with `.WithCacheIdentity(["GET", "HEAD"], "product-revision")`. See the [runnable registration and endpoint](../../samples/CacheOrchestrator.Sample/Program.cs). OC and DC share the revision while the domain, entity kind and resource ID stay unchanged. Switching any of them triggers another read, including after a missing revision. Both OC and HTTP DC include the revision and the contract name. A late fill under the old revision remains unreachable to readers that see the new one. Tag invalidation still helps reclaim entries.
 
@@ -141,7 +147,7 @@ public async Task<ActionResult<IReadOnlyList<Product>>> List(...) { /* GetOrSetE
 
 ### Observers (audit / webhooks)
 
-Register one or more `ICacheInvalidationObserver` implementations. They run in DI registration order on the **same process** that called the invalidator. Exceptions from observers are logged and **do not** fail invalidation.
+Register one or more `ICacheInvalidationObserver` implementations. They run in DI registration order on the **same process** that called the invalidator. Exceptions from observers are logged and **do not** fail local eviction. Exceptions from after-observers, including Edge queue timeouts, also appear in `Errors` without their exception messages. Later background delivery failures are visible in logs and metrics only.
 
 Simple audit hook:
 

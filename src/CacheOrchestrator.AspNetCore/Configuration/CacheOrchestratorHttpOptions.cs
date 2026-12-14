@@ -39,6 +39,8 @@ internal sealed class HttpAdminOptions
 {
     public bool Enabled { get; set; }
 
+    public bool AllowUnauthenticated { get; set; }
+
     public string? ApiKey { get; set; }
 
     public string RoutePrefix { get; set; } = "/cache-admin/local";

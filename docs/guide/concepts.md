@@ -1,6 +1,6 @@
 # Concepts
 
-> **Guide** — domain model and the three cache layers.
+> **Guide** — domain model and the three primary cache layers plus optional Edge Cache.
 
 The getting-started tutorial used one domain to coordinate Client Cache, Output Cache, and Data Cache. This page explains the model behind that example so you can design domains for your own application.
 
@@ -9,7 +9,7 @@ CacheOrchestrator does not replace ASP.NET Core Output Caching, FusionCache, Hyb
 ## Table of Contents
 
 - [A domain keeps policy out of the endpoint](#a-domain-keeps-policy-out-of-the-endpoint)
-- [A request can stop at three layers](#a-request-can-stop-at-three-layers)
+- [Three primary layers and optional Edge Cache](#three-primary-layers-and-optional-edge-cache)
 - [One request uses one resolved snapshot](#one-request-uses-one-resolved-snapshot)
 - [Freshness has three controls](#freshness-has-three-controls)
 - [Entity identity enables targeted invalidation](#entity-identity-enables-targeted-invalidation)
@@ -39,9 +39,9 @@ That separation is the central idea. Endpoint code describes what the endpoint r
 
 A domain is not a cache store. Several domains can share one provider, and one application can map different domains to different Data Cache instances.
 
-## A request can stop at three layers
+## Three primary layers and optional Edge Cache
 
-A cacheable request moves from the client toward the data source:
+A cacheable request moves from the client toward the data source. With Edge enabled, a CDN or reverse proxy can serve the response between the client and ASP.NET Core. The diagram shows the three primary layers without Edge.
 
 <img src="../../docs/assets/drawing-01.svg" height="350" alt="A request passing through Client Cache, Output Cache, and Data Cache" />
 

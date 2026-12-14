@@ -36,6 +36,7 @@ import {
 } from "./tables.js";
 import { metricsOverviewSectionHtml } from "./views-metrics.js";
 import {
+  domainVersions,
   fetchWindowStatsIfNeeded,
   instancesUpClass,
   withWindowInstanceTraffic,
@@ -92,18 +93,15 @@ export async function paintOverviewBody(o, params, soft) {
     withWindowInstanceTraffic(o.instances || [], windowStats),
     instSort);
   // Version overlay from domain config API (current values).
-  let verByName = {};
+  let verByName = new Map();
   try {
     const cfgFan = await api("/api/domains");
-    verByName = Object.fromEntries((cfgFan.data || []).map((d) => [d.name, d.version]));
+    verByName = domainVersions(cfgFan);
   } catch { /* optional */ }
   if (!isCurrent()) return;
   const srcDomains = promOk ? (windowStats.domains || []) : [];
   const srcEndpoints = promOk ? (windowStats.endpoints || []) : [];
-  const domainsForTable = srcDomains.map((d) =>
-    (d.version == null || d.version === "") && verByName[d.name]
-      ? { ...d, version: verByName[d.name] }
-      : d);
+  const domainsForTable = srcDomains.map(d => ({ ...d, ...verByName.get(d.name) }));
   const top5Domains = sortDomains(domainsForTable, domSort).slice(0, 5);
   const top5Endpoints = sortEndpoints(srcEndpoints, epSort).slice(0, 5);
   const windowed = promOk;

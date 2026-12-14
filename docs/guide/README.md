@@ -9,7 +9,7 @@ If you have not used CacheOrchestrator before, begin with [Getting started](gett
 ## Recommended path
 
 1. [Getting started](getting-started.md) — build and run the first cached endpoints.
-2. [Concepts](concepts.md) — understand domains, the three layers, and the difference between TTL, invalidation, and `Version`.
+2. [Concepts](concepts.md) — understand domains, the three primary layers and optional Edge Cache, and the difference between TTL, invalidation, and `Version`.
 3. [Domain profiles](domain-profiles.md) — decide whether data changes as a snapshot or one entity at a time.
 4. [Packages](packages.md) — select host, Data Cache engine, Redis, and optional integrations.
 5. [Topologies](topologies.md) — place stores in memory or Redis and decide how instances coordinate.
@@ -53,7 +53,7 @@ The guide avoids reproducing the full configuration schema. When you know the de
 |--------|----------------------|
 | [Minimal sample](../../samples/CacheOrchestrator.Minimal) | One-minute Output Cache and Data Cache flow |
 | [Playground](../../samples/CacheOrchestrator.Sample) | Domain TTLs, Client Cache Schedule, CRUD, Redis, Admin, and observability |
-| [Topology labs](../../samples/CacheOrchestrator.Sample/labs/README.md) | Five Docker stages from one in-memory process to shared Redis and HttpBus |
+| [Topology labs](../../samples/CacheOrchestrator.Sample/labs/README.md) | Six Docker stages from one in-memory process to shared Redis and HttpBus |
 
 The topology labs are teaching environments rather than production blueprints. Use the [Deployment reference](../reference/deployment.md) when taking a layout to production.
 
@@ -63,6 +63,7 @@ The topology labs are teaching environments rather than production blueprints. U
 Domain
   └─ resolved policy snapshot
        ├─ Client Cache
+       ├─ Edge Cache (optional)
        ├─ ASP.NET Core Output Cache
        ├─ Data Cache through FusionCache or HybridCache
        └─ shared Version, vary material, and invalidation tags

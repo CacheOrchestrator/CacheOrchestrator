@@ -92,7 +92,7 @@ export async function renderMetrics(params = new URLSearchParams(), opts = {}) {
     if (!isCurrent()) return;
   } catch (err) {
     if (!isCurrent()) return;
-    if (soft && mainHasContent()) return;
+    if (soft && mainHasContent() && markStale($("#metricsLiveRoot"), err.message)) return;
     paintPage(`<div class="card">${emptyStateHtml("error", {
       title: "Cannot load metrics status",
       detail: err.message,
@@ -120,6 +120,7 @@ export async function renderMetrics(params = new URLSearchParams(), opts = {}) {
 
   if (status.status === "Disconnected") {
     setMetricsCapability("disconnected");
+    if (soft && markStale($("#metricsLiveRoot"), status.error)) return;
     const target = formatMetricsProvider(status);
     paintPage(`
       <div class="card">${emptyStateHtml("metrics-offline", {
@@ -161,20 +162,22 @@ export async function renderMetrics(params = new URLSearchParams(), opts = {}) {
       if (selDomains?.length) seriesQ.set("domains", selDomains.join(","));
       const summaryQ = appendMetricsRangeParams(new URLSearchParams());
       [summary, series] = await Promise.all([
-        api("/api/metrics/summary?" + summaryQ.toString()),
+        api("/api/metrics/summary?" + summaryQ.toString())
+          .catch(err => ({ status: "Disconnected", error: err.message })),
         api("/api/metrics/series?" + seriesQ.toString()),
       ]);
       if (!isCurrent()) return;
     }
   } catch (err) {
     if (!isCurrent()) return;
-    if (soft && mainHasContent()) return;
+    if (soft && mainHasContent() && markStale($("#metricsLiveRoot"), err.message)) return;
     paintPage(`<div class="card">${emptyStateHtml("error", { detail: err.message })}</div>`, soft);
     bindEmptyStateActions(main());
     return;
   }
 
   if (series.status === "Disconnected") {
+    if (soft && markStale($("#metricsLiveRoot"), series.error)) return;
     paintPage(`
       <div class="card">${emptyStateHtml("metrics-offline", {
         title: `${formatMetricsProvider(status)} · not connected`,
@@ -196,6 +199,7 @@ export async function renderMetrics(params = new URLSearchParams(), opts = {}) {
   const liveRoot = $("#metricsLiveRoot");
   const shownKey = liveRoot?.dataset?.metricsWindow;
   if (soft && liveRoot && shownKey === windowKey) {
+    clearStale(liveRoot);
     softUpdateKpis(summary, series);
     softUpdateMetricsGrid(series);
     bindEmptyStateActions(main());
@@ -210,6 +214,8 @@ export async function renderMetrics(params = new URLSearchParams(), opts = {}) {
       ${applyButtonHtml()}
     </form>
     <div id="metricsLiveRoot" data-metrics-range="${esc(resolvedRange)}" data-metrics-window="${esc(windowKey)}">
+      <h2>Summary across all domains</h2>
+      <div id="metricsKpis" class="kpi-row">${metricsKpiHtml(summary, series)}</div>
       <div class="grid-2 metrics-grid" id="metricsGrid">
         ${metricsPanelsHtml(series)}
       </div>
@@ -226,6 +232,23 @@ export async function renderMetrics(params = new URLSearchParams(), opts = {}) {
       domains: csvParamFromSelection(readMultiSelect(form, "metDom")),
     });
   });
+}
+
+export function markStale(mount, message) {
+  if (!mount?.querySelector(".metrics-grid")) return false;
+  let warning = mount.querySelector("[data-metrics-stale]");
+  if (!warning) {
+    warning = document.createElement("p");
+    warning.className = "banner warn";
+    warning.dataset.metricsStale = "1";
+    mount.prepend(warning);
+  }
+  warning.textContent = "Refresh failed. Showing previous data. " + (message || "");
+  return true;
+}
+
+function clearStale(mount) {
+  mount?.querySelector("[data-metrics-stale]")?.remove?.();
 }
 
 function metricsWindowKey(series) {
@@ -257,14 +280,14 @@ function softUpdateKpis(summary, series) {
   const root = $("#metricsKpis");
   if (!root) return;
   const vals = root.querySelectorAll("[data-kpi]");
-  if (vals.length < 5) {
+  if (vals.length < 5 || summary?.status === "Disconnected") {
     root.innerHTML = metricsKpiHtml(summary, series);
     return;
   }
   const map = {
     req: fmtRate(summary?.requestRate),
     oc: fmtShare(summary?.outputCacheHitShare),
-    fc: fmtShare(summary?.dataCacheHitRate),
+    dc: fmtShare(summary?.dataCacheHitRate),
     inv: fmtRate(summary?.invalidationRate),
     step: series?.step || "—",
   };
@@ -320,20 +343,23 @@ function softUpdateChartCards(grid, panels, baseOpts) {
     if (!card) continue;
     const host = card.querySelector("[data-chart-host]");
     const failed = p.queryFailed === true;
+    const stale = failed && host?.hasChildNodes();
     if (host) {
-      host.hidden = failed;
+      host.hidden = failed && !stale;
       if (!failed) updateChartInPlace(host, p.series || [], { ...baseOpts, unit: p.unit });
     }
     const expand = card.querySelector("[data-chart-expand]");
     if (expand) expand.hidden = failed;
+    const message = failed ? (p.warning || "Query failed.") : p.warning;
     let warn = card.querySelector(".chart-warn");
-    if (p.warning) {
+    if (message) {
       if (!warn) {
         warn = document.createElement("p");
-        warn.className = "muted chart-warn";
         card.appendChild(warn);
       }
-      if (warn.textContent !== p.warning) warn.textContent = p.warning;
+      warn.className = failed ? "banner warn chart-warn" : "muted chart-warn";
+      const text = stale ? "Showing previous data. " + message : message;
+      if (warn.textContent !== text) warn.textContent = text;
     } else if (warn) {
       warn.remove();
     }
@@ -346,6 +372,8 @@ function cssEscape(id) {
 }
 
 function metricsKpiHtml(summary, series) {
+  if (summary?.status === "Disconnected")
+    return `<p class="banner warn">Summary unavailable. ${esc(summary.error || "")}</p>`;
   return `
       <div class="kpi" title="${esc(METRIC_TITLES.rpsWindow)}"><div class="label">RPS</div><div class="value" data-kpi="req">${fmtRate(summary?.requestRate)}</div></div>
       <div class="kpi" title="${esc(METRIC_TITLES.outputCacheHitShare)}"><div class="label">OC hit %</div><div class="value" data-kpi="oc">${fmtShare(summary?.outputCacheHitShare)}</div></div>
@@ -500,17 +528,19 @@ export async function mountDetailMetrics(mountId, opts) {
   try {
     status = await api("/api/metrics/status");
     if (!active()) return;
-  } catch {
-    if (active() && !soft) el.innerHTML = "";
+  } catch (err) {
+    if (!active() || (soft && markStale(el, err.message))) return;
+    el.innerHTML = `<p class="banner warn">Charts unavailable. ${esc(err.message)}</p>`;
     return;
   }
 
   if (status.status === "NotConfigured") {
-    if (!soft) el.innerHTML = "";
+    el.innerHTML = "";
+    delete el.dataset.metricsReady;
     return;
   }
   if (status.status === "Disconnected") {
-    if (soft) return;
+    if (soft && markStale(el, status.error)) return;
     el.innerHTML = `<p class="muted">${esc(formatMetricsProvider(status))} · not connected${status.error ? `: ${esc(status.error)}` : "."}</p>`;
     return;
   }
@@ -532,13 +562,13 @@ export async function mountDetailMetrics(mountId, opts) {
     series = await api("/api/metrics/series?" + q.toString());
     if (!active()) return;
   } catch (err) {
-    if (!active() || soft) return;
+    if (!active() || (soft && markStale(el, err.message))) return;
     el.innerHTML = `<p class="muted">${esc(err.message)}</p>`;
     return;
   }
 
   if (series.status !== "Connected") {
-    if (soft) return;
+    if (soft && markStale(el, series.error)) return;
     el.innerHTML = `<p class="muted">${esc(series.error || "Not connected")}</p>`;
     return;
   }
@@ -550,6 +580,7 @@ export async function mountDetailMetrics(mountId, opts) {
   lastPanelMap = new Map([...lastPanelMap, ...panelMap]);
 
   if (soft && el.dataset.metricsWindow === windowKey) {
+    clearStale(el);
     const grid = el.querySelector(".metrics-grid");
     if (grid) {
       const baseOpts = chartOptsForRange(resolvedRange, {
@@ -598,6 +629,7 @@ export async function metricsOverviewSectionHtml(opts = {}) {
     if (status.status === "NotConfigured")
       return "";
     if (status.status === "Disconnected") {
+      if (opts.soft && markStale(opts.mountEl, status.error)) return null;
       return `<div class="card">
         <div class="card-head">
           <h2>Metrics <span class="badge">history</span></h2>
@@ -613,6 +645,7 @@ export async function metricsOverviewSectionHtml(opts = {}) {
     else appendMetricsRangeParams(q);
     const series = await api(`/api/metrics/series?${q.toString()}`);
     if (!isCurrent()) return "";
+    if (series.status === "Disconnected") throw new Error(series.error || "Metrics disconnected.");
     const resolvedRange = series.range || opts.range || getMetricsQueryArgs().range || "1h";
     const windowKey = metricsWindowKey(series);
     const list = series.panels || [];
@@ -624,6 +657,7 @@ export async function metricsOverviewSectionHtml(opts = {}) {
     // Soft path only when the same range is already shown.
     if (opts.soft && opts.mountEl) {
       const mount = opts.mountEl;
+      clearStale(mount);
       const root = mount.querySelector("[data-ov-metrics-card]");
       const grid = mount.querySelector(".metrics-grid");
       if (root && root.dataset.metricsWindow === windowKey && grid?.querySelector(".chart-card")) {
@@ -663,8 +697,10 @@ export async function metricsOverviewSectionHtml(opts = {}) {
     return `<div data-ov-metrics-card data-metrics-range="${esc(resolvedRange)}" data-metrics-window="${esc(windowKey)}">
       <div class="grid-2 metrics-grid" id="ovMetricsGrid">${cards || emptyStateHtml("metrics-empty")}</div>
     </div>`;
-  } catch {
-    return "";
+  } catch (err) {
+    if (!isCurrent()) return "";
+    if (opts.soft && markStale(opts.mountEl, err.message)) return null;
+    return `<p class="banner warn">Charts unavailable. ${esc(err.message)}</p>`;
   }
 }
 

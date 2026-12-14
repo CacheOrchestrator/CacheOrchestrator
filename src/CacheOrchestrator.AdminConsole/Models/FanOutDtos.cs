@@ -186,6 +186,10 @@ public sealed class InstanceCallResultDto
     /// <summary>Error or timeout message.</summary>
     public string? Error { get; init; }
 
+    /// <summary>Effective versions returned by this instance for a domain listing.</summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string, string>? DomainVersions { get; init; }
+
     /// <summary>Call duration in milliseconds.</summary>
     public double LatencyMs { get; init; }
 }

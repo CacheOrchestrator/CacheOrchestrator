@@ -78,7 +78,7 @@ public class EdgeInvalidationWorkerTests
     {
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var provider = new RecordingProvider(1, firstGate: release.Task);
-        var (worker, channel) = CreateWorker(provider, 0, capacity: 2, parallelism: 2);
+        var (worker, channel) = CreateWorker(provider, 0, capacity: 2, parallelism: 1);
         using var lifetime = worker;
         var token = TestContext.Current.CancellationToken;
         var a = new EdgeInvalidationTarget("a", provider.Name, "a", new Dictionary<string, string>());

@@ -148,16 +148,16 @@ public sealed class AdminFanOutService
         IReadOnlyList<AdminDomainConfigDto>? data = outcomes
             .FirstOrDefault(o => o.Succeeded && o.Value is not null)?.Value;
 
-        // When multiple instances return domains, merge by name (last write wins for display; callers can drill per instance).
+        // Keep a representative configuration and expose each instance's version separately.
         if (outcomes.Count(o => o.Succeeded && o.Value is not null) > 1)
         {
             Dictionary<string, AdminDomainConfigDto> map = new(StringComparer.Ordinal);
             foreach (InstanceCallOutcome<IReadOnlyList<AdminDomainConfigDto>> o in outcomes)
             {
-                if (o.Value is null)
+                if (!o.Succeeded || o.Value is null)
                     continue;
                 foreach (AdminDomainConfigDto d in o.Value)
-                    map[d.Name] = d;
+                    map.TryAdd(d.Name, d);
             }
 
             data = map.Values.OrderBy(d => d.Name, StringComparer.Ordinal).ToArray();
@@ -288,7 +288,7 @@ public sealed class AdminFanOutService
 
         AdminVersionRequest body = new()
         {
-            Version = !plan.Distribute && string.IsNullOrWhiteSpace(request.Version)
+            Version = string.IsNullOrWhiteSpace(request.Version)
                 ? $"rt-{Guid.NewGuid():N}"
                 : request.Version,
             Distribute = plan.Distribute
@@ -629,14 +629,8 @@ public sealed class AdminFanOutService
         {
             if (IsSkippedDownError(o.Error))
                 continue;
-            // Origin applied locally but peer bus publish failed — origin is still healthy.
-            if (o.LocalApplied)
-            {
-                _reachability.RecordSuccess(o.InstanceId, latencyMs: o.LatencyMs);
-                continue;
-            }
-
-            if (o.Succeeded)
+            // A rejected write or inconsistent receipt still proves HTTP reachability.
+            if (o.Succeeded || o.LocalApplied || o.StatusCode is >= 100 and < 500)
                 _reachability.RecordSuccess(o.InstanceId, latencyMs: o.LatencyMs);
             else
                 _reachability.RecordFailure(o.InstanceId, o.Error, o.LatencyMs);

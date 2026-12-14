@@ -124,7 +124,7 @@ Enable `VaryByAccept: true`, optionally with `AcceptNormalizationList`. Output C
 
 ### How do I vary by tenant claim?
 
-Set `AuthBypassMode: Never`, enable user variation, and add the claim name to `VaryByAuthClaims`, or register an `ICacheVaryContributor` for a custom identity rule. Remember that a tenant-only claim list shares one server cache entry across every user in that tenant — add a per-user claim when you need per-user separation.
+Set `AuthBypassMode: Never`, enable user variation and `RequireAllAuthClaims`, and add the claim name to `VaryByAuthClaims`, or register an `ICacheVaryContributor` for a custom identity rule. Remember that a tenant-only claim list shares one server cache entry across every user in that tenant — add a per-user claim when you need per-user separation.
 
 See [Vary](../reference/vary.md).
 

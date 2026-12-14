@@ -456,12 +456,16 @@ public class CacheOrchestratorInvalidatorTests
         observer
             .When(o => o.OnBeforeInvalidateAsync(Arg.Any<CacheInvalidationContext>(), Arg.Any<CancellationToken>()))
             .Do(_ => throw new InvalidOperationException("observer boom"));
+        observer.When(o => o.OnAfterInvalidateAsync(Arg.Any<CacheInvalidationContext>(),
+                Arg.Any<CacheInvalidationResult>(), Arg.Any<CancellationToken>()))
+            .Do(_ => throw new TimeoutException("private details"));
         _observers.Add(observer);
 
         CacheInvalidationResult result =
             await _sut.InvalidateDomainAsync("products", TestContext.Current.CancellationToken);
 
         result.Succeeded.Should().BeTrue();
+        result.Errors.Should().ContainSingle().Which.Should().Contain("TimeoutException").And.NotContain("private details");
         await AssertDataInvalidated("default", "domain:products");
     }
 

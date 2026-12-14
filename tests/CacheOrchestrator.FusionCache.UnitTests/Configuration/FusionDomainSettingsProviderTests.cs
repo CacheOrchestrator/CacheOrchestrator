@@ -17,6 +17,8 @@ public sealed class FusionDomainSettingsProviderTests
         DomainFusionCacheSettings second = provider.Get("catalog");
 
         second.Should().BeSameAs(first);
+        first.EagerRefreshRatio.Should().Be(0.8);
+        provider.Get("other").EagerRefreshRatio.Should().Be(0);
         configuration["Cache:Domains:catalog:FusionCache:JitterSeconds"] = "12";
         configuration.Reload();
 

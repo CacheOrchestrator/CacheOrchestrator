@@ -42,7 +42,7 @@ import {
 } from "./tables.js";
 import * as shell from "./shell.js";
 import { bindGotoHints, instancesUpClass } from "./views-shared.js";
-import { metricsOverviewSectionHtml } from "./views-metrics.js";
+import { markStale, metricsOverviewSectionHtml } from "./views-metrics.js";
 
 /** Live charts: shortest allowlisted window (Range picker is locked on this page). */
 const LIVE_CHART_RANGE = "15m";
@@ -336,6 +336,7 @@ function mountLiveCharts(metricsOk) {
   const mount = $("#liveMetricsMount");
   if (!mount) return;
   if (!metricsOk) {
+    if (markStale(mount, "Live metrics unavailable.")) return;
     mount.innerHTML = "";
     delete mount.dataset.ready;
     return;
@@ -348,7 +349,7 @@ function mountLiveCharts(metricsOk) {
     lookbackMarkerSec: 60,
   }).then((html) => {
     const m = $("#liveMetricsMount");
-    if (!m) return;
+    if (!m || m !== mount) return;
     if (html === null) {
       m.dataset.ready = "1";
       return;

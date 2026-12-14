@@ -74,11 +74,15 @@ public class CloudflareOutputCacheHttpTests
         time.Advance(TimeSpan.FromSeconds(400));
         using HttpResponseMessage approaching = await client.GetAsync("/catalog", TestContext.Current.CancellationToken);
         GetCloudflareMaxAge(approaching).Should().Be(300);
+        approaching.Headers.Date.Should().Be(time.GetUtcNow());
+        approaching.Headers.Age.Should().BeNull();
         approaching.Headers.GetValues("X-CacheOrchestrator").Single().Should().Contain("oc=hit");
 
         time.Advance(TimeSpan.FromSeconds(400));
         using HttpResponseMessage hold = await client.GetAsync("/catalog", TestContext.Current.CancellationToken);
         GetCloudflareMaxAge(hold).Should().Be(60);
+        hold.Headers.Date.Should().Be(time.GetUtcNow());
+        hold.Headers.Age.Should().BeNull();
 
         DateTimeOffset nextUpdate = time.GetUtcNow().AddHours(1);
         await app.Services.GetRequiredService<ICacheOrchestratorManagement>().PatchSettingsAsync(

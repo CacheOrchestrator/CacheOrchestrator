@@ -9,6 +9,7 @@ public static class ICacheOrchestratorInvalidatorExtensions
 {
     /// <summary>
     /// Invalidates a single entity using a generic resource id.
+    /// A read in progress can cache an older value after eviction.
     /// </summary>
     public static ValueTask<CacheInvalidationResult> InvalidateEntityAsync<TId>(
         this ICacheOrchestratorInvalidator invalidator,
@@ -23,6 +24,7 @@ public static class ICacheOrchestratorInvalidatorExtensions
 
     /// <summary>
     /// Invalidates many entities using generic resource ids.
+    /// Reads in progress can cache older values after eviction.
     /// </summary>
     public static ValueTask<CacheInvalidationResult> InvalidateEntitiesAsync<TId>(
         this ICacheOrchestratorInvalidator invalidator,

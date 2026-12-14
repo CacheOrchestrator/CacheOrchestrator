@@ -313,9 +313,9 @@ internal sealed class HttpClusterCommandBus : IClusterCommandBus
 
     internal static string? ResolveApiKey(HttpBusOptions options)
     {
-        if (!string.IsNullOrEmpty(options.Cluster.Bus.ApiKey))
+        if (!string.IsNullOrWhiteSpace(options.Cluster.Bus.ApiKey))
             return options.Cluster.Bus.ApiKey;
-        if (!string.IsNullOrEmpty(options.Admin.ApiKey))
+        if (!string.IsNullOrWhiteSpace(options.Admin.ApiKey))
             return options.Admin.ApiKey;
         return null;
     }

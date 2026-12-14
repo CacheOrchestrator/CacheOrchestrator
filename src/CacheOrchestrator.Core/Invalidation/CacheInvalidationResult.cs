@@ -47,8 +47,9 @@ public sealed class CacheInvalidationResult
     public bool IsSkipped { get; }
 
     /// <summary>
-    /// <see langword="true"/> when both data cache and Output Cache fully succeeded and the call was not skipped.
-    /// Cluster publish failures do not flip this flag.
+    /// <see langword="true"/> when local Data Cache and Output Cache eviction succeeded and the call was not skipped.
+    /// An earlier read can still cache an older value after eviction.
+    /// Cluster delivery and observer failures do not change this flag.
     /// </summary>
     public bool Succeeded => !IsSkipped && DataCacheSucceeded && OutputSucceeded;
 

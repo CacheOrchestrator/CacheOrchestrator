@@ -122,7 +122,8 @@ app.MapCacheOrchestratorAdmin(); // after routing is available; safe no-op when 
 |--------|---------|--------|
 | `Cache:InstanceId` | machine name | Single process id for Admin, cluster bus, diagnostics |
 | `Admin:Enabled` | `false` | Disabled at startup means no routes or counters. Disabling mapped routes at runtime returns 404. |
-| `Admin:ApiKey` | empty | With no key at startup, enabled routes are open and log a warning. Use this mode only on a local development host. Once configured, a key is required until restart. |
+| `Admin:ApiKey` | empty | Required when enabled unless explicitly opened for development. Once configured, a key is required until restart. |
+| `Admin:AllowUnauthenticated` | `false` | Permit keyless startup only on an isolated development host. A configured key always wins. |
 | `Admin:RoutePrefix` | `/cache-admin/local` | Must match Admin Console App `AdminApiPathPrefix` |
 | `Admin:TrackEndpoints` | `true` | Per-route counters |
 | `Admin:TrackLatency` | `false` | Extra cost if true (Admin `/stats` factory duration sums) |
@@ -164,7 +165,7 @@ For a settings PATCH, the Console preserves an origin's structured HTTP 503 with
 
 Send `clientCache.scheduledUpdateUtc` as a complete ISO date and time with `Z` or a numeric offset such as `2030-01-03T14:00:00+02:00`. The latter schedules noon UTC everywhere. A missing date, time or offset produces HTTP 400.
 
-An empty **Bump version** field generates one stamp for the entire operation. The Console generates it in fan-out mode and the origin generates it in bus-distribute mode. After a partial fan-out, copy `data.effective.version` from the result into the Version field to retry the same stamp.
+An empty **Bump version** field generates one stamp for the entire operation. The Console generates it before sending either a direct fan-out or a single bus-distributed request and verifies the returned stamp. After a partial fan-out, copy `data.effective.version` from the result into the Version field to retry the same stamp.
 
 Never combine full Admin Console App fan-out **and** `distribute:true` for the same action — the Admin Console App chooses one path automatically.
 
@@ -173,6 +174,8 @@ Receive path for peers: `MapCacheOrchestratorHttpBus()` (not gated on `Admin:Ena
 Deep dive (membership, commands, metrics, security): **[cluster-bus.md](cluster-bus.md)**.
 
 ### Auth header
+
+Use a direct HTTPS URL for every instance. The Console sends the key only to the configured endpoint and does not follow redirects. Keep the Console private behind an authenticated gateway. Its outbound key does not authenticate incoming requests.
 
 When `ApiKey` is set, every Admin API call must send:
 
@@ -373,7 +376,7 @@ Section: `AdminConsole` → `AdminConsoleOptions`.
 | `ApiKey` | Sent as `X-CacheOrchestrator-Admin-Key` to every instance (**must match** each app’s `Cache:Admin:ApiKey`) |
 | `RequestTimeoutMs` | Per-instance HTTP timeout in milliseconds (1–120000), including response headers and body. Reported latency includes the body transfer. |
 | `Parallelism` | Max concurrent fan-out (1–64) |
-| `DownReprobeSeconds` | After an instance is Down, skip HTTP to it for this many seconds (5–300, default 15), then re-probe |
+| `DownReprobeSeconds` | Skip unreachable instances for this many seconds (5–300, default 15), then re-probe. A write rejected with HTTP 4xx or a mismatched receipt remains immediately retryable. |
 | `AdminApiPathPrefix` | Path on each instance (must match `RoutePrefix`) |
 | `Instances[].id` | Stable UI / filter id |
 | `Instances[].url` | **Base URL only** (scheme + host + port) — no `/cache-admin/...` path |
@@ -419,7 +422,9 @@ When **not configured**, statistics and charts are unavailable (UI shows Metrics
 | `GET /api/stats/window` | Domain/endpoint counters + shares + impact + hints for the selected window (`range` and/or `from`/`to`, optional `domains`) |
 
 | `GET /api/metrics/series` | Chart panels (`range`, `from`/`to`, `panels`, `domains`, `instances`, `routes`) |
-| `GET /api/metrics/summary` | Compact rates/shares for the window |
+| `GET /api/metrics/summary` | Rates and shares across all domains for the displayed window. Custom windows use the snapped duration in seconds. |
+
+The Domains view compares `results[].domainVersions` across successful instance responses. Missing or different versions are shown per instance. Failed configuration calls are reported separately.
 
 Overview, Domains, Endpoints, detail **traffic**, header KPIs, and **Hints** use `/api/stats/window` only. **Green underline** = current config/identity (Version, TTL, …), not the window. Admin API process counters are **not** used for Admin Console App stats.
 

@@ -197,10 +197,9 @@ The following examples are domain entries placed under `Cache:Domains`.
 "user-dashboard": {
   "AuthBypassMode": "Never",
   "VaryOutputCacheByUser": true,
-  "ClientCache": {
-    "Cacheability": "Private",
-    "TtlSeconds": 60
-  },
+  "RequireAllAuthClaims": true,
+  "VaryByAuthClaims": [ "sub", "tenant_id" ],
+  "ClientCache": { "Cacheability": "NoStore" },
   "OutputCache": {
     "TtlSeconds": 30
   }
@@ -208,7 +207,7 @@ The following examples are domain entries placed under `Cache:Domains`.
 }
 ```
 
-Alice and Bob both call `GET /api/me/summary`. With no `VaryByAuthClaims`, the server stores two entries from the authenticated identity name (`auth-user=u:alice` and `u:bob`). If you set `VaryByAuthClaims`, include a per-user claim (for example `sub`) — a tenant-only list shares one entry across users. The browser may cache privately for 60 seconds. A shared CDN must not treat the response as public.
+Alice and Bob each get a separate server entry when their `sub` values differ. Use the actual claim names after authentication and include every relevant tenant or issuer dimension. Missing or ambiguous claims bypass both server caches. Strict mode disables client and Edge storage. See [authenticated variation](vary.md#authorization).
 
 **Public tiles with an API key (one shared entry):**
 
@@ -242,7 +241,7 @@ On response start the policy sets:
 
 ## Related
 
-- [Guide — concepts](../guide/concepts.md) — domain model and the three cache layers  
+- [Guide — concepts](../guide/concepts.md) — domain model, three primary layers and optional Edge Cache
 - [vary.md](vary.md) — shared vary matrix for Output Cache and Data Cache  
 - [cache-keys.md](cache-keys.md) — Output Cache prefix, vary, and Version  
 - [cache-identity.md](cache-identity.md) — per-method identity bindings (`WithCacheIdentity`, content-hash)  

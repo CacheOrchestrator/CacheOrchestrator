@@ -279,10 +279,7 @@ public sealed class MetricsQueryService
     {
         DateTimeOffset now = _time.GetUtcNow();
         var window = MetricsWindow.Resolve(range, from, to, now);
-        // Summary rate() windows use a relative token nearest the absolute duration.
-        string rateWindow = window.IsAbsolute
-            ? MetricsRange.NearestToken(window.End - window.Start)
-            : window.RangeLabel;
+        string rateWindow = window.IsAbsolute ? window.PromRangeDuration : window.RangeLabel;
 
         MetricsStatusDto status = await GetStatusAsync(probe: true, cancellationToken).ConfigureAwait(false);
         if (status.Status != MetricsStoreStatusCodes.Connected)

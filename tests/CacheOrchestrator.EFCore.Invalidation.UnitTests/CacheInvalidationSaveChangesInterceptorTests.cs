@@ -250,7 +250,7 @@ public class CacheInvalidationSaveChangesInterceptorTests
     }
 
     [Fact]
-    public async Task OwnedEntity_IsNotInvalidated()
+    public async Task OwnedEntity_OnlyInvalidatesItsOwnerIncludingChangesAndReplacement()
     {
         ICacheOrchestratorInvalidator inv = CreateInvalidator();
         CacheInvalidationSaveChangesInterceptor interceptor = CreateInterceptor(inv);
@@ -260,7 +260,16 @@ public class CacheInvalidationSaveChangesInterceptorTests
                 .AddInterceptors(interceptor)
                 .Options);
 
-        db.Orders.Add(new Order { Address = new Address { City = "Ljubljana" } });
+        var order = new Order { Address = new Address { City = "Ljubljana" } };
+        db.Orders.Add(order);
+        await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        inv.ClearReceivedCalls();
+        order.Address.City = "Kranj";
+        await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        await inv.Received(1).InvalidateEntitiesAsync(
+            "store", "orders", Arg.Is<IEnumerable<string>>(ids => ids.Single() == order.Id.ToString()), Arg.Any<CancellationToken>());
+        inv.ClearReceivedCalls();
+        order.Address = new Address { City = "Maribor" };
         await db.SaveChangesAsync(TestContext.Current.CancellationToken);
 
         await inv.Received(1).InvalidateEntitiesAsync(

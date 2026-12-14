@@ -175,6 +175,9 @@ dotnet add package CacheOrchestrator.Redis
 
 Register the library in your `Program.cs`:
 ```csharp
+using CacheOrchestrator.DependencyInjection;
+using CacheOrchestrator.Redis;
+
 builder.Services.AddCacheOrchestrator(builder.Configuration, o => o.AddRedisBackend());
 ```
 
@@ -242,7 +245,7 @@ The library is **modular**. `CacheOrchestrator.Core` provides the foundational p
 | [CacheOrchestrator.FusionCache](https://www.nuget.org/packages/CacheOrchestrator.FusionCache) | FusionCache Data Cache provider. |
 | [CacheOrchestrator.HybridCache](https://www.nuget.org/packages/CacheOrchestrator.HybridCache) | HybridCache Data Cache provider. |
 | [CacheOrchestrator.Redis](https://www.nuget.org/packages/CacheOrchestrator.Redis) | Meta package combining the Redis Output Cache store and the Redis L2 cache and backplane for FusionCache. |
-| [CacheOrchestrator.AspNetCore.FusionCache](src/CacheOrchestrator.AspNetCore.FusionCache/README.md) | FusionCache Output Cache store for ASP.NET Core. [Available from source](docs/how-to/composition.md#fusioncache-output-store) pending its first NuGet release. |
+| [CacheOrchestrator.AspNetCore.FusionCache](src/CacheOrchestrator.AspNetCore.FusionCache/README.md) | FusionCache Output Cache store for ASP.NET Core. [Installation and configuration for 3.1](docs/how-to/composition.md#fusioncache-output-store). |
 | [CacheOrchestrator.AspNetCore.Redis](https://www.nuget.org/packages/CacheOrchestrator.AspNetCore.Redis) | Redis Output Cache store for ASP.NET Core. |
 | [CacheOrchestrator.FusionCache.Redis](https://www.nuget.org/packages/CacheOrchestrator.FusionCache.Redis) | Redis L2 cache and backplane for the FusionCache Data Cache provider. |
 | [CacheOrchestrator.HttpBus](https://www.nuget.org/packages/CacheOrchestrator.HttpBus) | HTTP cluster bus for distributing invalidations and domain configuration changes across instances. |
@@ -262,6 +265,8 @@ The library is **modular**. `CacheOrchestrator.Core` provides the foundational p
 
 > [!IMPORTANT]
 > CacheOrchestrator 3.x is a full redesign. Applications using 1.x, 2.x or a v3 beta require manual migration.
+
+For [3.0 to 3.1](docs/guide/upgrading-to-3.md#moving-from-30-to-31), plan for cold reads in both Output Cache and Data Cache. All Data Cache keys move from `co3:` to `co3.1:`.
 
 See the [3.x upgrade guide](docs/guide/upgrading-to-3.md) for version-specific changes, deployment steps and rollback guidance.
 

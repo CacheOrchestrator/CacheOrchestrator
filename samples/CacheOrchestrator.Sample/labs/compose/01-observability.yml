@@ -15,6 +15,8 @@ services:
     ports:
       - "127.0.0.1:5289:8080"
     environment:
+      Cache__Admin__Enabled: "true"
+      Cache__Admin__ApiKey: ${CO_LAB_ADMIN_KEY:-local-lab-only}
       Cache__InstanceId: playground-1
     volumes:
       - ../config/01/playground.Production.json:/app/appsettings.Production.json:ro
@@ -40,7 +42,7 @@ services:
     ports:
       - "127.0.0.1:5188:8080"
     environment:
-      AdminConsole__ApiKey: dev-admin-key
+      AdminConsole__ApiKey: ${CO_LAB_ADMIN_KEY:-local-lab-only}
     volumes:
       - ../config/01/admin.Production.json:/app/appsettings.Production.json:ro
     depends_on:

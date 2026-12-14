@@ -673,7 +673,7 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
         }
 
         if ((registered && !finalized)
-            || DomainAuthEvaluator.StrictIdentityChanged(http, opts)
+            || DomainAuthEvaluator.ShouldBypassOutputCache(http, opts)
             || blocked is true
             || !IsCacheableStatusCode(http.Response.StatusCode, opts.CacheableStatusCodesArray)
             || http.Response.Headers.ContainsKey(HeaderNames.SetCookie)
@@ -864,9 +864,11 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
         bool cacheableStatus = IsCacheableStatusCode(sc, config.CacheableStatusCodesArray)
             || sc == StatusCodes.Status304NotModified;
 
-        if (response.Headers.ContainsKey(HeaderNames.SetCookie) ||
+        if (DomainAuthEvaluator.ShouldBypassOutputCache(httpContext, config) ||
+            response.Headers.ContainsKey(HeaderNames.SetCookie) ||
             response.Headers.ContainsKey(HeaderNames.Authorization))
         {
+            httpContext.Items[EndpointStorageBlockedKey] = true;
             HttpHelper.ApplyNoCache(response);
             client = ClientCacheClass.Blocked;
         }
@@ -896,13 +898,21 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
             ClientCacheability? cacheabilityOverride = forcedClient == ClientCacheClass.Private
                 || ShouldForcePrivate(httpContext, config) ? ClientCacheability.Private : null;
 
+            DateTimeOffset now = timeProvider.GetUtcNow();
             ClientCacheHeaderGenerator.Result built = ClientCacheHeaderGenerator.Build(
                 config,
-                timeProvider.GetUtcNow(),
+                now,
                 cacheabilityOverride);
             response.Headers.CacheControl = built.Header;
             phase = built.Phase;
             ClientCacheability effectiveCacheability = cacheabilityOverride ?? config.ClientCacheability;
+            if (hit && effectiveCacheability != ClientCacheability.NoStore)
+            {
+                // The origin issues a new downstream lifetime on every replay. The age
+                // of our internal OC entry would otherwise consume that lifetime twice.
+                response.Headers.Date = now.ToString("R", System.Globalization.CultureInfo.InvariantCulture);
+                response.Headers.Remove(HeaderNames.Age);
+            }
             client = effectiveCacheability switch
             {
                 ClientCacheability.Private => ClientCacheClass.Private,

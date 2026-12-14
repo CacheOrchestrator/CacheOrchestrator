@@ -86,11 +86,21 @@ public class AdminRegistrationTests
     }
 
     [Theory]
+    [InlineData(null)]
+    [InlineData("  ")]
+    public async Task Admin_requires_a_key_unless_explicitly_open(string? key)
+    {
+        Func<Task> start = () => CreateHostAsync(enabled: true, apiKey: key);
+        await start.Should().ThrowAsync<Microsoft.Extensions.Options.OptionsValidationException>()
+            .WithMessage("*Cache:Admin:ApiKey*");
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task AdminReload_PreservesProtectionAndHonorsDisable(bool initiallyProtected)
     {
-        using IHost host = await CreateHostAsync(enabled: true, apiKey: initiallyProtected ? "first" : null);
+        using IHost host = await CreateHostAsync(enabled: true, apiKey: initiallyProtected ? "first" : null, allowUnauthenticated: !initiallyProtected);
         using HttpClient client = host.GetTestClient();
         var config = (IConfigurationRoot)host.Services.GetRequiredService<IConfiguration>();
         const string health = "/cache-admin/local/health";
@@ -130,7 +140,7 @@ public class AdminRegistrationTests
     [Fact]
     public async Task AdminReload_ProtectionPersistsEvenWhenNoRequestUsedTheNewKey()
     {
-        using IHost host = await CreateHostAsync(enabled: true);
+        using IHost host = await CreateHostAsync(enabled: true, allowUnauthenticated: true);
         var config = (IConfigurationRoot)host.Services.GetRequiredService<IConfiguration>();
         config["Cache:Admin:ApiKey"] = "temporary";
         config.Reload();
@@ -267,7 +277,8 @@ public class AdminRegistrationTests
     private static async Task<IHost> CreateHostAsync(
         bool enabled,
         string? apiKey = null,
-        string? instanceId = null)
+        string? instanceId = null,
+        bool allowUnauthenticated = false)
     {
         IHostBuilder builder = new HostBuilder()
             .ConfigureWebHost(web =>
@@ -276,6 +287,7 @@ public class AdminRegistrationTests
                 web.ConfigureServices(services =>
                 {
                     IConfiguration config = BuildConfig(enabled, apiKey, instanceId);
+                    config["Cache:Admin:AllowUnauthenticated"] = allowUnauthenticated.ToString();
                     services.AddSingleton(config);
                     services.AddLogging();
                     services.AddRouting();

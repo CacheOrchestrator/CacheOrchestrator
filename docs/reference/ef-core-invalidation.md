@@ -2,7 +2,10 @@
 
 > **Reference** — purge mapped entities after the owning transaction commits.
 
-Package **`CacheOrchestrator.EFCore.Invalidation`**. After `SaveChanges` / `SaveChangesAsync` succeeds and its owning transaction commits, the cache for the rows that changed is purged through `ICacheOrchestratorInvalidator`.
+Package **`CacheOrchestrator.EFCore.Invalidation`**. After `SaveChanges` / `SaveChangesAsync` succeeds and its owning transaction commits, the interceptor requests eviction of entries for the changed rows through `ICacheOrchestratorInvalidator`.
+
+> [!IMPORTANT]
+> A query that read the old row before commit can still populate the cache after eviction. For HTTP detail routes that must exclude those results, [bind an entity revision contract](invalidation.md#isolating-concurrent-entity-reads). The revision must change atomically with every change to the response, including changes to related rows.
 
 Package README: [src/CacheOrchestrator.EFCore.Invalidation/README.md](../../src/CacheOrchestrator.EFCore.Invalidation/README.md). See also [invalidation.md](invalidation.md), [domain-profiles.md](../guide/domain-profiles.md), [Data Cache](data-cache.md), [configuration.md](configuration.md).
 
@@ -104,7 +107,7 @@ No type list in appsettings. First match wins:
 2. `[CacheEntity]` on the CLR type (`entry.Metadata.ClrType`)  
 3. `Map<T>` at DI registration  
 
-Unmapped types, owned types, and keyless types are skipped (no throw).
+Changes to tracked owned values, including replacements and nested values, invalidate the mapped root owner even when EF leaves it `Unchanged`. Owned values have no separate invalidation scope. Unmapped and keyless roots are skipped. The interceptor issues no queries to find missing principals or unloaded dependents. For database cascades affecting unloaded dependents, invalidate the affected dependent kind explicitly after commit.
 
 ### 1. Fluent (`OnModelCreating` / `IEntityTypeConfiguration<T>`)
 

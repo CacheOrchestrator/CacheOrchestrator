@@ -255,6 +255,7 @@ public class MetricsQueryServiceTests
         public bool FailFirstRangeOnly { get; set; }
         private int _rangeCalls;
         public List<DateTimeOffset?> InstantTimes { get; } = [];
+        public List<string> InstantQueries { get; } = [];
         public string? LastPromQl { get; private set; }
         public DateTimeOffset? LastRangeStart { get; private set; }
         public DateTimeOffset? LastRangeEnd { get; private set; }
@@ -283,6 +284,7 @@ public class MetricsQueryServiceTests
             CancellationToken cancellationToken = default)
         {
             InstantTimes.Add(timeUtc);
+            InstantQueries.Add(promQl);
             return Task.FromResult(InstantHandler(promQl));
         }
     }
@@ -299,6 +301,7 @@ public class MetricsQueryServiceTests
     }
 
     [Theory]
+    [InlineData("1735657200", "1735693200")]
     [InlineData("1735689600", "1735693200")]
     [InlineData("2025-01-01T01:00:07+01:00", "2025-01-01T02:00:13+01:00")]
     [InlineData(null, null)]
@@ -316,6 +319,8 @@ public class MetricsQueryServiceTests
         if (from is not null)
             Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1735693200), summary.ToUtc);
         Assert.All(client.InstantTimes, time => Assert.Equal(summary.ToUtc, time));
+        string interval = from is null ? "1h" : $"{(summary.ToUtc!.Value - summary.FromUtc!.Value).TotalSeconds}s";
+        Assert.All(client.InstantQueries, query => Assert.Contains($"[{interval}]", query));
     }
 
     [Theory]

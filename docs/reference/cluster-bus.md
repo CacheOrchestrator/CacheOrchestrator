@@ -262,6 +262,8 @@ Header **`X-CacheOrchestrator-Admin-Key`** (same as Admin API):
 2. Else `Cache:Admin:ApiKey`  
 3. Else startup validation fails, unless `AllowUnauthenticated: true` explicitly opens the endpoints
 
+Use direct peer URLs. The built-in client does not follow redirects. The receive endpoint rejects apply bodies above 1 MiB with HTTP 413, including chunked requests. Split large invalidation lists before publishing.
+
 Authentication uses a constant-time key comparison. Receive handling also rejects commands older than `CommandMaxAgeSeconds` or further in the future than `ClockSkewSeconds`; `CommandId` deduplication then blocks repeated delivery inside its window. Prefer TLS plus a private network or mTLS in front of instances for production.
 
 ### Partial failure

@@ -247,20 +247,6 @@ public static class MetricsRange
         return "1h";
     }
 
-    /// <summary>Best relative token for a duration (summary rate window / display).</summary>
-    public static string NearestToken(TimeSpan duration)
-    {
-        if (duration <= TimeSpan.FromMinutes(20))
-            return "15m";
-        if (duration <= TimeSpan.FromHours(2))
-            return "1h";
-        if (duration <= TimeSpan.FromHours(8))
-            return "6h";
-        if (duration <= TimeSpan.FromHours(30))
-            return "24h";
-        return "7d";
-    }
-
     /// <summary>
     /// Parses a Prometheus duration token used as <c>query_range</c> step
     /// (e.g. <c>15s</c>, <c>1m</c>, <c>2m</c>, <c>15m</c>, <c>1h</c>).

@@ -16,6 +16,9 @@ public class FusionEntryLifetimeTests
         options.Duration.Should().Be(TimeSpan.FromHours(12));
         options.JitterMaxDuration.Should().Be(TimeSpan.FromMinutes(1));
         options.IsFailSafeEnabled.Should().BeTrue();
+        options.EagerRefreshThreshold.Should().BeNull();
+        FusionEntryOptionsFactory.Create(new DomainCacheOptions(), new DomainFusionCacheSettings { EagerRefreshRatio = 0.9 })
+            .EagerRefreshThreshold.Should().Be(0.9f);
         options.FailSafeMaxDuration.Should().Be(TimeSpan.FromDays(1));
     }
 

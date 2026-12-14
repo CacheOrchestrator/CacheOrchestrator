@@ -27,14 +27,14 @@ internal sealed class AdminApiKeyEndpointFilter : IEndpointFilter, IDisposable
         _options = options;
         // All mapped routes share this instance. Never downgrade a protected host on reload,
         // including a key rotation that occurs between requests.
-        _requiresKey = !string.IsNullOrEmpty(startup.Value.Admin.ApiKey);
+        _requiresKey = !string.IsNullOrWhiteSpace(startup.Value.Admin.ApiKey);
         _subscription = options.OnChange((current, _) => ObserveKey(current.Admin));
         ObserveKey(options.CurrentValue.Admin);
     }
 
     private void ObserveKey(HttpAdminOptions admin)
     {
-        if (!string.IsNullOrEmpty(admin.ApiKey))
+        if (!string.IsNullOrWhiteSpace(admin.ApiKey))
             _requiresKey = true;
     }
 
@@ -48,12 +48,12 @@ internal sealed class AdminApiKeyEndpointFilter : IEndpointFilter, IDisposable
             return Results.NotFound();
 
         string? configured = admin.ApiKey;
-        if (string.IsNullOrEmpty(configured))
-            return _requiresKey ? Results.Unauthorized() : await next(context).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(configured))
+            return _requiresKey || !admin.AllowUnauthenticated ? Results.Unauthorized() : await next(context).ConfigureAwait(false);
 
         HttpContext http = context.HttpContext;
         if (!http.Request.Headers.TryGetValue(HeaderName, out Microsoft.Extensions.Primitives.StringValues provided)
-            || provided.Count == 0
+            || provided.Count != 1
             || !FixedTimeEquals(configured, provided.ToString()))
         {
             return Results.Unauthorized();

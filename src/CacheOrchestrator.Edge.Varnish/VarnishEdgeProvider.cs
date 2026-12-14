@@ -30,8 +30,10 @@ internal sealed class VarnishEdgeProvider : IEdgeResponseProvider, IEdgeInvalida
     public EdgeProviderCapabilities Capabilities { get; } = new()
     {
         SupportsTagInvalidation = true,
-        MaxResponseTagBytes = 16 * 1024,
-        MaxInvalidationBatchSize = 100,
+        // Varnish defaults to 8 KiB per header line. Allow for the name, ": " and CRLF.
+        // Projected tags are 86 ASCII bytes plus a space between adjacent tags.
+        MaxResponseTagBytes = 8192 - TagHeader.Length - 4,
+        MaxInvalidationBatchSize = (8192 - PurgeHeader.Length - 4 + 1) / 87,
         SupportsStaleWhileRevalidate = true,
         SupportsStaleIfError = false
     };

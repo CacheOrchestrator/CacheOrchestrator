@@ -112,7 +112,7 @@ internal sealed class EdgeInvalidationWorker : BackgroundService
                 Metrics.SetPending(pendingJobs, groups.Count, oldestPending);
 
                 // Bound the look-ahead even when all queued jobs belong to a retrying target.
-                if (!closed && active.Count < options.MaxParallelism && pendingJobs < _channel.Capacity)
+                if (!closed && pendingJobs < _channel.Capacity)
                     readable ??= reader.WaitToReadAsync(_abortToken).AsTask();
 
                 if (active.Count > 0)
@@ -191,6 +191,8 @@ internal sealed class EdgeInvalidationWorker : BackgroundService
             {
                 cancellationToken.ThrowIfCancellationRequested();
                 await InvalidateBatchAsync(provider, target, batch, cancellationToken).ConfigureAwait(false);
+                // Terminal failures have already been counted and logged. Only unfinished
+                // batches belong in the shutdown report.
                 tags.ExceptWith(batch);
             }
         }
@@ -277,14 +279,9 @@ internal sealed class EdgeInvalidationWorker : BackgroundService
 
             TimeSpan delay = result.RetryAfter ?? TimeSpan.FromSeconds(Math.Min(
                 86400d, queueOptions.RetryBaseDelaySeconds * Math.Pow(2, Math.Min(attempt - 1, 31))));
-            // Split long provider delays without overflowing a timer or shortening Retry-After.
-            while (delay > TimeSpan.FromDays(1))
-            {
-                await Task.Delay(TimeSpan.FromDays(1), cancellationToken).ConfigureAwait(false);
-                delay -= TimeSpan.FromDays(1);
-            }
-            if (delay < TimeSpan.Zero)
-                delay = TimeSpan.Zero;
+            // A provider-supplied delay must not monopolize a worker slot indefinitely.
+            if (result.RetryAfter.HasValue)
+                delay = TimeSpan.FromTicks(Math.Clamp(delay.Ticks, 0, TimeSpan.FromMinutes(1).Ticks));
             await Task.Delay(delay + TimeSpan.FromMilliseconds(Random.Shared.Next(0, 251)), cancellationToken).ConfigureAwait(false);
         }
     }

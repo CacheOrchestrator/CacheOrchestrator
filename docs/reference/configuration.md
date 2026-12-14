@@ -126,7 +126,7 @@ services.AddCacheOrchestratorEdge(configuration, edge =>
 | `EdgeInstances:{name}:Varnish:ApiKeyHeaderName` | string | `X-CacheOrchestrator-Key` | Header carrying the optional API key |
 | `EdgeQueue:Capacity` | int | `1024` | Channel capacity at startup. The worker buffers up to this many additional pending jobs. Restart to resize both. |
 | `EdgeQueue:MaxParallelism` | int | `1` | Concurrent targets (1–64). Providers must support concurrent calls across targets above 1. |
-| `EdgeQueue:EnqueueTimeoutSeconds` | int | `0` | Maximum wait per enqueue attempt (0–86400). Zero waits until cancellation or shutdown. Startup and configuration changes retry each timed-out target once. |
+| `EdgeQueue:EnqueueTimeoutSeconds` | int | `2` | Maximum wait per enqueue attempt (0–86400). Zero waits until cancellation or shutdown. Startup and configuration changes retry each timed-out target once. |
 | `EdgeQueue:MaxAttempts` | int | `3` | Total attempts for a transient provider failure |
 | `EdgeQueue:FlushIntervalSeconds` | int | `1` | Coalescing window |
 | `EdgeQueue:RetryBaseDelaySeconds` | int | `1` | Exponential retry base when no `Retry-After` is supplied |
@@ -244,7 +244,7 @@ If an operator needs stronger semantics than the automatic or optional rules pro
 
 | Property | Default* | Description |
 |----------|----------|-------------|
-| `AuthBypassMode` | `AuthenticatedOrAuthorization` | `Never` / `AuthenticatedIdentityOnly` / `AuthorizationHeaderOnly` / `AuthenticatedOrAuthorization` |
+| `AuthBypassMode` | `AuthenticatedOrAuthorization` | `Never` / `AuthenticatedIdentityOnly` / `AuthorizationHeaderOnly` / `AuthenticatedOrAuthorization`. See [authentication warnings at startup](vary.md#authentication-warnings-at-startup). |
 | `VaryOutputCacheByUser` | true | When authentication is not bypassed, vary Output Cache (and Data Cache when intentional) by user, claims, or API-key hash |
 | `TreatAuthorizationAsAuthSignal` | true | `Authorization` counts as auth signal for OR-mode |
 | `AuthVaryIncludeAuthorizationHash` | true | Hash `Authorization` into auth-user when no identity |
@@ -316,7 +316,7 @@ Bound from `Cache:DomainDefaults:FusionCache` / `Cache:Domains:{name}:FusionCach
 |----------|----------|-------------|
 | `HardTtlSeconds` | `43200` | Caps base `DataCache.TtlSeconds`; 0 disables this cap. It does not cap jitter or fail-safe retention |
 | `FailSafeSeconds` | `86400` | Total fail-safe retention horizon from materialization, not an additional stale duration; 0 disables fail-safe. When enabled, must be at least the capped base Data Cache duration |
-| `EagerRefreshRatio` | 0.9 | Eager refresh threshold. **`0` = disabled**; values in `(0, 1)` allowed; `>= 1` fails validation |
+| `EagerRefreshRatio` | 0 | Eager refresh threshold. **`0` = disabled**; values in `(0, 1)` allowed; `>= 1` fails validation |
 | `JitterSeconds` | `60` | Max jitter on duration (seconds) |
 | `FactorySoftTimeoutSeconds` | `1` | Factory soft timeout (seconds) |
 | `FactoryHardTimeoutSeconds` | `5` | Factory hard timeout (seconds) |
@@ -337,7 +337,8 @@ Details: [admin.md](admin.md). Map with `MapCacheOrchestratorAdmin()`.
 | Property | Default | Description |
 |----------|---------|-------------|
 | `Enabled` | `false` | When false, Null stats collector and no admin routes |
-| `ApiKey` | empty | `X-CacheOrchestrator-Admin-Key`. Keyless startup is for local development only. [Admin reload rules](admin.md) prevent key removal from opening protected routes. |
+| `ApiKey` | empty | `X-CacheOrchestrator-Admin-Key`. Required when enabled unless explicitly opened. [Admin reload rules](admin.md) prevent key removal from opening protected routes. |
+| `AllowUnauthenticated` | `false` | Explicitly allow keyless Admin on an isolated development host. Independent of the HttpBus flag. |
 | `RoutePrefix` | `/cache-admin/local` | Base path for Admin API (and cluster receive path prefix) |
 | `TrackEndpoints` | `true` | Per-route counters when Enabled |
 | `TrackLatency` | `false` | Sum/count factory latency on Admin `/stats` (extra cost) |

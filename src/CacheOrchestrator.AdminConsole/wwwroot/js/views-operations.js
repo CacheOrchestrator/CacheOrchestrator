@@ -229,7 +229,7 @@ export async function renderOperations(params, isCurrent = beginNavigation()) {
   function confirmRunWithUnreachable(downIds) {
     return new Promise((resolve) => {
       const existing = document.getElementById("opConfirmBackdrop");
-      if (existing) existing.remove();
+      existing?.querySelector("[data-op-confirm-cancel]")?.click();
 
       const list = downIds.map((id) => `<li><code>${esc(id)}</code></li>`).join("");
       const backdrop = document.createElement("div");
@@ -283,9 +283,22 @@ export async function renderOperations(params, isCurrent = beginNavigation()) {
     });
   }
 
+  const run = $("#opForm button[type=submit]");
+  let submitting = false;
   $("#opForm").addEventListener("submit", async (ev) => {
     ev.preventDefault();
-    if (!isCurrent()) return;
+    if (!isCurrent() || submitting) return;
+    submitting = true;
+    run.disabled = true;
+    try {
+      await submitOperation();
+    } finally {
+      submitting = false;
+      run.disabled = false;
+    }
+  });
+
+  async function submitOperation() {
     const a = normalizeAction(actionEl.value);
     const dom = $("#opDomain").value.trim();
     const out = $("#opResult");
@@ -375,7 +388,7 @@ export async function renderOperations(params, isCurrent = beginNavigation()) {
         out.textContent = "Error: " + formatResultJson(err?.message || String(err));
       }
     }
-  });
+  }
 }
 
 /** Pretty-print JSON for the Operations result panel. */

@@ -219,6 +219,34 @@ public class HybridDataCacheProviderTests
         cache.Removals.Should().Be(1);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Stale_local_footprint_cannot_remove_a_newer_distributed_value(bool tagged)
+    {
+        var services = new ServiceCollection().AddLogging();
+        services.AddSingleton<Microsoft.Extensions.Caching.Distributed.IDistributedCache>(new SharedCache());
+        services.AddHybridCache();
+        await using var first = services.BuildServiceProvider();
+        await using var second = services.BuildServiceProvider();
+        var cache = new PausingCache(first.GetRequiredService<MsHybrid.HybridCache>());
+        var local = CreateProvider(cache);
+        var peer = CreateProvider(second.GetRequiredService<MsHybrid.HybridCache>());
+        var request = Request("item");
+        var token = TestContext.Current.CancellationToken;
+        static ValueTask<int> Load(CancellationToken _) => ValueTask.FromResult(1);
+        await local.GetOrCreateWithTagsAsync(request, Load, _ => ["child"], token);
+        await cache.ExpireMarkerAsync(token);
+        await peer.SetAsync(request, 2, token);
+
+        var result = tagged
+            ? await local.GetOrCreateWithTagsAsync(request, Load, _ => ["child"], token)
+            : await local.GetOrCreateAsync(request, Load, token);
+        result.Value.Should().Be(2);
+        result.Outcome.Should().Be(DataCacheProviderOutcome.Cached);
+        cache.Removals.Should().Be(0);
+    }
+
     [Fact]
     public async Task ConcurrentEviction_CancelledWaiterLeavesOtherKeysAndOwnerUnaffected()
     {
@@ -306,6 +334,10 @@ public class HybridDataCacheProviderTests
         Tags = ["domain:products"],
         DomainOptions = new DomainCacheOptions { Domain = "products", DataCacheTtl = TimeSpan.FromMinutes(5) }
     };
+
+    // HybridCache elides L2 for the built-in MemoryDistributedCache type.
+    private sealed class SharedCache() : Microsoft.Extensions.Caching.Distributed.MemoryDistributedCache(
+        Options.Create(new Microsoft.Extensions.Caching.Memory.MemoryDistributedCacheOptions()));
 
     // Keep real HybridCache reads and writes, pausing just one step in the eviction race.
     private sealed class PausingCache(MsHybrid.HybridCache inner) : MsHybrid.HybridCache

@@ -70,12 +70,38 @@ internal static class ClusterReceiveApi
             TimeProvider timeProvider,
             CancellationToken cancellationToken) =>
         {
+            const int maxBytes = 1024 * 1024;
+            if (request.ContentLength > maxBytes)
+                return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+
+            // Limit chunked requests too, including on hosts without a request-size feature.
+            using var body = new MemoryStream();
+            while (true)
+            {
+                System.IO.Pipelines.ReadResult read = await request.BodyReader.ReadAsync(cancellationToken).ConfigureAwait(false);
+                System.Buffers.ReadOnlySequence<byte> buffer = read.Buffer;
+                try
+                {
+                    if (read.IsCanceled)
+                        throw new OperationCanceledException(cancellationToken);
+                    if (body.Length + buffer.Length > maxBytes)
+                        return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+                    foreach (ReadOnlyMemory<byte> segment in buffer)
+                        body.Write(segment.Span);
+                }
+                finally
+                {
+                    request.BodyReader.AdvanceTo(buffer.End);
+                }
+                if (read.IsCompleted)
+                    break;
+            }
+
             ClusterCommand command;
             try
             {
-                ClusterCommandEnvelopeV1? envelope = await JsonSerializer
-                    .DeserializeAsync<ClusterCommandEnvelopeV1>(request.Body, JsonOptions, cancellationToken)
-                    .ConfigureAwait(false);
+                ClusterCommandEnvelopeV1? envelope = JsonSerializer.Deserialize<ClusterCommandEnvelopeV1>(
+                    body.GetBuffer().AsSpan(0, (int)body.Length), JsonOptions);
                 if (envelope is null)
                     return Results.BadRequest(new { error = "Request body is required." });
                 command = envelope.ToCommand();

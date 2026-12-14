@@ -11,6 +11,7 @@ async function setup(metricsPanel) {
   let submit;
   const elements = { "#opAction": { value: "invalidate", addEventListener() {} },
     "#opActionPanel": {}, "#opDomain": { value: "catalog" }, "#opModeUsed": {}, "#opResult": {},
+    "#opForm button[type=submit]": {},
     "#opForm": { addEventListener(event, callback) { if (event === "submit") submit = callback; } } };
   const location = {};
   const context = vm.createContext({ location, URLSearchParams, console, queueMicrotask,
@@ -21,6 +22,7 @@ async function setup(metricsPanel) {
   const mocks = {
     api(url, options) {
       if (url === "/api/metrics/status") return { status: "Connected" };
+      if (url.startsWith("/api/metrics/series") && metricsPanel?.offline) throw new Error("Offline");
       if (url.startsWith("/api/metrics/series")) return { range: "1h", panels: [metricsPanel] };
       if (url === "/api/invalidate") {
         writes.push(JSON.parse(options.body));
@@ -108,6 +110,19 @@ test("a soft refresh preserves an in-flight operations render", async () => {
   assert.match(root.innerHTML, /value="products" selected/);
 });
 
+test("Run accepts a single pending operation and unlocks after failure", async () => {
+  const ui = await setup();
+  ui.release({});
+  await ui.visit("operations?domain=catalog");
+  const pending = ui.submit({ preventDefault() {} });
+  assert.equal(ui.elements["#opForm button[type=submit]"].disabled, true);
+  await ui.submit({ preventDefault() {} });
+  assert.equal(ui.writes.length, 1);
+  ui.failWrite();
+  await pending;
+  assert.equal(ui.elements["#opForm button[type=submit]"].disabled, false);
+});
+
 test("a late failed operation and an old form cannot affect a new target", async () => {
   const ui = await setup();
   ui.release({});
@@ -183,6 +198,29 @@ test("a shared label without identifying evidence stays ambiguous", async () => 
   }
 });
 
+test("domain overlay detects different or missing versions", async () => {
+  const { shared } = await setup();
+  const fan = { data: [{ name: "catalog", version: "a" }], results: [
+    { instanceId: "one", succeeded: true, domainVersions: { catalog: "a" } },
+    { instanceId: "two", succeeded: true, domainVersions: { catalog: "b" } },
+  ] };
+  const current = () => shared.domainVersions(fan).get("catalog");
+  assert.match(current().versionDrift, /one = a, two = b/);
+  delete fan.results[1].domainVersions.catalog;
+  assert.match(current().versionDrift, /two = missing/);
+  fan.results[1].domainVersions.catalog = "a";
+  assert.equal(current().version, "a");
+});
+
+test("overview labels failed requests and keeps previous charts during a refresh", async () => {
+  const metrics = await setup({ offline: true });
+  assert.match(await metrics.metricsOverviewSectionHtml(), /Charts unavailable.*Offline/);
+  const warning = {};
+  const mountEl = { querySelector: key => key === ".metrics-grid" ? {} : warning };
+  assert.equal(await metrics.metricsOverviewSectionHtml({ soft: true, mountEl }), null);
+  assert.match(warning.textContent, /previous data.*Offline/);
+});
+
 test("chart distinguishes an empty series from a failed query on first paint", async () => {
   const panel = { id: "request_rate", series: [], title: "Requests", unit: "rate" };
   const metrics = await setup(panel);
@@ -201,7 +239,7 @@ test("chart refresh shows a failed query and clears the warning on recovery", as
   const metrics = await setup(panel);
   let warning;
   panel.queryFailed = true;
-  const host = {};
+  const host = { hasChildNodes: () => false };
   const card = {
     querySelector: key => key === ".chart-warn" ? warning : host,
     appendChild(node) { warning = node; node.remove = () => { warning = null; }; }
@@ -257,8 +295,8 @@ async function detailCharts() {
   return {
     host, stats, refresh: charts.namespace.refreshOpenChartModal,
     open() { click({ target: { closest: () => ({ getAttribute: () => "request_rate" }) } }); },
-    load(domain, wait, failure = false) {
-      mount = { dataset: {}, querySelector: () => null };
+    load(domain, wait, failure = false, existingMount) {
+      mount = existingMount || { dataset: {}, querySelector: () => null };
       respond = async () => {
         await wait;
         return { status: "Connected", range: "1h", panels: [{
@@ -271,6 +309,42 @@ async function detailCharts() {
     }
   };
 }
+
+test("a failed panel keeps its previous chart until recovery and never invents initial data", async () => {
+  const ui = await detailCharts();
+  const chart = { dataset: {}, innerHTML: "", querySelector: () => null, hasChildNodes() { return !!this.innerHTML; } };
+  const expand = {};
+  let warning;
+  const card = {
+    querySelector: key => key === "[data-chart-host]" ? chart : key === "[data-chart-expand]" ? expand : warning,
+    appendChild(node) {
+      warning = node;
+      node.remove = () => { warning = null; };
+    }
+  };
+  const grid = { querySelector: () => card };
+  const mount = {
+    dataset: { metricsReady: "1", metricsWindow: "rel:1h" },
+    querySelector: key => key === ".metrics-grid" ? grid : null
+  };
+  const refresh = failure => ui.load("beta", null, failure, mount);
+  await refresh(true);
+  assert.equal(chart.hidden, true);
+  assert.equal(warning.textContent, "Metrics unavailable");
+  await refresh(false);
+  const previous = chart.innerHTML;
+  assert.match(previous, /chart-wrap/);
+  for (let i = 0; i < 2; i++) {
+    await refresh(true);
+    assert.equal(chart.hidden, false);
+    assert.equal(chart.innerHTML, previous);
+    assert.equal(expand.hidden, true);
+    assert.equal(warning.textContent, "Showing previous data. Metrics unavailable");
+  }
+  await refresh(false);
+  assert.equal(expand.hidden, false);
+  assert.equal(warning, null);
+});
 
 test("open chart shows failure instead of empty traffic and recovers", async () => {
   const ui = await detailCharts();

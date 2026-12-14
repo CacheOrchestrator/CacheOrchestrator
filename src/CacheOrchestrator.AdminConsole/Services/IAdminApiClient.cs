@@ -91,6 +91,9 @@ public sealed class InstanceCallOutcome<T>
         {
             InstanceId = InstanceId,
             Succeeded = Succeeded,
+            DomainVersions = Succeeded && Value is IReadOnlyList<AdminDomainConfigDto> domains
+                ? domains.GroupBy(d => d.Name, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First().Version, StringComparer.Ordinal)
+                : null,
             LocalApplied = LocalApplied,
             StatusCode = StatusCode,
             Error = Error,

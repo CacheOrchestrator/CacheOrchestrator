@@ -183,7 +183,7 @@ See [Topologies](topologies.md) and [Cluster bus](../reference/cluster-bus.md) f
 >  [ ] Restrict Prometheus and diagnostic headers when their labels reveal sensitive deployment details.
 >  [ ] Audit invalidation and settings mutations outside the cache process when required.
 >
-> An enabled Admin API with an empty key is suitable only for isolated local development and produces a warning.
+> Enabling Admin without a nonblank key fails startup. Only on isolated development hosts, `Cache:Admin:AllowUnauthenticated: true` explicitly permits keyless access and logs a warning.
 
 ## Use a short incident checklist
 
