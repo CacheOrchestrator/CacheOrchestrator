@@ -502,6 +502,38 @@ public class DomainOutputCachePolicyTests
     }
 
     [Fact]
+    public async Task LateFootprint_PreservesServerTagsWithoutReopeningResponseHeaders()
+    {
+        var policy = new DomainOutputCachePolicy("products");
+        var (context, http) = CreateContext(contributor: Substitute.For<ICacheResponseContributor>());
+        var token = TestContext.Current.CancellationToken;
+        await policy.CacheRequestAsync(context, token);
+        await FlushHeadersAsync(http);
+
+        CacheOrchestrator.DataCache.EntityFootprintStaging.Stage(http, new EntityFootprint(new EntityRef("categories", "7")));
+        await policy.ServeResponseAsync(context, token);
+
+        http.Response.Headers.ContainsKey("X-CacheOrchestrator-Staged-Tags").Should().BeFalse();
+        context.Tags.Should().Contain("entity:products:categories:7");
+    }
+
+    [Fact]
+    public async Task HitWithoutStoredTags_DoesNotContributeProvisionalRouteTags()
+    {
+        var contributor = Substitute.For<ICacheResponseContributor>();
+        var policy = new DomainOutputCachePolicy("products");
+        var (context, http) = CreateContext(contributor: contributor);
+        var token = TestContext.Current.CancellationToken;
+        await policy.CacheRequestAsync(context, token);
+        await policy.ServeFromCacheAsync(context, token);
+        await FlushHeadersAsync(http);
+
+        await contributor.Received(1).ContributeAsync(Arg.Is<CacheResponseContext>(response =>
+            response.OutputCacheResult == OutputCacheResult.Hit
+            && !response.SharedCacheEligible && response.Tags.Count == 0), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task OnStarting_ThenServeResponse_ContributesOnlyOnce()
     {
         ICacheResponseContributor contributor = Substitute.For<ICacheResponseContributor>();

@@ -109,6 +109,10 @@ Private and no-store responses, responses with `Set-Cookie` or `Authorization`, 
 
 CacheOrchestrator stores the original route identity together with related entity tags, including when a handler switches to a related entity before the first Data Cache read. On a hit it removes the internal staging header and regenerates the provider headers from the stored tag set. Response tags belong to the endpoint domain. If a dependency lives in a different domain, invalidate the dependent response in its own domain too.
 
+Collect all Edge dependencies before the first response write. Later entity reads still contribute to server-side invalidation, but cannot change headers already sent. If a streaming response depends on data discovered after the first write, set `Cache-Control: no-store` before writing or disable Edge storage for that domain.
+
+If `Response.Clear()` removes the tag snapshot before the response starts, CacheOrchestrator rebuilds the tags from the request and skips Output Cache storage for that response. On a cache hit without a stored tag snapshot, such as a conditional `304 Not Modified`, the provider receives bypass metadata and no partial tags. The client still receives the status and validator.
+
 ## Invalidation and delivery
 
 All existing invalidation entry points continue to be authoritative. After local invalidation, the edge observer projects the same canonical tags and enqueues them. A bounded background worker coalesces duplicates, respects the provider batch limit, and retries transient errors and rate limits with exponential backoff, jitter, and `Retry-After`.

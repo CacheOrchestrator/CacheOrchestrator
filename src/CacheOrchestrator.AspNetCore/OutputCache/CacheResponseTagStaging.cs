@@ -20,20 +20,45 @@ internal static class CacheResponseTagStaging
 
     public static void Update(HttpContext http)
     {
-        if (!http.Items.TryGetValue(OriginKey, out object? value) || value is not Origin origin)
+        if (!http.Items.TryGetValue(OriginKey, out object? value) || value is not Origin origin
+            || http.Response.HasStarted)
+        {
             return;
+        }
 
         ICacheOrchestratorFeature feature = CacheOrchestratorFeatureAccessor.GetOrCreate(http);
         http.Response.Headers[HeaderName] = new StringValues([.. Collect(feature, origin.Domain, origin.Kind, origin.Id)]);
     }
 
-    public static IReadOnlyList<string>? Take(HttpContext http)
+    public static void BeginReplay(HttpContext http)
     {
-        if (!http.Response.Headers.TryGetValue(HeaderName, out StringValues values))
+        // OC copies stored headers after ServeFromCacheAsync. A 304 may omit the tag snapshot.
+        // Never mistake the initial route tags for the stored response's dependencies.
+        if (http.Items.ContainsKey(OriginKey))
+            http.Response.Headers.Remove(HeaderName);
+    }
+
+    public static IReadOnlyList<string>? Take(HttpContext http, bool hit, out bool missingSnapshot)
+    {
+        // End staging even if the endpoint cleared the headers. Late reads still update the
+        // server footprint, but must not reopen response headers during or after OnStarting.
+        http.Items.Remove(OriginKey, out object? value);
+        missingSnapshot = false;
+        if (http.Response.Headers.TryGetValue(HeaderName, out StringValues values))
+        {
+            http.Response.Headers.Remove(HeaderName);
+            return values.Where(static tag => !string.IsNullOrEmpty(tag)).Select(static tag => tag!).ToArray();
+        }
+
+        if (value is not Origin origin)
             return null;
 
-        http.Response.Headers.Remove(HeaderName);
-        return values.Where(static value => !string.IsNullOrEmpty(value)).Select(static value => value!).ToArray();
+        missingSnapshot = true;
+        if (hit)
+            return [];
+
+        // Response.Clear() removed the header. Only the live request knows the full footprint.
+        return Collect(CacheOrchestratorFeatureAccessor.GetOrCreate(http), origin.Domain, origin.Kind, origin.Id);
     }
 
     public static IReadOnlyList<string> Collect(ICacheOrchestratorFeature feature, string domain,

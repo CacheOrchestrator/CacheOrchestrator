@@ -536,6 +536,7 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
             Output = OutputCacheResult.Hit
         };
 
+        CacheResponseTagStaging.BeginReplay(http);
         using Activity? activity = CacheOrchestratorActivitySource.Source.StartActivity("cache.oc.hit");
         if (activity is not null)
         {
@@ -688,9 +689,7 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
         // ASP.NET Core can snapshot headers before OnStarting. If automatic replay is disabled,
         // an endpoint-supplied Vary (including a late one) could disappear on an OC hit.
         bool cannotReplayVary = !config.EmitResponseVary && response.Headers.Vary.Count != 0;
-        httpContext.Items[EndpointStorageBlockedKey] = restriction is not null || cannotReplayVary ? true : null;
         int sc = response.StatusCode;
-        IReadOnlyList<string>? storedResponseTags = CacheResponseTagStaging.Take(httpContext);
 
         ICacheOrchestratorFeature feature = CacheOrchestratorFeatureAccessor.GetOrCreate(httpContext);
         CacheDisposition disp;
@@ -707,6 +706,9 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
         feature.Disposition = disp;
 
         OutputCacheResult output = disp.Output ?? defOutput;
+        bool hit = output == OutputCacheResult.Hit;
+        IReadOnlyList<string>? storedResponseTags = CacheResponseTagStaging.Take(httpContext, hit, out bool missingSnapshot);
+        httpContext.Items[EndpointStorageBlockedKey] = restriction is not null || cannotReplayVary || missingSnapshot ? true : null;
 
         string ocMetric = output switch
         {
@@ -811,7 +813,7 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
         await ContributeResponseAsync(
             httpContext,
             config,
-            client == ClientCacheClass.Public,
+            client == ClientCacheClass.Public && !(hit && missingSnapshot),
             output,
             httpContext.RequestAborted,
             storedResponseTags).ConfigureAwait(false);
