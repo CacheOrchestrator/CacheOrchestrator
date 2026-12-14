@@ -448,4 +448,53 @@ public class AdminApiClientTests
         }, TestContext.Current.CancellationToken);
         Assert.Equal(WriteOutcomes.Failed, result.Outcome);
     }
+
+    [Theory]
+    [InlineData("""{"scope":"catalog","succeeded":false}""", false)]
+    [InlineData("""{"scope":"unrelated","succeeded":true}""", false)]
+    [InlineData("""{"scope":"catalog","parts":[{"outputSucceeded":false}]}""", false)]
+    [InlineData("""{"parts":[{"dataCacheSucceeded":true,"outputSucceeded":true,"parts":[{"succeeded":false}]}]}""", false)]
+    [InlineData("""{"scope":"catalog","parts":[null]}""", false)]
+    [InlineData("""{"scope":"catalog","succeeded":true,"parts":[{"dataCacheSucceeded":true,"outputSucceeded":true}]}""", true)]
+    [InlineData("""{"scope":"catalog","errors":["observer warning"]}""", true)]
+    [InlineData("""{"scope":"catalog"}""", true)]
+    public async Task InvalidationReceipt_RequiresConsistentLocalResult(string fields, bool success)
+    {
+        string payload = """{"dataCacheSucceeded":true,"outputSucceeded":true,"clusterPublish":{"peers":[{"peerId":"b","succeeded":true}]},""" + fields[1..];
+        var result = await SingleOrigin(Bus, payload).InvalidateAsync(
+            new() { Domain = "Catalog", Scope = "domain" }, TestContext.Current.CancellationToken);
+        Assert.Equal(success, result.Outcome == WriteOutcomes.Success);
+        Assert.Equal(success, result.Results.Single(r => r.InstanceId == "a").Succeeded);
+    }
+
+    [Theory]
+    [InlineData("entity", "catalog/product/AbC", true)]
+    [InlineData("entity", "catalog/product/abc", false)]
+    [InlineData("entityKind", "catalog/product", true)]
+    [InlineData("tags", "a,B", true)]
+    [InlineData("tags", "a,b", false)]
+    public async Task InvalidationReceipt_ChecksExplicitTarget(string scope, string label, bool valid)
+    {
+        var client = SingleOrigin(Bus, $$"""
+            {"scope":"{{label}}","dataCacheSucceeded":true,"outputSucceeded":true,"clusterPublish":{"peers":[]} }
+            """);
+        var result = await client.InvalidateAsync(new()
+        {
+            Scope = scope, Domain = "Catalog", EntityKind = "Product", EntityId = "AbC", Tags = ["a", " B ", "a"]
+        }, TestContext.Current.CancellationToken);
+        Assert.Equal(valid, result.Outcome == WriteOutcomes.Success);
+    }
+
+    [Fact]
+    public async Task InvalidationConflict_ReportsBothContradictionAndFailedPeer()
+    {
+        var client = SingleOrigin(Bus, """
+            {"localApplied":true,"peerFailures":[{"peerId":"b","error":"timeout"}],
+             "result":{"scope":"catalog","dataCacheSucceeded":true,"outputSucceeded":true,"succeeded":false}}
+            """, HttpStatusCode.Conflict);
+        var result = await client.InvalidateAsync(new() { Domain = "catalog", Scope = "domain" },
+            TestContext.Current.CancellationToken);
+        Assert.False(result.Results.Single(r => r.InstanceId == "a").Succeeded);
+        Assert.Equal("timeout", result.Results.Single(r => r.InstanceId == "b").Error);
+    }
 }

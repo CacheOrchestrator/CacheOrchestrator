@@ -2,6 +2,7 @@ using CacheOrchestrator.Admin;
 using CacheOrchestrator.AdminConsole.Models;
 using CacheOrchestrator.AdminConsole.Options;
 using CacheOrchestrator.Cluster;
+using CacheOrchestrator.Configuration;
 using CacheOrchestrator.Invalidation;
 using Microsoft.Extensions.Options;
 using System.Diagnostics;
@@ -221,8 +222,7 @@ public sealed class AdminApiClient : IAdminApiClient
                             : incomplete.Error.Trim(),
                         LatencyMs = sw.Elapsed.TotalMilliseconds,
                         LocalApplied = true,
-                        Value = incomplete.Result.ValueKind == JsonValueKind.Object
-                            ? incomplete.Result.Deserialize<TResponse>(JsonOptions) : default,
+                        Value = ReadConflictResult<TResponse>(incomplete.Result, body as AdminInvalidateRequest),
                         PeerFailures = incomplete.PeerFailures
                             .Where(p => p is not null && !string.IsNullOrWhiteSpace(p.PeerId))
                             .ToArray(),
@@ -249,9 +249,17 @@ public sealed class AdminApiClient : IAdminApiClient
             TResponse? value;
             try
             {
-                value = string.IsNullOrWhiteSpace(raw)
-                    ? default
-                    : JsonSerializer.Deserialize<TResponse>(raw, JsonOptions);
+                if (body is AdminInvalidateRequest invalidation && !string.IsNullOrWhiteSpace(raw))
+                {
+                    using JsonDocument document = JsonDocument.Parse(raw);
+                    value = ReadLocalResult<TResponse>(document.RootElement, invalidation);
+                }
+                else
+                {
+                    value = string.IsNullOrWhiteSpace(raw)
+                        ? default
+                        : JsonSerializer.Deserialize<TResponse>(raw, JsonOptions);
+                }
             }
             catch (JsonException ex)
             {
@@ -283,6 +291,74 @@ public sealed class AdminApiClient : IAdminApiClient
             sw.Stop();
             return Fail<TResponse>(instance.Id, null, ex.Message, sw.Elapsed.TotalMilliseconds);
         }
+    }
+
+    private static T? ReadConflictResult<T>(JsonElement payload, AdminInvalidateRequest? request)
+    {
+        if (payload.ValueKind != JsonValueKind.Object)
+            return default;
+        try
+        {
+            return ReadLocalResult<T>(payload, request);
+        }
+        catch (JsonException)
+        {
+            // Keep the 409 and failed peers even when the local result cannot be confirmed.
+            return default;
+        }
+    }
+
+    private static T? ReadLocalResult<T>(JsonElement payload, AdminInvalidateRequest? request)
+    {
+        T? value = payload.Deserialize<T>(JsonOptions);
+        if (request is not null && value is CacheInvalidationResult result && result.Succeeded)
+            ValidateInvalidation(payload, result, ExpectedScope(request));
+        return value;
+    }
+
+    private static void ValidateInvalidation(JsonElement payload, CacheInvalidationResult result, string? scope)
+    {
+        // Succeeded is computed by Core. Check the original field before trusting that projection.
+        foreach (JsonProperty property in payload.EnumerateObject())
+        {
+            if (property.Name.Equals("succeeded", StringComparison.OrdinalIgnoreCase)
+                && property.Value.ValueKind != JsonValueKind.True)
+            {
+                throw new JsonException("Invalidation was not confirmed.");
+            }
+            if (scope is not null && property.Name.Equals("scope", StringComparison.OrdinalIgnoreCase)
+                && result.Scope != scope)
+            {
+                throw new JsonException("Invalidation target does not match the request.");
+            }
+            if (!property.Name.Equals("parts", StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (property.Value.ValueKind != JsonValueKind.Array || property.Value.GetArrayLength() != result.Parts.Count)
+                throw new JsonException("Invalid invalidation parts.");
+
+            int index = 0;
+            foreach (JsonElement part in property.Value.EnumerateArray())
+            {
+                if (result.Parts[index++] is not { Succeeded: true } child)
+                    throw new JsonException("Incomplete invalidation part.");
+                ValidateInvalidation(part, child, null);
+            }
+        }
+    }
+
+    private static string? ExpectedScope(AdminInvalidateRequest request)
+    {
+        string domain = DomainName.Normalize(request.Domain);
+        string kind = DomainName.NormalizeEntityKind(request.EntityKind);
+        return (request.Scope ?? "domain").Trim().ToLowerInvariant() switch
+        {
+            "domain" => domain,
+            "entitykind" => $"{domain}/{kind}",
+            "entity" => $"{domain}/{kind}/{DomainName.NormalizeResourceId(request.EntityId)}",
+            "tags" => string.Join(',', (request.Tags ?? []).Where(t => !string.IsNullOrWhiteSpace(t))
+                .Select(t => t.Trim()).Distinct(StringComparer.Ordinal)),
+            _ => null
+        };
     }
 
     private static HashSet<string> ReadEffectiveFields(string raw)
