@@ -45,7 +45,7 @@ public class OutputCacheHttpLifecycleTests
         bool attachTestUserMiddleware = false,
         ICacheVaryContributor? varyContributor = null,
         IConfigurationSource? overrides = null,
-        Action<IServiceCollection>? configureServices = null)
+        Action<IServiceCollection>? configureServices = null, string? pathBase = null)
     {
         IConfigurationBuilder configuration = new ConfigurationBuilder().AddInMemoryCollection(configValues);
         if (overrides is not null)
@@ -67,6 +67,8 @@ public class OutputCacheHttpLifecycleTests
             builder.Services.AddSingleton(varyContributor);
 
         WebApplication app = builder.Build();
+        if (pathBase is not null)
+            app.UsePathBase(pathBase);
         app.UseRouting();
 
         if (attachTestUserMiddleware)
@@ -1337,5 +1339,33 @@ public class OutputCacheHttpLifecycleTests
             await app.StopAsync(TestContext.Current.CancellationToken);
             await app.DisposeAsync();
         }
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task PathBase_SeparatesRoutedDataInBothOrders(bool output, bool shopFirst)
+    {
+        int calls = 0;
+        var config = BaseConfig("catalog", c => c["Cache:Domains:catalog:OutputCache:Enabled"] = output.ToString());
+        var (client, app) = await StartAsync(config, a =>
+        {
+            a.MapGet("/theme/{id}", (HttpContext http, IDomainDataCache cache) =>
+                cache.GetOrSetAsync(http, _ =>
+                {
+                    calls++;
+                    return Task.FromResult(http.Request.PathBase.Value + http.Request.Path.Value!);
+                }, http.RequestAborted)).CacheOutputWithDomain("catalog");
+        }, pathBase: "/shop");
+        await using var lifetime = app;
+        using var requests = client;
+        string[] paths = ["/shop/theme/ABC", "/theme/ABC"];
+        if (!shopFirst)
+            Array.Reverse(paths);
+        foreach (string path in paths.Concat(paths))
+            Assert.Equal(path, await client.GetStringAsync(path, TestContext.Current.CancellationToken));
+        Assert.Equal(2, calls);
     }
 }

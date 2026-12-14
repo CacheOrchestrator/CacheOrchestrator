@@ -639,4 +639,20 @@ public class DefaultDomainKeyGeneratorTests
 
         return context;
     }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void PathBase_SeparatesOnlyUrlKeys(bool publicAddress)
+    {
+        DomainHttpCacheOptions cfg = CreateConfig(varyOnPublicAddress: publicAddress);
+        DefaultHttpContext http = CreateHttpContext();
+        string root = _sut.Generate(cfg, http);
+        http.Request.PathBase = "/shop";
+        _sut.Generate(cfg, http).Should().NotBe(root);
+        http.Features.Set<ICacheOrchestratorFeature>(new CacheOrchestratorFeature { EntityKind = "items", ResourceId = "42" });
+        string entity = _sut.Generate(cfg, http);
+        http.Request.PathBase = PathString.Empty;
+        _sut.Generate(cfg, http).Should().Be(entity);
+    }
 }

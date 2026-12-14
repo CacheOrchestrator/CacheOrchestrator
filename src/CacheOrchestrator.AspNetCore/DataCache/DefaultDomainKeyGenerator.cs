@@ -114,6 +114,11 @@ public sealed class DefaultDomainKeyGenerator : IDomainKeyGenerator
                     $"{opts.CoreOptions.PhysicalKeyPrefix}e:{resourceHash:x16}");
             }
 
+            // A distinct prefix separates URL keys from the previous route/path-only generation.
+            AppendRaw(hasher, "url2:base:"u8);
+            AppendString(hasher, http.Request.PathBase.Value ?? string.Empty,
+                ref byteBuffer, ref rentedBytes, ref charBuffer, ref rentedChars, lowercase: false);
+
             // 1. Route / path
             if (http.GetEndpoint() is RouteEndpoint endpoint)
             {

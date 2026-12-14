@@ -100,6 +100,7 @@ co31:store:a1b2c3d4e5f60708:e:9c8b7a6d5e4f3210
 
 | Input | Included when | Notes |
 |-------|---------------|--------|
+| Path base | All URL-shaped keys | The length-prefixed request PathBase separates mounts such as `/shop` and the root even when public-address variation is off. The URL hash generation changes in 3.1.0. Entity-shaped keys keep their resource identity. |
 | Route pattern + route parameter values | Endpoint is a `RouteEndpoint` | Pattern text + each route value with value casing preserved |
 | Path | No route endpoint | Full path |
 | HTTP method | Always (URL-shaped only) | Upper-invariant (`GET`, `POST`, …). Prevents GET/POST (and other methods) from sharing one Data Cache entry on the same URL. Entity-shaped keys omit the method. |
