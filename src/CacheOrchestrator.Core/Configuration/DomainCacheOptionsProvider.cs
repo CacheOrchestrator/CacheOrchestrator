@@ -83,26 +83,7 @@ internal sealed class DomainCacheOptionsProvider : IDomainCacheOptionsProvider, 
         static T Pick<T>(T? specific, T? global, T fallback) where T : struct =>
             specific ?? global ?? fallback;
 
-        string version;
-        bool usedDefaultVersion = false;
-        if (overlay?.Version is { Length: > 0 } overlayVersion)
-        {
-            version = overlayVersion;
-        }
-        else if (!string.IsNullOrWhiteSpace(domainSettings.Version))
-        {
-            version = domainSettings.Version;
-        }
-        else if (!string.IsNullOrWhiteSpace(defaults.Version))
-        {
-            version = defaults.Version;
-        }
-        else
-        {
-            version = "1";
-            usedDefaultVersion = true;
-        }
-
+        string version = ResolveVersion(overlay?.Version, domainSettings.Version, defaults.Version, out bool usedDefaultVersion);
         if (usedDefaultVersion)
         {
             _logger.LogWarning(
@@ -140,6 +121,20 @@ internal sealed class DomainCacheOptionsProvider : IDomainCacheOptionsProvider, 
             DataCacheTtl = dataCacheTtl,
             DataCacheNamespace = dataCacheNamespace,
         };
+    }
+
+    internal static string ResolveVersion(string? runtime, string? local, string? defaults, out bool usedDefault)
+    {
+        usedDefault = false;
+        if (!string.IsNullOrWhiteSpace(runtime))
+            return runtime;
+        if (!string.IsNullOrWhiteSpace(local))
+            return local;
+        if (!string.IsNullOrWhiteSpace(defaults))
+            return defaults;
+
+        usedDefault = true;
+        return "1";
     }
 
     private static TimeSpan Seconds(int value) =>

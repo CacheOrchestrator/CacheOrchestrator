@@ -21,6 +21,12 @@ internal sealed class CacheOrchestratorManagement : ICacheOrchestratorManagement
     private readonly IDomainRuntimeOverrideStore _overrides;
     private readonly IOptionsMonitor<CacheOrchestratorOptions> _options;
     private readonly TimeProvider _time;
+#if NET9_0_OR_GREATER
+    private readonly Lock _versionGate = new();
+#else
+    private readonly object _versionGate = new();
+#endif
+    private long _lastVersionTicks;
     private readonly ICacheOrchestratorHealthProbe[] _probes;
     private readonly ICacheOrchestratorInvalidator _invalidator;
     private readonly IClusterCommandBus _bus;
@@ -363,11 +369,26 @@ internal sealed class CacheOrchestratorManagement : ICacheOrchestratorManagement
 
         string normalizedDomain = DomainName.Normalize(domain);
         string? requested = request?.Version;
-        string version = string.IsNullOrWhiteSpace(requested)
-            ? "rt-" + _time.GetUtcNow().UtcTicks.ToString("x")
-            : requested.Trim();
+        string version;
+        AdminDomainConfigDto effective;
+        // Capture the result of this operation before another writer can replace its stamp.
+        lock (_versionGate)
+        {
+            if (string.IsNullOrWhiteSpace(requested))
+            {
+                _lastVersionTicks = Math.Max(_time.GetUtcNow().UtcTicks, _lastVersionTicks + 1);
+                version = "rt-" + _lastVersionTicks.ToString("x");
+                if (_overrides.Get(normalizedDomain)?.Version == version)
+                    version = "rt-" + (++_lastVersionTicks).ToString("x");
+            }
+            else
+            {
+                version = requested.Trim();
+            }
 
-        _overrides.SetVersion(normalizedDomain, version);
+            _overrides.SetVersion(normalizedDomain, version);
+            effective = _domainConfig.GetDomainConfig(normalizedDomain);
+        }
 
         for (int i = 0; i < _versionChangeObservers.Length; i++)
         {
@@ -400,7 +421,7 @@ internal sealed class CacheOrchestratorManagement : ICacheOrchestratorManagement
         return new AdminDomainMutationResultDto
         {
             Domain = normalizedDomain,
-            Effective = _domainConfig.GetDomainConfig(normalizedDomain),
+            Effective = effective,
             ClusterPublish = clusterPublish
         };
     }

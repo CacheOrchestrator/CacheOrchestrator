@@ -277,15 +277,13 @@ internal sealed class EdgeDomainChangeMonitor : BackgroundService,
             core.Domains.TryGetValue(domain, out CacheOrchestratorOptions.DomainCacheSettings? domainSettings);
             http.Domains.TryGetValue(domain, out DomainHttpCacheSettings? httpSettings);
             httpSettings ??= new DomainHttpCacheSettings();
-            string version = runtimeOverride?.Version
-                ?? domainSettings?.Version
-                ?? core.DomainDefaults.Version
-                ?? "1";
+            string version = DomainCacheOptionsProvider.ResolveVersion(
+                runtimeOverride?.Version, domainSettings?.Version, core.DomainDefaults.Version, out _);
 
             snapshot.Add(domain, new EdgeDomainSnapshot(
                 domain,
                 version,
-                runtimeOverride?.Version is { Length: > 0 },
+                !string.IsNullOrWhiteSpace(runtimeOverride?.Version),
                 enabled,
                 purgeOnStartup,
                 instanceName,

@@ -280,8 +280,12 @@ public class CloudflareOutputCacheHttpTests
         Assert.Equal(variants.Length, calls);
     }
 
-    [Fact]
-    public async Task ConfigurationReload_VersionAndDisable_QueueDomainPurges()
+    [Theory]
+    [InlineData("v1")]
+    [InlineData(null)]
+    [InlineData("")]
+    [InlineData("   ")]
+    public async Task ConfigurationReload_VersionAndDisable_QueueDomainPurges(string? local)
     {
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
         builder.Logging.ClearProviders();
@@ -294,7 +298,8 @@ public class CloudflareOutputCacheHttpTests
             ["Cache:EdgeInstances:edge:Provider"] = "Cloudflare",
             ["Cache:EdgeInstances:edge:Cloudflare:ZoneId"] = "zone-1",
             ["Cache:EdgeInstances:edge:Cloudflare:ApiToken"] = "token-1",
-            ["Cache:Domains:catalog:Version"] = "v1",
+            ["Cache:DomainDefaults:Version"] = "v1",
+            ["Cache:Domains:catalog:Version"] = local,
             ["Cache:Domains:catalog:Edge:Enabled"] = "true",
             ["Cache:Domains:catalog:Edge:Instance"] = "edge"
         });
@@ -312,7 +317,8 @@ public class CloudflareOutputCacheHttpTests
         await app.StartAsync(TestContext.Current.CancellationToken);
         queue.Jobs.Should().BeEmpty();
 
-        reload.Provider!.SetAndReload("Cache:Domains:catalog:Version", "v2");
+        reload.Provider!.SetAndReload(string.IsNullOrWhiteSpace(local)
+            ? "Cache:DomainDefaults:Version" : "Cache:Domains:catalog:Version", "v2");
         await WaitForJobsAsync(queue, 1);
         reload.Provider.SetAndReload("Cache:Domains:catalog:VaryByHeaders:0", "X-Tenant");
         await WaitForJobsAsync(queue, 2);
@@ -1056,5 +1062,54 @@ public class CloudflareOutputCacheHttpTests
             Assert.Contains("client=no-store", response.Headers.GetValues("X-CacheOrchestrator").Single());
             Assert.Equal(i.ToString(), await response.Content.ReadAsStringAsync(token));
         }
+    }
+
+    [Fact]
+    public async Task AutomaticVersions_IsolateFillsAtIdenticalAndReversedTimes()
+    {
+        var clock = new MutableTimeProvider(DateTimeOffset.UtcNow);
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Logging.ClearProviders();
+        builder.Services.AddSingleton<TimeProvider>(clock);
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Cache:OutputCache:Provider"] = "InMemory",
+            ["Cache:DataCacheInstances:default:Provider"] = "InMemory",
+            ["Cache:Domains:catalog:Version"] = "1",
+            ["Cache:Domains:catalog:OutputCache:Enabled"] = "false",
+            ["Cache:Domains:catalog:DataCache:Enabled"] = "true"
+        });
+        builder.Services.AddCacheOrchestrator(builder.Configuration);
+        await using var app = builder.Build();
+        app.UseCacheOrchestrator();
+        int calls = 0;
+        app.MapGet("/read", (HttpContext http, IDomainDataCache cache) =>
+            cache.GetOrSetAsync(http, _ => Task.FromResult("fresh" + ++calls), http.RequestAborted))
+            .CacheOutputWithDomain("catalog");
+        var token = TestContext.Current.CancellationToken;
+        await app.StartAsync(token);
+        using var client = app.GetTestClient();
+        var api = app.Services.GetRequiredService<ICacheOrchestratorManagement>();
+        async Task<string> Bump(string? value = null) =>
+            (await api.SetVersionAsync("catalog", new() { Version = value }, token)).Effective.Version;
+        string first = await Bump();
+        Assert.Equal("fresh1", await client.GetStringAsync("/read", token));
+        Assert.Equal("fresh1", await client.GetStringAsync("/read", token));
+        string second = await Bump();
+        Assert.Equal("fresh2", await client.GetStringAsync("/read", token));
+        clock.Advance(TimeSpan.FromMinutes(-1));
+        var start = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var tasks = Enumerable.Range(0, 12).Select(async _ =>
+        {
+            await start.Task;
+            return await Bump();
+        }).ToArray();
+        start.SetResult();
+        var stamps = await Task.WhenAll(tasks);
+        Assert.Equal(14, stamps.Append(first).Append(second).Distinct().Count());
+        Assert.Contains(api.GetDomain("catalog")!.Version, stamps);
+        Assert.Equal("fixed", await Bump("fixed"));
+        Assert.Equal("fixed", await Bump("fixed"));
     }
 }
