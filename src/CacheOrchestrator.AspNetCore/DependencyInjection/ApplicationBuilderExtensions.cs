@@ -1,5 +1,6 @@
 using CacheOrchestrator.Admin;
 using CacheOrchestrator.Diagnostics;
+using CacheOrchestrator.Identity;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Routing;
 
@@ -23,6 +24,13 @@ public static class ApplicationBuilderExtensions
 
         // Output Cache must run before endpoints
         app.UseOutputCache();
+
+        // A data-only endpoint may bind the request body before its first cache lookup.
+        app.Use(static (http, next) =>
+        {
+            CacheIdentityBodyHasher.PrepareForDataCache(http);
+            return next(http);
+        });
 
         // Runs only after an Output Cache miss/bypass/off reaches the application pipeline.
         app.UseMiddleware<DirectFactoryTelemetryMiddleware>();

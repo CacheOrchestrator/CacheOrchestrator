@@ -238,6 +238,10 @@ app.MapPost("/api/reports/run", ...)
 
 ### With Data Cache (GetOrSet)
 
+For content-hash endpoints, call `UseCacheOrchestrator()` after routing and before the first body reader, including model binding. It enables rewinding for the bound method even when Output Cache is disabled or no Output Cache policy is attached. For a Data Cache-only endpoint, supply the domain to `GetOrSetAsync`. If an earlier middleware needs the body, enable buffering before that read and rewind it for the endpoint.
+
+The Data Cache bypasses a late content-hash lookup if a forward-only stream has no known length or the number of bytes read differs from `Content-Length`. A genuinely empty buffered body is a valid identity. Oversized bodies remain readable and bypass caching. The identity size limit bounds the hash input. Set server request size limits separately.
+
 Same identity binding feeds the Data Cache key when the handler uses `IDomainDataCache` and Data Cache is enabled on the domain:
 
 ```csharp
@@ -362,7 +366,7 @@ If one request needs both field extraction and hashing, implement that in a **si
 
 - No identity metadata: the policy does not allocate an identity map, does not buffer the body, and does not resolve contracts — only the GET/HEAD + Url path runs.
 - With identity metadata: O(1) lookup by `request.Method`, then the binding already stored on the endpoint (no per-request name lookup).
-- Body I/O runs only for content-hash, or for contracts that read the body themselves. Content-hash buffering and hashing cost CPU and temporary memory proportional to the body size (bounded by `maxBodyBytes`); see the warning above.
+- Body I/O runs only for content-hash or for contracts that read the body themselves. Hashing reads at most `maxBodyBytes` plus one byte to detect overflow. Rewind buffering can use temporary storage as the application reads the rest of the body.
 - Content-hash oversize → **Warning** log, then bypass. Contract returning `null` → **Debug** log, then bypass.
 
 ---

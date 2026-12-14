@@ -179,6 +179,86 @@ public class CacheIdentityHttpTests
         string.Join(',', x!).Should().NotContain("oc=hit");
     }
 
+    private sealed record SearchInput(string Query);
+
+    [Theory]
+    [InlineData(true, true, false, true)]
+    [InlineData(true, false, false, true)]
+    [InlineData(true, false, true, true)]
+    [InlineData(false, false, false, true)]
+    [InlineData(false, false, true, true)]
+    [InlineData(false, false, false, false)]
+    [InlineData(false, false, true, false)]
+    public async Task ContentHashPost_ModelBindingPreservesDataIdentity(
+        bool attachPolicy, bool outputEnabled, bool chunked, bool useMiddleware)
+    {
+        const string domain = "search";
+        int loads = 0;
+        await using WebApplication app = await CreateAppAsync(domain, map =>
+        {
+            RouteHandlerBuilder endpoint = map.MapPost("/search", async (
+                HttpContext http, SearchInput input, IDomainDataCache cache) =>
+                Results.Text(await cache.GetOrSetAsync(http, domain, _ =>
+                {
+                    Interlocked.Increment(ref loads);
+                    return Task.FromResult(input.Query);
+                }, http.RequestAborted)));
+            if (attachPolicy)
+                endpoint.CacheOutputWithDomain(domain);
+            endpoint.WithContentHashCacheIdentity(["POST"]);
+        }, outputEnabled, useMiddleware);
+
+        using HttpClient client = app.GetTestClient();
+        foreach (string term in new[] { "lime", "blue", "blue" })
+        {
+            string json = System.Text.Json.JsonSerializer.Serialize(new SearchInput(term));
+            using HttpContent content = chunked
+                ? new ChunkedStringContent(json)
+                : new StringContent(json, Encoding.UTF8, "application/json");
+            using var response = await client.PostAsync("/search", content, TestContext.Current.CancellationToken);
+            response.EnsureSuccessStatusCode();
+            (await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken)).Should().Be(term);
+        }
+        // Without middleware the first cache call sees an already consumed, forward-only body.
+        loads.Should().Be(useMiddleware ? 2 : 3);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ContentHashPost_DataOnly_DistinguishesEmptyAndFullBodiesAndBypassesOversize(bool chunked)
+    {
+        const string domain = "search";
+        int loads = 0;
+        await using WebApplication app = await CreateAppAsync(domain, map =>
+        {
+            map.MapPost("/search", async (HttpContext http, IDomainDataCache cache) =>
+            {
+                using var reader = new StreamReader(http.Request.Body, leaveOpen: true);
+                string text = await reader.ReadToEndAsync(http.RequestAborted);
+                long? position = http.Request.Body.CanSeek ? http.Request.Body.Position : null;
+                string value = await cache.GetOrSetAsync(http, _ =>
+                {
+                    Interlocked.Increment(ref loads);
+                    return Task.FromResult(text);
+                }, http.RequestAborted);
+                if (position.HasValue)
+                    http.Request.Body.Position.Should().Be(position.Value);
+                return Results.Text(value);
+            }).CacheOutputWithDomain(domain).WithContentHashCacheIdentity(["POST"], maxBodyBytes: 4);
+        }, outputEnabled: false);
+
+        using HttpClient client = app.GetTestClient();
+        foreach (string term in new[] { "", "", "lime", "blue", "blue", "oversize", "oversize" })
+        {
+            using HttpContent content = chunked ? new ChunkedStringContent(term) : new StringContent(term);
+            using var response = await client.PostAsync("/search", content, TestContext.Current.CancellationToken);
+            response.EnsureSuccessStatusCode();
+            (await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken)).Should().Be(term);
+        }
+        loads.Should().Be(5);
+    }
+
     private sealed class ChunkedStringContent : HttpContent
     {
         private readonly byte[] _payload;
@@ -480,10 +560,14 @@ public class CacheIdentityHttpTests
 
     private static async Task<WebApplication> CreateAppAsync(
         string domain,
-        Action<WebApplication> map)
+        Action<WebApplication> map,
+        bool outputEnabled = true,
+        bool useMiddleware = true)
     {
+        var settings = Base(domain);
+        settings[$"Cache:Domains:{domain}:OutputCache:Enabled"] = outputEnabled.ToString();
         IConfigurationRoot config = new ConfigurationBuilder()
-            .AddInMemoryCollection(Base(domain))
+            .AddInMemoryCollection(settings)
             .Build();
 
         WebApplicationBuilder builder = WebApplication.CreateBuilder(new WebApplicationOptions
@@ -497,7 +581,8 @@ public class CacheIdentityHttpTests
 
         WebApplication app = builder.Build();
         app.UseRouting();
-        app.UseCacheOrchestrator();
+        if (useMiddleware)
+            app.UseCacheOrchestrator();
         map(app);
 
         await app.StartAsync(TestContext.Current.CancellationToken);
