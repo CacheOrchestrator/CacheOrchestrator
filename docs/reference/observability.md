@@ -104,7 +104,9 @@ Activity source name: **`CacheOrchestrator`**
 | `cache.oc.hit` | Output Cache hit |
 | `cache.invalidate` | Domain invalidation |
 
-Core activities tag `domain`, `provider`, and `cache.result`; the footprint activity distinguishes `hit` from `miss`. Wire names for the HTTP path use the same short layer ids as `X-CacheOrchestrator` and metrics (`dc`, `oc`). Data Cache activities tag `domain` and `cache.result` (including `unresolved`, `off`, and `bypass`), plus `entity_kind` / `resource_id` when set. Invalidation activities use `cache.scope`, `cache.kind`, `cache.tags`, `cache.dc.ok`, and `cache.oc.ok`, not `cache.result`. Failure events are `dc.invalidate.failed` and `oc.invalidate.failed`.
+Core activities tag `domain`, `provider`, and `cache.result`. The footprint activity distinguishes `hit` from `miss`. Wire names for the HTTP path use the same short layer ids as `X-CacheOrchestrator` and metrics (`dc`, `oc`). Data Cache activities tag `domain` and `cache.result` (including `unresolved`, `off`, and `bypass`), plus `entity_kind` / `resource_id` when set.
+
+In 3.1, invalidation spans use `domain` and `entity_kind` when available, `cache.kind`, `cache.tag_count`, `cache.dc.ok` and `cache.oc.ok`. Migrate dashboards from the former `cache.scope` and `cache.tags` fields. Failure events are `dc.invalidate.failed` and `oc.invalidate.failed`. The Information log reports the count and outcomes without listing IDs or tags. The returned `CacheInvalidationResult` still contains the original scope, tags and error details. Treat those details as application data when exporting them.
 
 ## Logging
 
@@ -121,7 +123,7 @@ CacheOrchestrator uses `Microsoft.Extensions.Logging` only. Libraries do not reg
 | Cluster ignore (namespace / self / dedupe), “no peers” | Debug |
 | Fusion / Hybrid provider GetOrCreate / Set (key) | Debug |
 | Data Cache STALE | Information |
-| Invalidation start | Information |
+| Invalidation summary with tag count and per-layer outcomes | Information |
 | Domain options snapshot refresh | Information |
 | Data Cache no domain (factory runs uncached) | Warning |
 | Dynamic Output Cache domain not configured | Warning |

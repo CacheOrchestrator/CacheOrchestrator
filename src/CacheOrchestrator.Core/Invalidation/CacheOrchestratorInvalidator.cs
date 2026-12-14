@@ -301,16 +301,11 @@ internal sealed class CacheOrchestratorInvalidator : ICacheOrchestratorInvalidat
         CacheInvalidationContext observerContext = new(kind, scopeLabel, tags, ResolveInvalidationOrigin());
 
         using Activity? activity = CacheOrchestratorActivitySource.Source.StartActivity("cache.invalidate");
-        activity?.SetTag("cache.scope", scopeLabel);
+        string? logDomain = kind == CacheInvalidationKind.Domain ? scopeLabel : domain;
+        activity?.SetTag("domain", logDomain);
+        activity?.SetTag("entity_kind", entityKind);
         activity?.SetTag("cache.kind", kind.ToString());
-        activity?.SetTag("cache.tags", string.Join(',', tags));
-
-        _logger.LogInformation(
-            "Invalidating cache scope '{Scope}' kind={Kind} (tags=[{Tags}], all_dc_instances={AllInstances})",
-            scopeLabel,
-            kind,
-            string.Join(", ", tags),
-            allDataCacheInstances);
+        activity?.SetTag("cache.tag_count", tags.Count);
 
         if (notifyObservers)
             await NotifyBeforeAsync(observerContext, cancellationToken).ConfigureAwait(false);
@@ -345,10 +340,10 @@ internal sealed class CacheOrchestratorInvalidator : ICacheOrchestratorInvalidat
                 errors.Add(msg);
                 activity?.AddEvent(new ActivityEvent("dc.invalidate.failed"));
                 _logger.LogWarning(
-                    ex,
-                    "Failed to batch-invalidate data-cache tags on {InstanceCount} instance(s) ({Provider})",
+                    "Failed to batch-invalidate data-cache tags on {InstanceCount} instance(s) ({Provider}, {ErrorType})",
                     instanceNames.Length,
-                    _dataCache.Name);
+                    _dataCache.Name,
+                    ex.GetType().Name);
             }
         }
         else
@@ -367,10 +362,10 @@ internal sealed class CacheOrchestratorInvalidator : ICacheOrchestratorInvalidat
                     errors.Add(msg);
                     activity?.AddEvent(new ActivityEvent("dc.invalidate.failed"));
                     _logger.LogWarning(
-                        ex,
-                        "Failed to invalidate data-cache tags on instance '{Instance}' ({Provider})",
+                        "Failed to invalidate data-cache tags on instance '{Instance}' ({Provider}, {ErrorType})",
                         instanceName,
-                        _dataCache.Name);
+                        _dataCache.Name,
+                        ex.GetType().Name);
                 }
             }
         }
@@ -403,7 +398,8 @@ internal sealed class CacheOrchestratorInvalidator : ICacheOrchestratorInvalidat
                 string msg = $"OutputCache tag '{tag}': {ex.Message}";
                 errors.Add(msg);
                 activity?.AddEvent(new ActivityEvent("oc.invalidate.failed"));
-                _logger.LogWarning(ex, "Failed to invalidate OutputCache tag '{Tag}'", tag);
+                _logger.LogWarning("OutputCache eviction failed for domain {Domain}, tag index {TagIndex} ({ErrorType})",
+                    logDomain, i, ex.GetType().Name);
             }
         }
 
@@ -451,6 +447,12 @@ internal sealed class CacheOrchestratorInvalidator : ICacheOrchestratorInvalidat
         }
 
         CacheInvalidationResult result = new(scopeLabel, tags, dataOk, outputOk, errors, clusterPublish);
+        if (_logger.IsEnabled(LogLevel.Information))
+        {
+            _logger.LogInformation(
+                "Cache invalidation domain={Domain} kind={Kind} entity_kind={EntityKind} tags={TagCount} dc_ok={DataOk} oc_ok={OutputOk} cluster_ok={ClusterOk}",
+                logDomain, kind, entityKind, tags.Count, dataOk, outputOk, clusterPublish?.AllSucceeded);
+        }
         if (notifyObservers)
             await NotifyAfterAsync(observerContext, result, cancellationToken).ConfigureAwait(false);
         return result;
@@ -530,11 +532,8 @@ internal sealed class CacheOrchestratorInvalidator : ICacheOrchestratorInvalidat
         {
             CacheOrchestratorMetrics.RecordClusterPublishFailure("exception");
             _logger.LogWarning(
-                ex,
-                "Cluster bus publish failed for scope '{Scope}' kind={Kind} commandId={CommandId}",
-                scopeLabel,
-                kind,
-                command.CommandId);
+                "Cluster bus publish failed for domain {Domain} kind={Kind} commandId={CommandId} ({ErrorType})",
+                domain, kind, command.CommandId, ex.GetType().Name);
             return new ClusterPublishResult(
             [
                 new ClusterPeerPublishOutcome
