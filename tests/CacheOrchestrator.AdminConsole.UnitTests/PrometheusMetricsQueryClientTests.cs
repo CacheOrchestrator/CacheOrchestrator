@@ -218,4 +218,51 @@ public class PrometheusMetricsQueryClientTests
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
             client.QueryRangeAsync("up", DateTimeOffset.UnixEpoch, DateTimeOffset.UtcNow, "15s", token));
     }
+
+    [Theory]
+    [InlineData("partial response: unavailable store", true)]
+    [InlineData("Partial response: unavailable store", true)]
+    [InlineData("informational warning", false)]
+    public async Task PartialMetrics_CannotSubstituteForEmptySeries(string warning, bool partial)
+    {
+        var client = CreateSut(new RecordingHandler((req, _) =>
+        {
+            string type = req.RequestUri!.AbsolutePath.EndsWith("range") ? "matrix" : "vector";
+            return Json($$"""
+                {"status":"success","warnings":["{{warning}}"],"data":{"resultType":"{{type}}","result":[]} }
+                """);
+        }), Configured());
+        var token = TestContext.Current.CancellationToken;
+        var vector = client.QueryInstantAsync("up", cancellationToken: token);
+        var matrix = client.QueryRangeAsync("up", DateTimeOffset.UnixEpoch, DateTimeOffset.UtcNow, "15s", token);
+        if (partial)
+        {
+            Assert.Contains(warning, (await Assert.ThrowsAsync<InvalidOperationException>(() => vector)).Message);
+            Assert.Contains(warning, (await Assert.ThrowsAsync<InvalidOperationException>(() => matrix)).Message);
+        }
+        else
+        {
+            Assert.Empty(await vector);
+            Assert.Empty(await matrix);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ChartPayload_DistinguishesQueryFailureFromEmptySeries(bool failed)
+    {
+        var client = CreateSut(new RecordingHandler((_, _) => Json(failed
+            ? """{"status":"success","data":{}}"""
+            : """{"status":"success","data":{"resultType":"matrix","result":[]}}""")), Configured());
+        var options = Microsoft.Extensions.Options.Options.Create(new AdminConsoleOptions { Metrics = Configured() });
+        var service = new MetricsQueryService(client, options, TimeProvider.System);
+        var series = await service.GetSeriesAsync("1h", "request_rate", null,
+            cancellationToken: TestContext.Current.CancellationToken);
+        var panel = Assert.Single(series.Panels);
+        Assert.Empty(panel.Series);
+        var json = System.Text.Json.JsonSerializer.SerializeToElement(panel, System.Text.Json.JsonSerializerOptions.Web);
+        Assert.Equal(failed, json.TryGetProperty("queryFailed", out var flag) && flag.GetBoolean());
+        Assert.False(string.IsNullOrEmpty(panel.Warning));
+    }
 }

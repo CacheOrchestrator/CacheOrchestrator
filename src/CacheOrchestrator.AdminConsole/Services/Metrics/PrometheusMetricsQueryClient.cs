@@ -267,6 +267,17 @@ public sealed class PrometheusMetricsQueryClient : IMetricsQueryClient
             string? error = root.TryGetProperty("error", out JsonElement e) ? e.GetString() : null;
             throw new InvalidOperationException("Prometheus API error: " + (error ?? "missing success status"));
         }
+        // Some compatible stores report incomplete results with HTTP 200.
+        // A partial response cannot establish that an HTTP counter is absent.
+        if (root.TryGetProperty("warnings", out JsonElement warnings))
+        {
+            foreach (JsonElement warning in warnings.EnumerateArray())
+            {
+                string? text = warning.GetString();
+                if (text?.Contains("partial response", StringComparison.OrdinalIgnoreCase) == true)
+                    throw new InvalidOperationException("Prometheus returned incomplete metrics. " + Truncate(text, 300));
+            }
+        }
         if (!root.TryGetProperty("data", out JsonElement data)
             || !data.TryGetProperty("resultType", out JsonElement type) || type.GetString() != expected
             || !data.TryGetProperty("result", out JsonElement result) || result.ValueKind != JsonValueKind.Array)

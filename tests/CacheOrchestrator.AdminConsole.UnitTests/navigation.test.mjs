@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
 
-async function setup() {
+async function setup(metricsPanel) {
   const root = {};
   const writes = [];
   let rejectWrite;
@@ -13,13 +13,15 @@ async function setup() {
     "#opActionPanel": {}, "#opDomain": { value: "catalog" }, "#opModeUsed": {}, "#opResult": {},
     "#opForm": { addEventListener(event, callback) { if (event === "submit") submit = callback; } } };
   const location = {};
-  const context = vm.createContext({ location, URLSearchParams, console,
-    document: { querySelectorAll: () => [] } });
+  const context = vm.createContext({ location, URLSearchParams, console, queueMicrotask,
+    document: { querySelectorAll: () => [], createElement: () => ({}) } });
   let release;
   const delayed = new Promise(resolve => { release = resolve; });
   let calls = 0;
   const mocks = {
     api(url, options) {
+      if (url === "/api/metrics/status") return { status: "Connected" };
+      if (url.startsWith("/api/metrics/series")) return { range: "1h", panels: [metricsPanel] };
       if (url === "/api/invalidate") {
         writes.push(JSON.parse(options.body));
         return new Promise((_, reject) => { rejectWrite = reject; });
@@ -33,6 +35,13 @@ async function setup() {
     renderOverview() { root.innerHTML = "overview"; },
     renderDomainsList() {}, renderDomainDetail() {}, renderEndpointsList() {}, renderEndpointDetail() {},
     renderHintsPage() {}, renderInstancesList() {}, renderInstanceDetail() {}, renderLive() {},
+    bindChartExpand() {}, CARD_CHART_HEIGHT: 200, CARD_CHART_WIDTH: 640,
+    lineChartHtml: () => "empty axes", refreshOpenChartModal() {}, updateChartInPlace() {},
+    seriesHasSamples: series => !!series?.length, beginPageLoad() {}, paintPage() {},
+    applyButtonHtml() {}, bindMultiSelects() {}, csvParamFromSelection() {}, multiSelectHtml() {},
+    parseCsvParam() {}, readMultiSelect() {}, METRIC_TITLES: {}, num: String, pct: String,
+    currentNavigation() {}, navigate() {}, setBreadcrumb() {}, setNavActive() {},
+    chartWindow: () => ({ range: "1h" }), getMetricsQueryArgs: () => ({}), getPromRange() {}, setFromSelectValue() {},
     renderMetrics() {}, renderSettingsPage() {}
   };
   const fake = new vm.SyntheticModule(Object.keys(mocks), function () {
@@ -46,6 +55,13 @@ async function setup() {
       modules.set(name, new vm.SourceTextModule(readFileSync(file, "utf8"), { context }));
     }
     return modules.get(name);
+  }
+  if (metricsPanel) {
+    const file = new URL("../../src/CacheOrchestrator.AdminConsole/wwwroot/js/views-metrics.js", import.meta.url);
+    const metrics = new vm.SourceTextModule(readFileSync(file, "utf8"), { context });
+    await metrics.link(() => fake);
+    await metrics.evaluate();
+    return metrics.namespace;
   }
   const views = load("./views.js");
   await views.link(name => name === "./views-shared.js" ? fake : load(name));
@@ -165,4 +181,40 @@ test("a shared label without identifying evidence stays ambiguous", async () => 
     assert.equal(row.requests, null);
     assert.equal(row.metricsId, null);
   }
+});
+
+test("chart distinguishes an empty series from a failed query on first paint", async () => {
+  const panel = { id: "request_rate", series: [], title: "Requests", unit: "rate" };
+  const metrics = await setup(panel);
+  const empty = await metrics.metricsOverviewSectionHtml();
+  assert.match(empty, /empty axes/);
+  panel.warning = "Invalid Prometheus sample or timestamp.";
+  panel.queryFailed = true;
+  const failed = await metrics.metricsOverviewSectionHtml();
+  assert.ok(failed.includes(panel.warning));
+  assert.doesNotMatch(failed, /empty axes/);
+  assert.doesNotMatch(empty, /chart-warn/);
+});
+
+test("chart refresh shows a failed query and clears the warning on recovery", async () => {
+  const panel = { id: "request_rate", series: [], title: "Requests", unit: "rate", warning: "partial response" };
+  const metrics = await setup(panel);
+  let warning;
+  panel.queryFailed = true;
+  const host = {};
+  const card = {
+    querySelector: key => key === ".chart-warn" ? warning : host,
+    appendChild(node) { warning = node; node.remove = () => { warning = null; }; }
+  };
+  const grid = { querySelector: () => card };
+  const mountEl = { querySelector: key => key === ".metrics-grid" ? grid : { dataset: { metricsWindow: "rel:1h" } } };
+  const refresh = () => metrics.metricsOverviewSectionHtml({ soft: true, mountEl });
+  assert.equal(await refresh(), null);
+  assert.equal(warning?.textContent, "partial response");
+  assert.equal(host.hidden, true);
+  panel.queryFailed = false;
+  panel.warning = null;
+  await refresh();
+  assert.equal(warning, null);
+  assert.equal(host.hidden, false);
 });

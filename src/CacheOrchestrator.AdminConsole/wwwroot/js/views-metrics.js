@@ -9,7 +9,6 @@ import {
   CARD_CHART_WIDTH,
   lineChartHtml,
   refreshOpenChartModal,
-  seriesHasSamples,
   updateChartInPlace,
 } from "./charts.js";
 import { $, beginPageLoad, main, mainHasContent, paintPage } from "./dom.js";
@@ -306,7 +305,7 @@ function softUpdateMetricsGrid(series) {
     step: series.step,
   });
 
-  softUpdateChartCards(grid, panels, baseOpts, { syncWarnings: true });
+  softUpdateChartCards(grid, panels, baseOpts);
 }
 
 /**
@@ -314,21 +313,21 @@ function softUpdateMetricsGrid(series) {
  * @param {HTMLElement} grid
  * @param {Array} panels
  * @param {object} baseOpts from chartOptsForRange (unit applied per panel)
- * @param {{ syncWarnings?: boolean }} [opts]
  */
-function softUpdateChartCards(grid, panels, baseOpts, opts = {}) {
+function softUpdateChartCards(grid, panels, baseOpts) {
   for (const p of panels) {
     const card = grid.querySelector(`.chart-card[data-panel="${cssEscape(p.id)}"]`);
     if (!card) continue;
     const host = card.querySelector("[data-chart-host]");
+    const failed = p.queryFailed === true;
     if (host) {
-      updateChartInPlace(host, p.series || [], { ...baseOpts, unit: p.unit });
+      host.hidden = failed;
+      if (!failed) updateChartInPlace(host, p.series || [], { ...baseOpts, unit: p.unit });
     }
-    if (!opts.syncWarnings) continue;
+    const expand = card.querySelector("[data-chart-expand]");
+    if (expand) expand.hidden = failed;
     let warn = card.querySelector(".chart-warn");
-    // Suppress series-empty warnings — empty axes + badge cover that case.
-    const showWarn = p.warning && seriesHasSamples(p.series);
-    if (showWarn) {
+    if (p.warning) {
       if (!warn) {
         warn = document.createElement("p");
         warn.className = "muted chart-warn";
@@ -381,9 +380,7 @@ function panelCardHtml(p, range, chartOpts = {}) {
     step: chartOpts.step,
     lookbackMarkerSec: chartOpts.lookbackMarkerSec,
   });
-  const hasSamples = seriesHasSamples(p.series);
-  // Query warnings that only mean “empty matrix” are replaced by the no-samples badge.
-  const warn = p.warning && hasSamples
+  const warn = p.warning
     ? `<p class="muted chart-warn">${esc(p.warning)}</p>`
     : "";
   const tip = (p.description && String(p.description).trim()) || "";
@@ -396,10 +393,10 @@ function panelCardHtml(p, range, chartOpts = {}) {
           </div>
           <div class="chart-card-actions">
             <span class="muted small chart-unit" title="Y-axis unit for this series">${esc(unitLabel(p.unit))}</span>
-            <button type="button" class="secondary chart-expand-btn" data-chart-expand="${esc(p.id)}" title="Enlarge chart">⛶</button>
+            <button type="button" class="secondary chart-expand-btn" ${p.queryFailed ? "hidden" : ""} data-chart-expand="${esc(p.id)}" title="Enlarge chart">⛶</button>
           </div>
         </div>
-        <div data-chart-host>${lineChartHtml(p.series || [], opts)}</div>
+        <div data-chart-host${p.queryFailed ? " hidden" : ""}>${p.queryFailed ? "" : lineChartHtml(p.series || [], opts)}</div>
         ${warn}
       </div>`;
 }

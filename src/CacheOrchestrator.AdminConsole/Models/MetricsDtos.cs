@@ -94,6 +94,10 @@ public sealed class MetricsSeriesDto
 /// <summary>One chart panel with zero or more series.</summary>
 public sealed class MetricsPanelDto
 {
+    [System.Text.Json.Serialization.JsonInclude]
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    internal bool QueryFailed { get; init; }
+
     /// <summary>Panel id.</summary>
     public required string Id { get; init; }
 

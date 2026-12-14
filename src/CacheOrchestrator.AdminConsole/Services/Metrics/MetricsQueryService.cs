@@ -256,6 +256,7 @@ public sealed class MetricsQueryService
                 Description = info.Description,
                 Unit = info.Unit,
                 Series = [],
+                QueryFailed = true,
                 Warning = ex.Message,
             };
         }
