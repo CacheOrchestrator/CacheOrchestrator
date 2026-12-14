@@ -33,6 +33,25 @@ public class DomainAuthEvaluatorTests
     }
 
     [Fact]
+    public void Strict_claims_reject_ambiguous_values_and_secondary_identities()
+    {
+        var identity = new ClaimsIdentity([new Claim("sub", "alice")], "test");
+        var secondary = new ClaimsIdentity([new Claim("tenant", "one")], "other");
+        var http = new DefaultHttpContext { User = new ClaimsPrincipal(new[] { identity, secondary }) };
+        DomainHttpCacheOptions options = new()
+        {
+            AuthBypassMode = AuthBypassMode.Never,
+            RequireAllAuthClaims = true,
+            VaryByAuthClaims = ["sub", "tenant"]
+        };
+        DomainAuthEvaluator.ShouldBypassForAuth(http, options).Should().BeTrue();
+        identity.AddClaim(new Claim("tenant", "two"));
+        DomainAuthEvaluator.ShouldBypassForAuth(http, options).Should().BeFalse();
+        identity.AddClaim(new Claim("tenant", "three"));
+        DomainAuthEvaluator.ShouldBypassForAuth(http, options).Should().BeTrue();
+    }
+
+    [Fact]
     public void TreatAuthorizationAsAuthSignal_False_IgnoresAuthorizationHeaderForOrMode()
     {
         HttpContext http = CreateHttp(authenticated: false, hasAuthorization: true);

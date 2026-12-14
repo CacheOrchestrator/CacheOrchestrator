@@ -62,6 +62,9 @@ public sealed class DomainHttpCacheOptions
     private readonly SnapshotList<string>? _varyByAuthClaims;
     internal string[]? VaryByAuthClaimsArray => _varyByAuthClaims?.Values;
 
+    /// <summary>Require every configured claim on the authenticated primary identity for either server cache.</summary>
+    public bool RequireAllAuthClaims { get; init; }
+
     /// <summary>Whether HTTP Data Cache calls respect the same authentication bypass as Output Cache.</summary>
     public bool DataCacheRespectAuthBypass { get; init; } = true;
 

@@ -204,6 +204,7 @@ The Admin settings PATCH accepts `applyImmediately: true` for the optional actio
 
 | Domain setting(s) | Default behavior after change | With Admin `applyImmediately: true` |
 |-------------------|-------------------------------|------------------------------------|
+| `RequireAllAuthClaims` | New OC/DC generation and Edge domain purge on configuration reload | Configuration only |
 | `Version` | New OC/DC generation; enabled Edge domain purged | Same; the flag is not needed |
 | `AuthBypassMode`, `VaryOutputCacheByUser`, `TreatAuthorizationAsAuthSignal`, `AuthVaryIncludeAuthorizationHash`, `VaryByAuthClaims` | New OC/DC key-policy generation; stricter bypass also takes effect on new requests | Same; Edge is additionally purged where the change is an Edge safety rule |
 | `VaryByAccept`, `AcceptNormalizationList`, `VaryByAcceptLanguage`, `AcceptLanguageNormalizationList`, `VaryByHeaders`, `VaryByQueryKeys`, `IgnoreQueryKeys`, `VaryByCookies` | New OC/DC key-policy generation. Edge is automatically purged for changed native header-vary dimensions (`VaryByAccept`, `VaryByAcceptLanguage`, `VaryByHeaders`) | Same |
@@ -248,6 +249,7 @@ If an operator needs stronger semantics than the automatic or optional rules pro
 | `TreatAuthorizationAsAuthSignal` | true | `Authorization` counts as auth signal for OR-mode |
 | `AuthVaryIncludeAuthorizationHash` | true | Hash `Authorization` into auth-user when no identity |
 | `VaryByAuthClaims` | null | Claim types for auth-user material |
+| `RequireAllAuthClaims` | false | Require an authenticated primary identity with one nonblank value per selected claim. Enforces server bypass on incomplete identities, client no-store and no generated ETag. See [auth variation](vary.md). |
 | `DataCacheRespectAuthBypass` | **true** | Data Cache skips when the Output Cache authentication bypass would fire. Set `false` only for caller-independent shared data. |
 | `VaryByAccept` / `VaryByAcceptLanguage` | true / false | Content negotiation / locale vary |
 | `AcceptNormalizationList` / `AcceptLanguageNormalizationList` | null (raw header) | Canonical single-token spellings; composite negotiation, quality, wildcards, and parameters remain intact — [vary.md](vary.md) |

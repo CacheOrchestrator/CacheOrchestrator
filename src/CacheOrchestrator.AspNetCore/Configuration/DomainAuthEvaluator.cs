@@ -42,6 +42,9 @@ public static class DomainAuthEvaluator
         ArgumentNullException.ThrowIfNull(http);
         ArgumentNullException.ThrowIfNull(options);
 
+        if (options.RequireAllAuthClaims && !HasRequiredClaims(http, options))
+            return true;
+
         return GetEffectiveAuthBypassMode(options) switch
         {
             AuthBypassMode.Never => false,
@@ -52,6 +55,28 @@ public static class DomainAuthEvaluator
             AuthBypassMode.AuthenticatedOrAuthorization => HasAuthSignal(http, options),
             _ => HasAuthSignal(http, options),
         };
+    }
+
+    internal static bool ShouldBypassDataCache(HttpContext http, DomainHttpCacheOptions options) =>
+        (options.RequireAllAuthClaims || options.DataCacheRespectAuthBypass) && ShouldBypassForAuth(http, options);
+
+    private static bool HasRequiredClaims(HttpContext http, DomainHttpCacheOptions options)
+    {
+        if (!options.VaryOutputCacheByUser || options.VaryByAuthClaimsArray is not { Length: > 0 } types
+            || http.User.Identity is not System.Security.Claims.ClaimsIdentity { IsAuthenticated: true } identity)
+        {
+            return false;
+        }
+
+        foreach (string type in types)
+        {
+            if (string.IsNullOrWhiteSpace(type))
+                return false;
+            using IEnumerator<System.Security.Claims.Claim> claims = identity.FindAll(type.Trim()).GetEnumerator();
+            if (!claims.MoveNext() || string.IsNullOrWhiteSpace(claims.Current.Value) || claims.MoveNext())
+                return false;
+        }
+        return true;
     }
 
     /// <summary>
@@ -76,7 +101,9 @@ public static class DomainAuthEvaluator
                     if (string.IsNullOrWhiteSpace(type))
                         continue;
                     type = type.Trim();
-                    string? value = user.FindFirst(type)?.Value;
+                    string? value = options.RequireAllAuthClaims
+                        ? (user.Identity as System.Security.Claims.ClaimsIdentity)?.FindFirst(type)?.Value
+                        : user.FindFirst(type)?.Value;
                     if (!string.IsNullOrWhiteSpace(value))
                     {
                         parts.Add((type, value));

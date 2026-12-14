@@ -7,6 +7,7 @@ using System.Buffers;
 using System.Collections.ObjectModel;
 using System.Globalization;
 using System.IO.Hashing;
+using System.Security.Cryptography;
 using System.Text;
 
 namespace CacheOrchestrator.Vary;
@@ -71,6 +72,11 @@ public sealed class CacheVaryMaterializer
 
         ApplyBuiltIn(http, options, surface, builder);
         ApplyContributors(http, options, surface, builder);
+        if (options.RequireAllAuthClaims)
+        {
+            string identity = DomainAuthEvaluator.ResolveAuthenticatedVaryKey(http, options);
+            builder.AddValue("auth-user", Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(identity))));
+        }
         return builder.ToMaterial();
     }
 
@@ -262,7 +268,7 @@ public sealed class CacheVaryMaterializer
         }
 
         bool hasAuthSignal = DomainAuthEvaluator.HasAuthSignal(http, options);
-        if (hasAuthSignal && options.VaryOutputCacheByUser && ShouldIncludeAuthUserVary(options, surface))
+        if (!options.RequireAllAuthClaims && hasAuthSignal && options.VaryOutputCacheByUser && ShouldIncludeAuthUserVary(options, surface))
         {
             string userVary = DomainAuthEvaluator.ResolveAuthenticatedVaryKey(http, options);
             builder.AddValue("auth-user", userVary);

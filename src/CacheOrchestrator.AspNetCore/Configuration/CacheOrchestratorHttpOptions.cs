@@ -71,6 +71,9 @@ internal sealed class DomainHttpCacheSettings
     [DomainSetting(Kind = DomainSettingValueKind.StringArray, RuntimeOverlay = true, Group = "Cache", DisplayName = "Vary by auth claims")]
     public string[]? VaryByAuthClaims { get; set; }
 
+    [DomainSetting(Kind = DomainSettingValueKind.Bool, RuntimeOverlay = false, Group = "Cache", DisplayName = "Require all auth claims")]
+    public bool? RequireAllAuthClaims { get; set; }
+
     [DomainSetting(Kind = DomainSettingValueKind.Bool, RuntimeOverlay = true, Group = "Data", DisplayName = "Data cache respects auth bypass")]
     public bool? DataCacheRespectAuthBypass { get; set; }
 

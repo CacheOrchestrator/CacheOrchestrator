@@ -81,6 +81,7 @@ The normalization lists do **not** negotiate a representation or enumerate every
 |---------|---------|-------|
 | `AuthBypassMode` | `AuthenticatedOrAuthorization` | Controls which authentication signals bypass server caching. |
 | `VaryOutputCacheByUser` | `true` | Partition by user / Authorization hash when caching auth |
+| `RequireAllAuthClaims` | `false` | Require the full configured identity for both server caches. |
 | `VaryByAuthClaims` | `null` | Claim types defining the sharing boundary (e.g. `sub` plus `tenant_id` for per-user caching). |
 | `AuthVaryIncludeAuthorizationHash` | `true` | Fallback hash of `Authorization` when no identity |
 | `TreatAuthorizationAsAuthSignal` | `true` | `Authorization` counts for OR-mode / vary (API keys / gateways) |
@@ -102,9 +103,13 @@ HTTP Data Cache includes **auth-user** in the key only when `AuthBypassMode` is 
 
 **Private dashboard (cache Output Cache and Data Cache per user):**
 
-When at least one configured `VaryByAuthClaims` claim has a nonblank value, only the available configured claims enter `auth-user` material. The library does **not** append a user id or require every configured claim to be present. Include a stable per-user claim whenever the response must separate users. Tenant-only claims share one entry across users in that tenant; the same sharing occurs with `[ "sub", "tenant_id" ]` when `sub` is missing but `tenant_id` is present.
+For personal data, enable `RequireAllAuthClaims` and select a stable per-user claim plus every relevant tenant or issuer dimension. The primary identity must be authenticated and have exactly one nonblank value per selected type. Missing or ambiguous claims, an empty list, or disabled user variation bypass both server caches even with `DataCacheRespectAuthBypass: false`. Authentication must run first. The application remains responsible for authorization and for choosing claims that uniquely identify the user.
 
-The resolver uses the following precedence when auth-user vary is enabled:
+This setting enforces client `NoStore`, disables generated ETags and excludes shared Edge caching. The configured auth bypass mode still applies. Select `Never` to allow eligible requests through. Use the configuration file to change this setting. Drain older hosts and purge previous shared copies when tightening access.
+
+With the default `RequireAllAuthClaims: false`, only available configured claims enter the key. If `sub` is missing from `[ "sub", "tenant_id" ]`, users in the same tenant can share entries.
+
+Default identity selection follows this order.
 
 | Condition | Selected identity material |
 |-----------|----------------------------|
@@ -123,8 +128,9 @@ Use the claim type names actually present after authentication/claim mapping; `C
 "user-dashboard": {
   "AuthBypassMode": "Never",
   "VaryOutputCacheByUser": true,
+  "RequireAllAuthClaims": true,
   "VaryByAuthClaims": [ "sub", "tenant_id" ],
-  "ClientCache": { "Cacheability": "Private" }
+  "ClientCache": { "Cacheability": "NoStore" }
 }
 }
 ```
@@ -136,8 +142,9 @@ Use the claim type names actually present after authentication/claim mapping; `C
 "tenant-catalog": {
   "AuthBypassMode": "Never",
   "VaryOutputCacheByUser": true,
+  "RequireAllAuthClaims": true,
   "VaryByAuthClaims": [ "tenant_id" ],
-  "ClientCache": { "Cacheability": "Private" }
+  "ClientCache": { "Cacheability": "NoStore" }
 }
 }
 ```

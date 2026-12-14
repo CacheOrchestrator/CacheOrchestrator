@@ -328,6 +328,7 @@ internal sealed class EdgeDomainChangeMonitor : BackgroundService,
     private static readonly string[] EdgeSafetySettingIds =
     [
         "authBypassMode",
+        "requireAllAuthClaims",
         "treatAuthorizationAsAuthSignal",
         "varyByAccept",
         "varyByAcceptLanguage",
@@ -350,6 +351,8 @@ internal sealed class EdgeDomainChangeMonitor : BackgroundService,
             ["authBypassMode"] = JsonSerializer.SerializeToElement(
                 (overlay?.AuthBypassMode ?? domain.AuthBypassMode ?? defaults.AuthBypassMode
                     ?? AuthBypassMode.AuthenticatedOrAuthorization).ToString()),
+            ["requireAllAuthClaims"] = JsonSerializer.SerializeToElement(
+                Pick(domain.RequireAllAuthClaims, defaults.RequireAllAuthClaims, false)),
             ["treatAuthorizationAsAuthSignal"] = JsonSerializer.SerializeToElement(
                 overlay?.TreatAuthorizationAsAuthSignal
                     ?? Pick(domain.TreatAuthorizationAsAuthSignal, defaults.TreatAuthorizationAsAuthSignal, true)),

@@ -15,6 +15,7 @@ internal sealed class HttpDomainSettingValueProvider(IRequestDomainCacheOptions 
             "outputCache.ttlSeconds" => (int)resolved.OutputTtl.TotalSeconds,
             "outputCache.eTagMode" => resolved.ETagMode.ToString(),
             "authBypassMode" => resolved.AuthBypassMode.ToString(),
+            "requireAllAuthClaims" => resolved.RequireAllAuthClaims,
             "treatAuthorizationAsAuthSignal" => resolved.TreatAuthorizationAsAuthSignal,
             "varyByAccept" => resolved.VaryByAccept,
             "varyByAcceptLanguage" => resolved.VaryByAcceptLanguage,

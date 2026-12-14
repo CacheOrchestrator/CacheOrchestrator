@@ -19,6 +19,8 @@ internal static class DomainCachePolicyGeneration
         Add(value, "varyOutputCacheByUser", options.VaryOutputCacheByUser);
         Add(value, "treatAuthorizationAsAuthSignal", options.TreatAuthorizationAsAuthSignal);
         Add(value, "authVaryIncludeAuthorizationHash", options.AuthVaryIncludeAuthorizationHash);
+        if (options.RequireAllAuthClaims)
+            Add(value, "requireAllAuthClaims", true);
         Add(value, "varyByAuthClaims", options.VaryByAuthClaimsArray);
         Add(value, "varyByAccept", options.VaryByAccept);
         Add(value, "acceptNormalizationList", options.AcceptNormalizationListArray);

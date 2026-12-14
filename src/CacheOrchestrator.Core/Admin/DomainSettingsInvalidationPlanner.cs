@@ -16,6 +16,7 @@ internal static class DomainSettingsInvalidationPlanner
     private static readonly HashSet<string> RequiredEdgeSettings = new(StringComparer.OrdinalIgnoreCase)
     {
         "authBypassMode",
+        "requireAllAuthClaims",
         "treatAuthorizationAsAuthSignal",
         "varyByAccept",
         "varyByAcceptLanguage",

@@ -77,6 +77,10 @@ public class OutputCacheHttpLifecycleTests
                     ClaimsIdentity identity = new(
                         [new Claim(ClaimTypes.Name, user.ToString())],
                         authenticationType: "test");
+                    if (ctx.Request.Headers.TryGetValue("X-Test-Tenant", out var tenant))
+                        identity.AddClaim(new Claim("tenant", tenant.ToString()));
+                    if (ctx.Request.Headers.TryGetValue("X-Test-Subject", out var subject))
+                        identity.AddClaim(new Claim("sub", subject.ToString()));
                     ctx.User = new ClaimsPrincipal(identity);
                 }
 
@@ -574,6 +578,51 @@ public class OutputCacheHttpLifecycleTests
     // =========================================================================
     // A4 — AuthBypassMode Never + VaryOutputCacheByUser true
     // =========================================================================
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Required_claims_partition_both_layers_or_skip_them(bool outputEnabled)
+    {
+        const string domain = "accounts";
+        var config = BaseConfig(domain, d =>
+        {
+            d["Cache:Domains:accounts:OutputCache:Enabled"] = outputEnabled.ToString();
+            d["Cache:Domains:accounts:AuthBypassMode"] = "Never";
+            d["Cache:Domains:accounts:RequireAllAuthClaims"] = "true";
+            d["Cache:Domains:accounts:VaryByAuthClaims:0"] = "tenant";
+            d["Cache:Domains:accounts:VaryByAuthClaims:1"] = "sub";
+            d["Cache:Domains:accounts:DataCacheRespectAuthBypass"] = "false";
+        });
+        var (client, app) = await StartAsync(config, a =>
+        {
+            a.MapGet("/account", async (HttpContext http, IDomainDataCache cache, FactoryCounter counter) =>
+            {
+                string payload = await cache.GetOrSetAsync(http, _ =>
+                {
+                    counter.Increment();
+                    return Task.FromResult(counter.Count.ToString());
+                }, http.RequestAborted);
+                return Results.Text(payload);
+            }).CacheOutputWithDomain(domain);
+        }, attachTestUserMiddleware: true);
+        await using var lifetime = app;
+        using var requests = client;
+        Dictionary<string, string> headers = new() { ["X-Test-User"] = "same", ["X-Test-Tenant"] = "A" };
+        (await GetAsync(client, "/account", headers)).Body.Should().Be("1");
+        (await GetAsync(client, "/account", headers)).Body.Should().Be("2");
+        headers["X-Test-Subject"] = "one";
+        (await GetAsync(client, "/account", headers)).Body.Should().Be("3");
+        var (response, diagnostics, body) = await GetAsync(client, "/account", headers);
+        body.Should().Be("3");
+        diagnostics.Should().Contain(outputEnabled ? "oc=hit" : "dc=hit");
+        response.Headers.CacheControl!.NoStore.Should().BeTrue();
+        response.Headers.ETag.Should().BeNull();
+        headers["X-Test-Subject"] = "two";
+        (await GetAsync(client, "/account", headers)).Body.Should().Be("4");
+        headers["X-Test-Tenant"] = "B";
+        (await GetAsync(client, "/account", headers)).Body.Should().Be("5");
+    }
 
     [Fact]
     public async Task AuthAllowed_VaryByUser_PartitionsOutputCachePerUser()

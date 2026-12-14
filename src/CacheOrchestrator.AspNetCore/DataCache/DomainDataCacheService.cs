@@ -213,7 +213,7 @@ internal sealed class DomainDataCacheService : IDomainDataCache
                 .ConfigureAwait(false);
         }
 
-        if (opts.DataCacheRespectAuthBypass && DomainAuthEvaluator.ShouldBypassForAuth(http, opts))
+        if (DomainAuthEvaluator.ShouldBypassDataCache(http, opts))
         {
             if (_logger.IsEnabled(LogLevel.Debug))
                 _logger.LogDebug("Data cache skipped due to auth bypass (DataCacheRespectAuthBypass)");
@@ -455,7 +455,7 @@ internal sealed class DomainDataCacheService : IDomainDataCache
                 .ConfigureAwait(false);
         }
 
-        if (opts.DataCacheRespectAuthBypass && DomainAuthEvaluator.ShouldBypassForAuth(http, opts))
+        if (DomainAuthEvaluator.ShouldBypassDataCache(http, opts))
         {
             if (_logger.IsEnabled(LogLevel.Debug))
                 _logger.LogDebug("Data cache skipped due to auth bypass (DataCacheRespectAuthBypass)");
