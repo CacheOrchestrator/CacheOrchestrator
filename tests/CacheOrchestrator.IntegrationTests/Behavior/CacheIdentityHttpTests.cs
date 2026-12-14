@@ -303,18 +303,32 @@ public class CacheIdentityHttpTests
         reads.Should().Be(6);
     }
 
-    private sealed class TenantContributor(string key) : ICacheVaryContributor
+    private sealed class TenantContributor(string key, bool hash = false) : ICacheVaryContributor
     {
-        public void Contribute(CacheVaryContext context, ICacheVaryBuilder builder) =>
-            builder.AddValue(key, context.HttpContext.Request.Headers["X-Tenant"].ToString());
+        public void Contribute(CacheVaryContext context, ICacheVaryBuilder builder)
+        {
+            string value = context.HttpContext.Request.Headers["X-Tenant"].ToString();
+            if (hash)
+                builder.AddHashedValue(key, value);
+            else
+                builder.AddValue(key, value);
+        }
     }
 
     [Theory]
-    [InlineData(true, "auth-user")]
-    [InlineData(false, "auth-user")]
-    [InlineData(true, "Auth-User")]
-    [InlineData(false, "Auth-User")]
-    public async Task StrictClaims_KeepBothContributorAndSubject(bool output, string key)
+    [InlineData(true, "auth-user", true)]
+    [InlineData(false, "auth-user", true)]
+    [InlineData(true, "Auth-User", true)]
+    [InlineData(false, "Auth-User", true)]
+    [InlineData(true, "auth-user", false)]
+    [InlineData(false, "auth-user", false)]
+    [InlineData(true, "cookie:view", true)]
+    [InlineData(false, "cookie:view", false)]
+    [InlineData(true, "hdr:X-Api-Key", false)]
+    [InlineData(false, "hdr:X-Api-Key", true)]
+    [InlineData(true, "normalized:accept", true)]
+    [InlineData(false, "normalized:accept", false)]
+    public async Task ReservedDimension_KeepsBothContributorAndBuiltInValue(bool output, string key, bool strict)
     {
         var token = TestContext.Current.CancellationToken;
         var builder = WebApplication.CreateBuilder();
@@ -323,10 +337,13 @@ public class CacheIdentityHttpTests
         var settings = Base("catalog");
         settings["Cache:Domains:catalog:OutputCache:Enabled"] = output.ToString();
         settings["Cache:Domains:catalog:AuthBypassMode"] = "Never";
-        settings["Cache:Domains:catalog:RequireAllAuthClaims"] = "true";
+        settings["Cache:Domains:catalog:RequireAllAuthClaims"] = strict.ToString();
         settings["Cache:Domains:catalog:VaryByAuthClaims:0"] = "sub";
+        settings["Cache:Domains:catalog:VaryByCookies:0"] = "view";
+        settings["Cache:Domains:catalog:VaryByHeaders:0"] = "X-Api-Key";
+        settings["Cache:Domains:catalog:AcceptNormalizationList:0"] = "application/json";
         builder.Configuration.AddInMemoryCollection(settings);
-        builder.Services.AddSingleton<ICacheVaryContributor>(new TenantContributor(key));
+        builder.Services.AddSingleton<ICacheVaryContributor>(new TenantContributor(key, hash: !output));
         builder.Services.AddCacheOrchestratorAspNetCore(builder.Configuration);
         builder.Services.AddCacheOrchestratorFusionCache(builder.Configuration);
         await using var app = builder.Build();
@@ -343,10 +360,16 @@ public class CacheIdentityHttpTests
             .CacheOutputWithDomain("catalog");
         await app.StartAsync(token);
         using var client = app.GetTestClient();
-        async Task<string> ReadAsync(string subject, string tenant)
+        async Task<string> ReadAsync(string variant, string tenant)
         {
             using var request = new HttpRequestMessage(HttpMethod.Get, "/account");
-            request.Headers.Add("X-Subject", subject);
+            request.Headers.Add("X-Subject", key.Equals("auth-user", StringComparison.OrdinalIgnoreCase) ? variant : "alice");
+            if (key == "cookie:view")
+                request.Headers.Add("Cookie", "view=" + variant);
+            if (key == "hdr:X-Api-Key")
+                request.Headers.Add("X-Api-Key", variant);
+            if (key == "normalized:accept")
+                request.Headers.Add("Accept", variant == "alice" ? "application/json" : "text/plain");
             request.Headers.Add("X-Tenant", tenant);
             using var response = await client.SendAsync(request, token);
             response.EnsureSuccessStatusCode();
@@ -356,6 +379,8 @@ public class CacheIdentityHttpTests
         Assert.Equal("value-2", await ReadAsync("alice", "two"));
         Assert.Equal("value-3", await ReadAsync("bob", "two"));
         Assert.Equal("value-1", await ReadAsync("alice", "one"));
+        Assert.Equal("value-4", await ReadAsync("alice", ""));
+        Assert.Equal("value-4", await ReadAsync("alice", ""));
     }
 
     [Theory]

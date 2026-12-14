@@ -73,7 +73,7 @@ public sealed class CacheVaryMaterializer
         ApplyContributors(http, options, surface, builder);
         if (options.RequireAllAuthClaims)
         {
-            builder.AddRequiredIdentity(DomainAuthEvaluator.RequiredVaryKey(http, options));
+            builder.SetValue("auth-user", DomainAuthEvaluator.RequiredVaryKey(http, options));
         }
         return builder.ToMaterial();
     }
@@ -261,7 +261,7 @@ public sealed class CacheVaryMaterializer
                 cookieName = cookieName.Trim();
                 if (!requestCookies.TryGetValue(cookieName, out string? value) || value is null)
                     continue;
-                builder.AddHashedValue("cookie:" + cookieName, value);
+                builder.AddBuiltInHash("cookie:" + cookieName, value);
             }
         }
 
@@ -269,7 +269,7 @@ public sealed class CacheVaryMaterializer
         if (!options.RequireAllAuthClaims && hasAuthSignal && options.VaryOutputCacheByUser && ShouldIncludeAuthUserVary(options, surface))
         {
             string userVary = DomainAuthEvaluator.ResolveAuthenticatedVaryKey(http, options);
-            builder.AddValue("auth-user", userVary);
+            builder.SetValue("auth-user", userVary);
         }
 
         builder.SetQueryKeys(ResolveQueryKeys(http.Request.Query, options));
@@ -458,7 +458,7 @@ public sealed class CacheVaryMaterializer
                 StringValues raw = _http.Request.Headers[headerName];
                 if (raw.Count == 0)
                     return;
-                AddHashedValue("hdr:" + headerName, raw.ToString());
+                AddBuiltInHash("hdr:" + headerName, raw.ToString());
                 return;
             }
 
@@ -488,36 +488,41 @@ public sealed class CacheVaryMaterializer
             AddResponseVaryHeader(headerName);
         }
 
-        public void AddValue(string key, string value)
+        public void SetValue(string key, string value) =>
+            (_values ??= new Dictionary<string, string>(StringComparer.Ordinal))[key] = value;
+
+        public void AddBuiltInHash(string key, string raw) =>
+            SetValue(key, "h:" + HashSegment(raw));
+
+        void ICacheVaryBuilder.AddValue(string key, string value) => AddContribution(key, value, hash: false);
+
+        void ICacheVaryBuilder.AddHashedValue(string key, string raw) => AddContribution(key, raw, hash: true);
+
+        private void AddContribution(string key, string value, bool hash)
         {
             if (ResponseOnly || string.IsNullOrWhiteSpace(key))
                 return;
             key = key.Trim();
-            if (_strict && string.Equals(key, "auth-user", StringComparison.OrdinalIgnoreCase))
-                key = "auth-user";
-            (_values ??= new Dictionary<string, string>(StringComparer.Ordinal))[key] = value ?? string.Empty;
-        }
-
-        public void AddRequiredIdentity(string fingerprint)
-        {
-            // Keep both dimensions in a single unambiguous value, even for an empty contribution.
-            if (_values is not null && _values.TryGetValue("auth-user", out string? extra))
+            value = hash ? "h:" + HashSegment(value) : value ?? string.Empty;
+            bool identity = key.Equals("auth-user", StringComparison.OrdinalIgnoreCase);
+            const string prefix = "co-app:";
+            // Reserve the names even on requests missing the corresponding cookie, header or user.
+            if (identity || key.StartsWith("cookie:", StringComparison.OrdinalIgnoreCase)
+                || key.StartsWith("hdr:", StringComparison.OrdinalIgnoreCase)
+                || key.StartsWith("normalized:", StringComparison.OrdinalIgnoreCase)
+                || key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
             {
-                byte[] digest = System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(extra));
-                fingerprint = string.Concat(fingerprint, ":", Convert.ToHexString(digest));
+                key = string.Concat(prefix, Convert.ToHexString(Encoding.UTF8.GetBytes(key)));
+                if (_strict && identity)
+                    value = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(value)));
             }
-            AddValue("auth-user", fingerprint);
-        }
 
-        public void AddHashedValue(string key, string raw)
-        {
-            if (!ResponseOnly)
-                AddValue(key, "h:" + HashSegment(raw));
+            SetValue(key, value);
         }
 
         public void AddNormalizedHeader(string headerName, string key, string value)
         {
-            AddValue(key, value);
+            SetValue(key, value);
             AddResponseVaryHeader(headerName);
         }
 

@@ -107,7 +107,7 @@ For personal data, enable `RequireAllAuthClaims` and select a stable per-user cl
 
 Strict mode computes the identity fingerprint once per request and domain. After identity resolution and vary contribution the pipeline checks the current claims against the snapshot, including uniqueness. A detected change bypasses both caches for that domain for the rest of the request, even if the original claims return. Direct callers of `DomainAuthEvaluator.ResolveAuthenticatedVaryKey` must first check eligibility. An incomplete strict identity raises `InvalidOperationException`. Custom key generators must preserve the authenticated vary dimension.
 
-Give each contributor its own key, for example `app-tenant`. If an existing contributor uses `auth-user` (case-insensitive), strict mode combines a digest of its value with the required identity fingerprint for both server caches. Changing either dimension changes the key. Strict domains use a new key generation for both layers when upgrading from earlier 3.1 previews.
+Give each contributor its own key, for example `app-tenant`. Both server caches keep an `auth-user` contribution separate from the user identity. Strict mode hashes the contribution as well as the required identity. Changing either dimension changes the key.
 
 On endpoints with the domain Output Cache policy, this setting enforces client `NoStore`, disables generated ETags and excludes shared Edge caching even for HTTP methods without a cache identity binding. Data-only calls do not install a response policy. The configured auth bypass mode still applies. Select `Never` to allow eligible requests through. Use the configuration file to change this setting. Drain older hosts and purge previous shared copies when tightening access.
 
@@ -225,9 +225,9 @@ Most contributors should add the same dimension to both surfaces, as the example
 
 ### Reserved vary names
 
-Use stable application names such as `app-tenant` for `AddValue` and `AddHashedValue`. Output Cache reserves `cache-domain`, `data-version`, `cache-policy` and the prefixes `co-id:` (endpoint identity) and `co-vary:` (escaped names). Matching is case-insensitive. If a name matches, Output Cache stores the contribution under a separate key, including when the supplied name already starts with `co-vary:`. Changing either the application value or the built-in value selects a different entry. This mapping leaves Data Cache keys unchanged.
+Use stable application names such as `app-tenant` for `AddValue` and `AddHashedValue`. Both server caches reserve `auth-user` and the prefixes `cookie:`, `hdr:`, `normalized:` and `co-app:`. They store matching contributions separately even when the corresponding request input is absent. Existing contributors using these names will see cold reads on both layers after upgrading.
 
-Also avoid `cache-entity` and `auth-user`. Detail endpoints combine `cache-entity` with the entity tag. Strict authentication combines `auth-user` with the required identity.
+Output Cache also reserves `cache-domain`, `data-version`, `cache-policy` and the prefixes `co-id:` (endpoint identity) and `co-vary:` (escaped names). Detail endpoints combine `cache-entity` with the entity tag. Reserved name matching is case-insensitive. Escaped names preserve the original casing and escape the prefix itself. Reusing the same application key across contributors still gives the last contributor precedence.
 
 ## Security checklist
 

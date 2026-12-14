@@ -226,6 +226,26 @@ public class CacheVaryMaterializerTests
         material.Values["auth-user"].Should().Be("claims2:00000009tenant_id00000004acme");
     }
 
+    [Theory]
+    [InlineData(CacheVarySurface.OutputCache)]
+    [InlineData(CacheVarySurface.DataCache)]
+    public void Contributor_ReservedNamesRemainDistinctEvenWhenBuiltInValueIsAbsent(CacheVarySurface surface)
+    {
+        string literal = "co-app:" + Convert.ToHexString(System.Text.Encoding.UTF8.GetBytes("auth-user"));
+        var materializer = new CacheVaryMaterializer([
+            new TestContributor(10, " auth-user ", "one"),
+            new TestContributor(20, "AUTH-USER", "two"),
+            new TestContributor(30, literal, "three"),
+            new TestContributor(40, "Cookie:View", "four"),
+            new TestContributor(50, "HDR:X-Api-Key", "five"),
+            new TestContributor(60, "Normalized:Accept", "six")]);
+
+        var values = materializer.Build(CreateHttp(), CreateOptions(), surface).Values;
+
+        values.Keys.Should().OnlyContain(key => key.StartsWith("co-app:", StringComparison.Ordinal));
+        values.Values.Should().BeEquivalentTo(new[] { "one", "two", "three", "four", "five", "six" });
+    }
+
     [Fact]
     public void Contributor_Order_IsDeterministic()
     {
