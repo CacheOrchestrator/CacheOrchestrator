@@ -375,15 +375,28 @@ internal sealed class CacheOrchestratorInvalidator : ICacheOrchestratorInvalidat
             }
         }
 
-        Exception?[]? failures = tags.Count > 1 && _httpCache is IConcurrentHttpCacheInvalidationSink
-            ? await EvictConcurrentAsync(tags, cancellationToken).ConfigureAwait(false)
-            : null;
-        for (int i = 0; i < tags.Count; i++)
+        Exception?[]? failures = null;
+        int started = cancellationToken.IsCancellationRequested ? 0 : tags.Count;
+        if (started > 1 && _httpCache is IConcurrentHttpCacheInvalidationSink)
+            (failures, started) = await EvictConcurrentAsync(tags, cancellationToken).ConfigureAwait(false);
+
+        int canceled = 0;
+        for (int i = 0; i < started; i++)
         {
+            if (failures is null && cancellationToken.IsCancellationRequested)
+            {
+                started = i;
+                break;
+            }
             string tag = tags[i];
             Exception? error = failures is null
                 ? await TryEvictAsync(tag, cancellationToken).ConfigureAwait(false)
                 : failures[i];
+            if (error is OperationCanceledException && cancellationToken.IsCancellationRequested)
+            {
+                canceled++;
+                continue;
+            }
             if (error is { } ex)
             {
                 outputOk = false;
@@ -392,6 +405,15 @@ internal sealed class CacheOrchestratorInvalidator : ICacheOrchestratorInvalidat
                 activity?.AddEvent(new ActivityEvent("oc.invalidate.failed"));
                 _logger.LogWarning(ex, "Failed to invalidate OutputCache tag '{Tag}'", tag);
             }
+        }
+
+        if (started < tags.Count || canceled > 0)
+        {
+            outputOk = false;
+            errors.Add($"OutputCache eviction canceled: {canceled} interrupted, {tags.Count - started} not started.");
+            activity?.AddEvent(new ActivityEvent("oc.invalidate.canceled"));
+            _logger.LogWarning("OutputCache eviction canceled with {Interrupted} interrupted and {Skipped} unstarted tags",
+                canceled, tags.Count - started);
         }
 
         activity?.SetTag("cache.dc.ok", dataOk);
@@ -447,7 +469,8 @@ internal sealed class CacheOrchestratorInvalidator : ICacheOrchestratorInvalidat
         }
     }
 
-    private async Task<Exception?[]> EvictConcurrentAsync(IReadOnlyList<string> tags, CancellationToken cancellationToken)
+    private async Task<(Exception?[] Failures, int Started)> EvictConcurrentAsync(
+        IReadOnlyList<string> tags, CancellationToken cancellationToken)
     {
         // Synchronous stores complete inline. Remote stores overlap at most eight calls per operation.
         var failures = new Exception?[tags.Count];
@@ -455,7 +478,7 @@ internal sealed class CacheOrchestratorInvalidator : ICacheOrchestratorInvalidat
         async Task DrainAsync()
         {
             int index;
-            while ((index = Interlocked.Increment(ref next)) < tags.Count)
+            while (!cancellationToken.IsCancellationRequested && (index = Interlocked.Increment(ref next)) < tags.Count)
             {
                 failures[index] = await TryEvictAsync(tags[index], cancellationToken).ConfigureAwait(false);
             }
@@ -465,7 +488,7 @@ internal sealed class CacheOrchestratorInvalidator : ICacheOrchestratorInvalidat
         for (int i = 0; i < workers.Length; i++)
             workers[i] = DrainAsync();
         await Task.WhenAll(workers).ConfigureAwait(false);
-        return failures;
+        return (failures, Math.Min(next + 1, tags.Count));
     }
 
     private async ValueTask<ClusterPublishResult?> TryPublishClusterAsync(

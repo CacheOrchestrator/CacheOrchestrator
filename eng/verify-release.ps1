@@ -100,6 +100,14 @@ try {
                 foreach ($asset in @('README.md', 'logo-small.png', "lib/net8.0/$id.dll", "lib/net10.0/$id.dll", "lib/net8.0/$id.xml", "lib/net10.0/$id.xml")) {
                     if (-not $zip.GetEntry($asset)) { throw "$id missing $asset" }
                 }
+                if ($id -eq 'CacheOrchestrator') {
+                    $reader = [IO.StreamReader]::new($zip.GetEntry('README.md').Open())
+                    try { $readme = $reader.ReadToEnd() } finally { $reader.Dispose() }
+                    $example = [regex]::Match($readme, '(?ms)^```json\s*\r?\n(.*?)^```')
+                    if (-not $example.Success) { throw 'Packaged README is missing the quick-start JSON.' }
+                    $quickStart = $example.Groups[1].Value
+                    $null = ConvertFrom-Json -InputObject $quickStart -ErrorAction Stop
+                }
                 $analyzers = @($zip.Entries | Where-Object FullName -Like 'analyzers/*/*.dll')
                 $expected = if ($id -eq 'CacheOrchestrator.AspNetCore') { 1 } else { 0 }
                 if ($analyzers.Count -ne $expected -or ($expected -eq 1 -and -not $zip.GetEntry('analyzers/dotnet/cs/CacheOrchestrator.Analyzers.dll'))) {
@@ -121,6 +129,7 @@ try {
             Copy-Item "$PSScriptRoot/PackageConsumer/*" $consumer -Force
             Copy-Item "$PSScriptRoot/PackageConsumer/.editorconfig" $consumer -Force
             Copy-Item "$PSScriptRoot/ReleaseProjects.props" $consumer
+            $quickStart | Set-Content "$consumer/quick-start.json" -Encoding utf8
             # Compile the actual extension contract examples, not separately maintained copies.
             $docs = Get-Content "$repo/docs/reference/extensibility.md" -Raw
             foreach ($type in 'MyDataCacheProvider', 'MyEngineDomainSettings') {

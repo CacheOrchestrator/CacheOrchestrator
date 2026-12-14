@@ -466,6 +466,49 @@ public class CacheOrchestratorInvalidatorTests
         sink.Attempts.Should().Be(100);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Bulk_output_cancellation_stops_new_work_and_summarizes_outstanding_tags(bool before)
+    {
+        var sink = new ConcurrentSink();
+        var sut = new CacheOrchestratorInvalidator(_dataCache, _domainOptionsProvider, sink, _options,
+            _observers, NullLogger<CacheOrchestratorInvalidator>.Instance);
+        var token = TestContext.Current.CancellationToken;
+        using var source = CancellationTokenSource.CreateLinkedTokenSource(token);
+        if (before)
+            source.Cancel();
+        var pending = sut.InvalidateTagsAsync(Enumerable.Range(1, 1000).Select(i => $"item-{i}").ToArray(), source.Token);
+        if (!before)
+        {
+            await sink.Full.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
+            source.Cancel();
+        }
+
+        var result = await pending;
+        int started = before ? 0 : 8;
+        sink.Attempts.Should().Be(started);
+        result.OutputSucceeded.Should().BeFalse();
+        result.Errors.Should().Equal($"OutputCache eviction canceled: {started} interrupted, {1000 - started} not started.");
+    }
+
+    [Fact]
+    public async Task Serial_output_cancellation_preserves_earlier_errors_and_skips_remaining_tags()
+    {
+        using var source = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        _httpCache.EvictByTagAsync("one", source.Token).Returns(ValueTask.FromException(new InvalidOperationException("failed")));
+        _httpCache.EvictByTagAsync("two", source.Token).Returns(_ =>
+        {
+            source.Cancel();
+            return ValueTask.CompletedTask;
+        });
+
+        var result = await _sut.InvalidateTagsAsync(["one", "two", "three"], source.Token);
+        result.OutputSucceeded.Should().BeFalse();
+        result.Errors.Should().Equal("OutputCache tag 'one': failed", "OutputCache eviction canceled: 0 interrupted, 1 not started.");
+        await _httpCache.DidNotReceive().EvictByTagAsync("three", Arg.Any<CancellationToken>());
+    }
+
     private sealed class ConcurrentSink : IConcurrentHttpCacheInvalidationSink
     {
         public readonly TaskCompletionSource Full = new(TaskCreationOptions.RunContinuationsAsynchronously);

@@ -23,12 +23,25 @@ foreach (string composition in new[] { "core", "hybrid-web", "fusion-web" })
         services.AddCacheOrchestratorHybridCache();
     }
     else
-        services.AddCacheOrchestrator(configuration);
+    {
+        var quickStart = new ConfigurationBuilder()
+            .AddJsonFile(Path.GetFullPath("quick-start.json"))
+            .Build();
+        services.AddCacheOrchestrator(quickStart);
+    }
 
     if (composition != "core")
         services.AddEntityRevisionContract("revision", (_, _) => ValueTask.FromResult<string?>("1"));
 
     using ServiceProvider provider = services.BuildServiceProvider();
+    if (composition == "fusion-web")
+    {
+        provider.GetRequiredService<Microsoft.Extensions.Options.IStartupValidator>().Validate();
+        var domain = provider.GetRequiredService<IRequestDomainCacheOptions>().GetOrCreateDomainOptions("catalog");
+        if (domain.ClientTtlSeconds != 30 || domain.ClientTtlMinSeconds != 30)
+            throw new InvalidOperationException("The packaged README must configure a 30-second client TTL.");
+        Console.WriteLine("Packaged README configuration OK");
+    }
     DomainSettingCatalog catalog = provider.GetRequiredService<DomainSettingCatalog>();
     if (catalog.Find("dataCache.ttlSeconds") is null ||
         (catalog.Find("fusionCache.hardTtlSeconds") is not null) != (composition == "fusion-web") ||

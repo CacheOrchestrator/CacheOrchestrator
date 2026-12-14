@@ -24,7 +24,7 @@ dotnet add package CacheOrchestrator
         "Version": "1",
         "DataCache": { "TtlSeconds": 300 },
         "OutputCache": { "TtlSeconds": 60, "ETagMode": "None" },
-        "ClientCache": { "Cacheability": "Public", "TtlSeconds": 30 }
+        "ClientCache": { "Cacheability": "Public", "TtlSeconds": 30, "TtlMinSeconds": 30 }
       }
     }
   }
