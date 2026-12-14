@@ -8,6 +8,33 @@ public class ClusterCommandDedupeStoreTests
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
     private static readonly ClusterCommandResult Applied = new(ClusterCommandStatus.Applied);
 
+    [Fact]
+    public async Task LongDedupeWindow_PreventsRollbackUntilActualExpiry()
+    {
+        var time = new ManualTime();
+        var store = Create(7230, time);
+        var original = Guid.NewGuid();
+        string version = "v1";
+        Task<ClusterCommandResult> Apply(Guid id, string stamp) => store.ExecuteAsync(id, (_, _) =>
+        {
+            version = stamp;
+            return Task.FromResult(Applied);
+        }, Ct);
+
+        await Apply(original, "v2");
+        await Apply(Guid.NewGuid(), "v3");
+        var start = time.Now;
+        foreach (int seconds in new[] { 3599, 3600, 3601, 7230 })
+        {
+            time.Now = start.AddSeconds(seconds);
+            Assert.Equal(ClusterCommandStatus.AlreadyApplied, (await Apply(original, "v2")).Status);
+            Assert.Equal("v3", version);
+        }
+        time.Now = start.AddSeconds(7231);
+        Assert.Equal(ClusterCommandStatus.Applied, (await Apply(original, "v2")).Status);
+        Assert.Equal("v2", version);
+    }
+
     [Theory]
     [InlineData(120, 1, ClusterCommandStatus.AlreadyApplied)]
     [InlineData(0, 2, ClusterCommandStatus.Applied)]

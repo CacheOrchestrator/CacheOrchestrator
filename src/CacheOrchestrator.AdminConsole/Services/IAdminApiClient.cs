@@ -75,11 +75,11 @@ public sealed class InstanceCallOutcome<T>
     public double LatencyMs { get; init; }
 
     /// <summary>
-    /// When Admin API returned 409 cluster-publish incomplete: origin already applied locally.
+    /// The origin applied the mutation before reporting a peer or local invalidation failure.
     /// </summary>
     public bool LocalApplied { get; init; }
 
-    /// <summary>Peer failures from a 409 cluster-publish incomplete response.</summary>
+    /// <summary>Peer failures returned with an incomplete operation.</summary>
     public IReadOnlyList<AdminApiPeerFailureDto> PeerFailures { get; init; } = [];
 
     /// <summary>Maps to the fan-out result DTO (without payload).</summary>
@@ -88,6 +88,7 @@ public sealed class InstanceCallOutcome<T>
         {
             InstanceId = InstanceId,
             Succeeded = Succeeded,
+            LocalApplied = LocalApplied,
             StatusCode = StatusCode,
             Error = Error,
             LatencyMs = LatencyMs

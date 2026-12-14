@@ -208,7 +208,8 @@ public sealed class AdminFanOutService
             };
         }).ToList();
 
-        InstanceClusterProbeDto? preferred = probes.FirstOrDefault(p => p.BusEnabled);
+        InstanceClusterProbeDto? preferred = probes.FirstOrDefault(p => p.BusEnabled
+            && CoversTargets(p.Id, all, outcomes));
         bool busAvailable = preferred is not null;
         bool discoveryUnavailable = !busAvailable && outcomes.Any(o => o.StatusCode == StatusCodes.Status503ServiceUnavailable);
 
@@ -222,9 +223,44 @@ public sealed class AdminFanOutService
                 ? $"Cluster bus available — prefer single origin ({preferred!.Id}) with distribute:true (peers apply via bus)."
                 : discoveryUnavailable
                 ? "Cluster discovery unavailable. Direct fan-out can only confirm configured instances."
-                : "No cluster bus detected — Admin Console App will HTTP fan-out to each target with distribute:false.",
+                : "No bus origin confirms coverage. The Console will contact each configured target directly.",
             Instances = probes
         };
+    }
+
+    private static bool CoversTargets(
+        string originId,
+        IReadOnlyList<AdminInstanceOptions> targets,
+        List<InstanceCallOutcome<AdminApiClusterInfoDto>> probes)
+    {
+        if (targets.Count == 1)
+            return true;
+
+        // Discovery labels are positional and membership can change before publish.
+        // Only static endpoints can establish coverage across multiple configured URLs.
+        var origin = probes.First(p => p.InstanceId == originId).Value!;
+        if (!string.Equals(origin.Membership, "Static", StringComparison.OrdinalIgnoreCase)
+            || string.IsNullOrWhiteSpace(origin.InstanceId) || origin.Peers is not { Count: > 0 })
+            return false;
+
+        foreach (var target in targets)
+        {
+            if (target.Id == originId)
+                continue;
+            var remote = probes.First(p => p.InstanceId == target.Id).Value;
+            if (string.Equals(remote?.InstanceId, origin.InstanceId, StringComparison.OrdinalIgnoreCase)
+                || (remote is not null && remote.Namespace != origin.Namespace)
+                || !Uri.TryCreate(target.Url.TrimEnd('/'), UriKind.Absolute, out var address)
+                || !origin.Peers.Any(peer =>
+                    !string.IsNullOrWhiteSpace(peer?.Url)
+                    && !string.Equals(peer.Id, origin.InstanceId, StringComparison.OrdinalIgnoreCase)
+                    && Uri.TryCreate(peer.Url.TrimEnd('/'), UriKind.Absolute, out var endpoint)
+                    && endpoint == address))
+            {
+                return false;
+            }
+        }
+        return true;
     }
 
     public async Task<FanOutResultDto<object?>> InvalidateAsync(
@@ -294,7 +330,8 @@ public sealed class AdminFanOutService
 
         return new FanOutResultDto<object?>
         {
-            Data = outcomes.FirstOrDefault(o => o.Succeeded)?.Value,
+            Data = outcomes.FirstOrDefault(o => o.LocalApplied && o.Value is not null)?.Value
+                ?? outcomes.FirstOrDefault(o => o.Succeeded)?.Value,
             Results = ExpandWriteResults(outcomes, plan.DiscoveryUnavailable),
             DistributionMode = plan.Mode,
             DistributionSummary = plan.Summary,
@@ -351,7 +388,8 @@ public sealed class AdminFanOutService
 
         return new FanOutResultDto<object?>
         {
-            Data = outcomes.FirstOrDefault(o => o.Succeeded)?.Value,
+            Data = outcomes.FirstOrDefault(o => o.LocalApplied && o.Value is not null)?.Value
+                ?? outcomes.FirstOrDefault(o => o.Succeeded)?.Value,
             Results = ExpandWriteResults(outcomes, plan.DiscoveryUnavailable),
             DistributionMode = plan.Mode,
             DistributionSummary = plan.Summary,
@@ -396,15 +434,18 @@ public sealed class AdminFanOutService
         {
             // A reachable origin may have failed to evict one or both cache layers.
             bool peerFailure = o.LocalApplied && o.PeerFailures.Count > 0;
-            string? localError = (o.Succeeded || peerFailure) && typeof(T) == typeof(CacheInvalidationResult)
-                ? InvalidationError(o.Value as CacheInvalidationResult)
-                : null;
+            string? localError = o.LocalApplied && o.StatusCode == StatusCodes.Status503ServiceUnavailable
+                ? o.Error
+                : (o.Succeeded || peerFailure) && typeof(T) == typeof(CacheInvalidationResult)
+                    ? InvalidationError(o.Value as CacheInvalidationResult)
+                    : null;
             if (peerFailure || localError is not null)
             {
                 results.Add(new InstanceCallResultDto
                 {
                     InstanceId = o.InstanceId,
                     Succeeded = localError is null,
+                    LocalApplied = o.LocalApplied,
                     StatusCode = o.StatusCode,
                     Error = localError ?? "Applied locally; peer publish incomplete.",
                     LatencyMs = o.LatencyMs,

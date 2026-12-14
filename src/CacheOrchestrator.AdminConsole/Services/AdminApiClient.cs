@@ -155,6 +155,25 @@ public sealed class AdminApiClient : IAdminApiClient
             sw.Stop();
             if (!response.IsSuccessStatusCode)
             {
+                if ((int)response.StatusCode == StatusCodes.Status503ServiceUnavailable
+                    && typeof(TResponse) == typeof(AdminDomainMutationResultDto)
+                    && TryReadAppliedSettings(raw) is { } applied)
+                {
+                    return new InstanceCallOutcome<TResponse>
+                    {
+                        InstanceId = instance.Id,
+                        StatusCode = StatusCodes.Status503ServiceUnavailable,
+                        Succeeded = false,
+                        LocalApplied = true,
+                        Value = (TResponse)(object)applied,
+                        Error = "Settings applied locally. Invalidation incomplete. " + string.Join(", ", applied.LocalInvalidationErrors),
+                        PeerFailures = applied.ClusterPublish?.Failures
+                            .Where(p => !string.IsNullOrWhiteSpace(p.PeerId))
+                            .Select(p => new AdminApiPeerFailureDto { PeerId = p.PeerId, Error = p.Error }).ToArray() ?? [],
+                        LatencyMs = sw.Elapsed.TotalMilliseconds
+                    };
+                }
+
                 if ((int)response.StatusCode == StatusCodes.Status409Conflict
                     && TryParseClusterPublishIncomplete(raw, out AdminApiClusterPublishIncompleteDto? incomplete)
                     && incomplete is not null
@@ -308,6 +327,21 @@ public sealed class AdminApiClient : IAdminApiClient
         if (trimmed.Length > 280)
             trimmed = trimmed[..280] + "…";
         return trimmed;
+    }
+
+    private sealed record IncompleteSettings(bool LocalApplied, AdminDomainMutationResultDto? Result);
+
+    private static AdminDomainMutationResultDto? TryReadAppliedSettings(string raw)
+    {
+        try
+        {
+            var body = JsonSerializer.Deserialize<IncompleteSettings>(raw, JsonOptions);
+            return body is { LocalApplied: true, Result.LocalInvalidationErrors.Count: > 0 } ? body.Result : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     private static bool TryParseClusterPublishIncomplete(

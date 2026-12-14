@@ -76,13 +76,15 @@ public sealed class FanOutResultDto<T>
             ? WriteOutcomes.Failed
             : failed.Length == 0
                 ? WriteOutcomes.Success
-                : failed.Length == Results.Count
+                : failed.Length == Results.Count && !Results.Any(r => r.LocalApplied)
                     ? WriteOutcomes.Failed
                     : WriteOutcomes.PartialFailure;
 
         string? warning = outcome == WriteOutcomes.Success
             ? null
-            : "Cluster write incomplete — one or more instances did not apply the change; cache settings may be inconsistent.";
+            : Results.Any(r => r.LocalApplied && !r.Succeeded && r.StatusCode == 503)
+                ? "Settings applied locally but invalidation failed. Fix the affected layers and invalidate the domain explicitly. Check peer results."
+                : "Cluster write incomplete — check the results for each instance.";
 
         return new FanOutResultDto<T>
         {
@@ -114,6 +116,9 @@ public sealed class AdminApiClusterInfoDto
     /// <summary>Membership kind (Null, Static, ServiceDiscovery).</summary>
     public string? Membership { get; set; }
 
+    /// <summary>Membership endpoints reported by the origin. Older hosts may omit them.</summary>
+    public IReadOnlyList<CacheOrchestrator.Admin.AdminClusterPeerDto>? Peers { get; set; }
+
     /// <summary>Known peer count from membership.</summary>
     public int PeerCount { get; set; }
 }
@@ -129,10 +134,10 @@ public sealed class ClusterDistributionCapabilityDto
     /// <summary>UI summary.</summary>
     public required string Summary { get; init; }
 
-    /// <summary>True when at least one healthy instance reports an enabled non-null bus.</summary>
+    /// <summary>True when a healthy bus origin covers the configured targets.</summary>
     public bool BusAvailable { get; init; }
 
-    /// <summary>Preferred origin for bus-distribute (first healthy bus-enabled instance).</summary>
+    /// <summary>Preferred origin for bus-distribute (first healthy origin with coverage).</summary>
     public string? PreferredBusOriginId { get; init; }
 
     /// <summary>Per-instance cluster probes.</summary>
@@ -169,6 +174,9 @@ public sealed class InstanceCallResultDto
 
     /// <summary>Whether the call succeeded.</summary>
     public bool Succeeded { get; init; }
+
+    /// <summary>The mutation was applied locally even though follow-up work failed.</summary>
+    public bool LocalApplied { get; init; }
 
     /// <summary>HTTP status code when a response was received.</summary>
     public int? StatusCode { get; init; }

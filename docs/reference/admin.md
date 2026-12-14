@@ -149,12 +149,17 @@ With **`distribute: true`**, Admin API applies the change on the origin first, t
 | Capability | Write behaviour |
 |------------|-----------------|
 | No bus | **fan-out** — HTTP to every target with `distribute:false` |
-| Bus enabled (Static/ServiceDiscovery) | **bus-distribute** — one healthy origin with `distribute:true` (peers via bus) |
+| One configured target with a bus, or a static origin covering all other configured URLs | **bus-distribute** through that origin with `distribute:true` |
+| Several targets with dynamic discovery, missing membership details or incomplete coverage | **fan-out** to the configured addresses with `distribute:false`. List every required target. |
 | Cluster info returned 503 and no usable bus origin was found | **fan-out** to configured instances. A `(discovery)` failure marks cluster delivery as unconfirmed even when every direct call succeeds. |
 
 Admin Console App write APIs return **200** only when every contacted instance succeeded; otherwise **409** with `outcome` (`partialFailure` / `failed`), `failedInstanceIds`, and `warning`. Operations UI confirms before Run when probes show down instances, and shows a critical alert on incomplete writes.
 
 The Console checks the local invalidation result even when the instance returns HTTP 200. A failed Data Cache or Output Cache eviction, a skipped operation or a missing result cannot confirm success. A reachable instance can report an eviction failure and still receive the next request.
+
+For a settings PATCH, the Console preserves an origin's structured HTTP 503 with `localApplied=true`, including local invalidation errors and failed peers. The origin remains reachable. Repair the failing layer and invalidate the affected domain explicitly. Retrying the same settings may produce no policy change.
+
+Send `clientCache.scheduledUpdateUtc` as a complete ISO date and time with `Z` or a numeric offset such as `2030-01-03T14:00:00+02:00`. The latter schedules noon UTC everywhere. A missing date, time or offset produces HTTP 400.
 
 An empty **Bump version** field generates one stamp for the entire operation. The Console generates it in fan-out mode and the origin generates it in bus-distribute mode. After a partial fan-out, copy `data.effective.version` from the result into the Version field to retry the same stamp.
 

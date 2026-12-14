@@ -134,7 +134,7 @@ Root identity and bus options live under **`Cache`**:
 | `Membership` | `Null` | `Null` · `Static` · `ServiceDiscovery` |
 | `PeerTimeoutMs` | `2000` | Per-peer HTTP timeout |
 | `MaxParallelism` | `32` | Max concurrent peer deliveries |
-| `DedupeWindowSeconds` | `330` | Receive-side `CommandId` window; must be at least `CommandMaxAgeSeconds + ClockSkewSeconds` |
+| `DedupeWindowSeconds` | `330` | Receive-side `CommandId` window. Larger values retain more completed results in memory. Must cover at least `CommandMaxAgeSeconds + ClockSkewSeconds` |
 | `ApiKey` | empty | Auth for receive endpoints; falls back to `Cache:Admin:ApiKey`; required when the bus is enabled unless `AllowUnauthenticated` is true |
 | `AllowUnauthenticated` | `false` | Explicitly allow open receive endpoints; isolated development networks only |
 | `CommandMaxAgeSeconds` | `300` | Reject commands older than this; valid range 1–86400 |
@@ -283,7 +283,8 @@ The Admin Console App probes `GET …/cluster/info` on configured instances (`GE
 | Capability | Write mode |
 |------------|------------|
 | No bus | **fan-out** — HTTP to each target, `distribute: false` |
-| Bus enabled | **bus-distribute** — one healthy origin, `distribute: true` |
+| Single configured target with a bus or complete static URL coverage | **bus-distribute** through one origin |
+| Multiple configured targets without complete static coverage | **fan-out** to configured targets. Discovery labels and peer counts cannot prove delivery. |
 
 Never combine full Admin Console App fan-out **and** `distribute: true` for the same action — the Admin Console App chooses one path.  
 Operations UI shows mode banner + last-run summary.

@@ -4,6 +4,19 @@ namespace CacheOrchestrator.HttpBus.UnitTests;
 
 public class HttpBusOptionsValidatorTests
 {
+    [Theory]
+    [InlineData(7229, false)]
+    [InlineData(7230, true)]
+    public void LongDedupeWindow_MustCoverAgeAndSkew(int seconds, bool valid)
+    {
+        var options = new HttpBusOptions
+        {
+            Cluster = { Bus = { Enabled = true, ApiKey = "key", CommandMaxAgeSeconds = 7200,
+                ClockSkewSeconds = 30, DedupeWindowSeconds = seconds } }
+        };
+        Assert.Equal(valid, new HttpBusOptionsValidator().Validate(null, options).Succeeded);
+    }
+
     [Fact]
     public void Validate_WhenBusDisabled_AllowsMissingCredentials()
     {

@@ -571,6 +571,35 @@ public class ClusterBusMultiHostTests
     }
 
     [Fact]
+    public async Task SchedulePatch_RequiresAnExplicitInstantOnBothHosts()
+    {
+        var (a, b) = await StartPairAsync(Guid.NewGuid().ToString("N"), "reports", "/api/r");
+        await using var first = a;
+        await using var second = b;
+        const string url = "/cache-admin/local/domains/reports";
+        async Task Patch(string timestamp, System.Net.HttpStatusCode status)
+        {
+            using var response = await a.Client.PatchAsJsonAsync(url + "/settings", new
+            {
+                settings = new Dictionary<string, string> { ["clientCache.scheduledUpdateUtc"] = timestamp },
+                distribute = true
+            }, Ct);
+            Assert.Equal(status, response.StatusCode);
+        }
+        foreach (var value in new[] { "2030-01-03T12:00:00Z", "2030-01-03T14:00:00+02:00", "2030-01-03T07:00:00-05:00" })
+        {
+            await Patch(value, System.Net.HttpStatusCode.OK);
+            foreach (var host in new[] { a, b })
+            {
+                var domain = await host.Client.GetFromJsonAsync<AdminDomainConfigDto>(url, Ct);
+                Assert.Equal(new DateTimeOffset(2030, 1, 3, 12, 0, 0, TimeSpan.Zero), domain!.ScheduledUpdateUtc);
+            }
+        }
+        foreach (var value in new[] { "2030-01-03T12:00:00", "12:00", "2030-01", "2030-01-03", "2030-01-03Z" })
+            await Patch(value, System.Net.HttpStatusCode.BadRequest);
+    }
+
+    [Fact]
     public async Task AdminDistributeTrue_ScheduledUpdatePatch_DoesNotQueueEdgePurge()
     {
         int portA = GetFreePort();

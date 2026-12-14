@@ -12,6 +12,51 @@ namespace CacheOrchestrator.AdminConsole.UnitTests;
 
 public class AdminApiClientTests
 {
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task AppliedSettings503_PreservesLocalAndPeerErrors(bool applied, bool peer)
+    {
+        string payload = applied ? """
+            {"localApplied":true,"result":{"domain":"catalog","localInvalidationErrors":["output-cache"],
+            "effective":{"name":"catalog","version":"v2","dataCacheInstanceName":"default"},
+            "clusterPublish":{"peers":[{"peerId":"b","succeeded":false,"error":"timeout"}]}}}
+            """ : """{"error":"unavailable"}""";
+        if (!peer)
+            payload = payload.Replace("""{"peerId":"b","succeeded":false,"error":"timeout"}""", "");
+        var client = CreateSut(new RecordingHandler((_, _) => JsonResponse(payload, HttpStatusCode.ServiceUnavailable)), "key");
+        var target = new AdminInstanceOptions { Id = "a", Url = "http://a" };
+        var result = await client.PatchSettingsAsync(target, "catalog", new() { Settings = [] }, TestContext.Current.CancellationToken);
+        Assert.False(result.Succeeded);
+        Assert.Equal(503, result.StatusCode);
+        Assert.Equal(applied, result.LocalApplied);
+        Assert.Equal(peer ? 1 : 0, result.PeerFailures.Count);
+
+        var options = Microsoft.Extensions.Options.Options.Create(new AdminConsoleOptions { Instances = [target] });
+        var reachability = new InstanceReachabilityCache(options, TimeProvider.System);
+        var fanOut = new AdminFanOutService(client, options, reachability);
+        var write = await fanOut.PatchSettingsAsync("catalog", new()
+        {
+            Settings = new() { ["outputCache.ttlSeconds"] = System.Text.Json.JsonSerializer.SerializeToElement(10) }
+        }, TestContext.Current.CancellationToken);
+        Assert.Equal(!applied, reachability.ShouldSkipUnreachable(target.Id));
+        if (applied)
+        {
+            Assert.Equal(WriteOutcomes.PartialFailure, write.Outcome);
+            Assert.Contains("invalidate", write.Warning);
+            Assert.Equal("v2", Assert.IsType<AdminDomainMutationResultDto>(write.Data).Effective.Version);
+        }
+        if (!applied)
+            return;
+        Assert.Equal("v2", result.Value!.Effective.Version);
+        var rows = AdminFanOutService.ExpandWriteResults([result]);
+        Assert.False(rows[0].Succeeded);
+        Assert.Contains("output-cache", rows[0].Error);
+        if (peer)
+            Assert.Equal("timeout", rows[1].Error);
+    }
+
     [Fact]
     public async Task GetHealthAsync_SendsApiKey_AndDeserializes()
     {

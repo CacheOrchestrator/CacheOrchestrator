@@ -2,6 +2,14 @@ using CacheOrchestrator.Admin;
 using CacheOrchestrator.AdminConsole.Models;
 using CacheOrchestrator.AdminConsole.Options;
 using CacheOrchestrator.AdminConsole.Services;
+using CacheOrchestrator.Cluster;
+using CacheOrchestrator.DependencyInjection;
+using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using System.Net.Http.Json;
 using CacheOrchestrator.Configuration;
 using CacheOrchestrator.Invalidation;
 using Microsoft.Extensions.Options;
@@ -206,6 +214,90 @@ public class AdminFanOutServiceTests
         client.InvalidateCalls.Should().ContainSingle(c => c == "a");
     }
 
+    [Theory]
+    [InlineData("empty")]
+    [InlineData("self")]
+    [InlineData("full")]
+    [InlineData("discovery")]
+    public async Task KnownHosts_ApplySameVersionOnBothProcesses(string membership)
+    {
+        var token = TestContext.Current.CancellationToken;
+        Dictionary<string, WebApplication> hosts = [];
+        async Task<WebApplication> Start(string id)
+        {
+            var builder = WebApplication.CreateBuilder();
+            builder.WebHost.UseUrls("http://127.0.0.1:0");
+            builder.Logging.ClearProviders();
+            builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Cache:InstanceId"] = id, ["Cache:Admin:Enabled"] = "true", ["Cache:Admin:ApiKey"] = "key",
+                ["Cache:Domains:catalog:Version"] = "v1", ["Cache:OutputCache:Provider"] = "InMemory"
+            });
+            builder.Services.AddCacheOrchestratorAspNetCore(builder.Configuration);
+            var members = Substitute.For<IClusterMembership>();
+            members.Kind.Returns(membership == "discovery" ? "ServiceDiscovery" : "Static");
+            members.GetPeersAsync(Arg.Any<CancellationToken>()).Returns(_ =>
+                Task.FromResult<IReadOnlyList<ClusterPeer>>(hosts
+                    .Where(h => membership != "empty" && (membership != "self" || h.Key == id))
+                    .Select(h => new ClusterPeer(membership == "discovery" ? id : h.Key, new Uri(h.Value.Urls.Single())))
+                    .ToList()));
+            var bus = Substitute.For<IClusterCommandBus>();
+            bus.IsEnabled.Returns(true);
+            bus.PublishAsync(Arg.Any<ClusterCommand>(), Arg.Any<CancellationToken>()).Returns(async call =>
+            {
+                foreach (var member in await members.GetPeersAsync(token))
+                {
+                    if (member.Id != id)
+                        await hosts[member.Id].Services.GetRequiredService<IClusterCommandHandler>()
+                            .ApplyLocalAsync(call.Arg<ClusterCommand>(), token);
+                }
+                return ClusterPublishResult.Empty;
+            });
+            builder.Services.AddSingleton(members);
+            builder.Services.AddSingleton(bus);
+            var app = builder.Build();
+            app.MapCacheOrchestratorAdmin();
+            await app.StartAsync(token);
+            return hosts[id] = app;
+        }
+
+        await using var a = await Start("a");
+        await using var b = await Start("b");
+        using var http = new HttpClient();
+        var factory = Substitute.For<IHttpClientFactory>();
+        factory.CreateClient(Arg.Any<string>()).Returns(http);
+        var client = new AdminApiClient(factory, Microsoft.Extensions.Options.Options.Create(
+            new AdminConsoleOptions { ApiKey = "key" }));
+        var sut = CreateSut(client, hosts.Select(h => new AdminInstanceOptions { Id = h.Key, Url = h.Value.Urls.Single() }).ToArray());
+        var result = await sut.SetVersionAsync("catalog", new(), token);
+        Assert.Equal(WriteOutcomes.Success, result.Outcome);
+        http.DefaultRequestHeaders.Add("X-CacheOrchestrator-Admin-Key", "key");
+        async Task<string> Version(WebApplication host) => (await http.GetFromJsonAsync<AdminDomainConfigDto>(
+            host.Urls.Single() + "/cache-admin/local/domains/catalog", token))!.Version;
+        string version = await Version(a);
+        Assert.NotEqual("v1", version);
+        Assert.Equal(version, await Version(b));
+        Assert.Equal(membership == "full", result.Distribute);
+    }
+
+    [Theory]
+    [InlineData("Static", "http://a", "http://other")]
+    [InlineData("ServiceDiscovery", "http://b", "http://other")]
+    public async Task IncompleteCoverage_UsesOneDirectVersion(string kind, string first, string second)
+    {
+        var client = new FakeAdminApiClient();
+        client.ClusterInfo["a"] = System.Text.Json.JsonSerializer.Deserialize<AdminApiClusterInfoDto>($$"""
+            {"InstanceId":"a","BusEnabled":true,"Membership":"{{kind}}","PeerCount":2,
+             "Peers":[{"Id":"b","Url":"{{first}}"},{"Id":"c","Url":"{{second}}"}]}
+            """)!;
+        var sut = CreateSut(client, new AdminInstanceOptions { Id = "a", Url = "http://a" },
+            new AdminInstanceOptions { Id = "b", Url = "http://b" }, new AdminInstanceOptions { Id = "c", Url = "http://c" });
+        var result = await sut.SetVersionAsync("catalog", new(), TestContext.Current.CancellationToken);
+        Assert.Equal(DistributionModes.FanOut, result.DistributionMode);
+        Assert.Equal(3, client.Versions.Count);
+        Assert.StartsWith("rt-", client.Versions.Distinct().Single());
+    }
+
     [Fact]
     public async Task InvalidateAsync_WhenBusAvailable_UsesSingleOriginDistribute()
     {
@@ -215,6 +307,7 @@ public class AdminFanOutServiceTests
             InstanceId = "a",
             BusEnabled = true,
             Membership = "Static",
+            Peers = [new() { Id = "a", Url = "http://a/" }, new() { Id = "b", Url = "http://b/" }],
             PeerCount = 2
         };
         client.ClusterInfo["b"] = new AdminApiClusterInfoDto
@@ -222,6 +315,7 @@ public class AdminFanOutServiceTests
             InstanceId = "b",
             BusEnabled = true,
             Membership = "Static",
+            Peers = [new() { Id = "a", Url = "http://a/" }, new() { Id = "b", Url = "http://b/" }],
             PeerCount = 2
         };
 
@@ -276,6 +370,7 @@ public class AdminFanOutServiceTests
             InstanceId = "b",
             BusEnabled = true,
             Membership = "Static",
+            Peers = [new() { Id = "a", Url = "http://a/" }],
             PeerCount = 1
         };
 
@@ -551,6 +646,7 @@ public class AdminFanOutServiceTests
             InstanceId = "a",
             BusEnabled = true,
             Membership = "Static",
+            Peers = [new() { Id = "a", Url = "http://a/" }, new() { Id = "b", Url = "http://b/" }],
             PeerCount = 2,
         };
         AdminFanOutService sut = CreateSut(client,
