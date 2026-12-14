@@ -135,6 +135,12 @@ export function updateChartInPlace(host, series, opts = {}) {
 /** @type {{ panelId: string, getPanelMap: () => Map<string, any> }|null} */
 let openModalCtx = null;
 
+function modalChartHtml(panel, options) {
+  return panel.queryFailed
+    ? `<p class="muted chart-warn" role="alert">${esc(panel.warning || "Metrics query failed.")}</p>`
+    : lineChartHtml(panel.series || [], options);
+}
+
 /**
  * Modal enlarge for a chart card.
  * @param {{ title: string, series: Array, unit?: string, range?: string, tMin?: number, tMax?: number, panelId?: string, description?: string }} opts
@@ -174,8 +180,8 @@ export function openChartModal(opts, ctx = {}) {
         </div>
       </div>
       <div class="chart-modal-body">
-        <div data-chart-host data-modal-chart="1">${lineChartHtml(series, chartOpts)}</div>
-        <div data-chart-series-stats>${seriesStatsTableHtml(series, unit)}</div>
+        <div data-chart-host data-modal-chart="1">${modalChartHtml(opts, chartOpts)}</div>
+        <div data-chart-series-stats>${opts.queryFailed ? "" : seriesStatsTableHtml(series, unit)}</div>
       </div>
     </div>`;
   document.body.appendChild(backdrop);
@@ -240,7 +246,7 @@ export function refreshOpenChartModal() {
     lookbackMarkerSec: data.lookbackMarkerSec,
   };
   // Remount interactive chart (hover bindings need a fresh wrap).
-  host.innerHTML = lineChartHtml(series, chartOpts);
+  host.innerHTML = modalChartHtml(data, chartOpts);
   const wrap = host.querySelector(".chart-wrap");
   if (wrap) {
     const built = buildChartModel(series, chartOpts, chartOpts.width, chartOpts.height);
@@ -250,7 +256,7 @@ export function refreshOpenChartModal() {
     }
   }
   const statsHost = backdrop.querySelector("[data-chart-series-stats]");
-  if (statsHost) statsHost.innerHTML = seriesStatsTableHtml(series, data.unit);
+  if (statsHost) statsHost.innerHTML = data.queryFailed ? "" : seriesStatsTableHtml(series, data.unit);
   const title = backdrop.querySelector(".chart-modal-head h2");
   if (title && data.title) title.textContent = data.title;
 }

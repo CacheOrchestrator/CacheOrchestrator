@@ -40,7 +40,7 @@ async function setup(metricsPanel) {
     seriesHasSamples: series => !!series?.length, beginPageLoad() {}, paintPage() {},
     applyButtonHtml() {}, bindMultiSelects() {}, csvParamFromSelection() {}, multiSelectHtml() {},
     parseCsvParam() {}, readMultiSelect() {}, METRIC_TITLES: {}, num: String, pct: String,
-    currentNavigation() {}, navigate() {}, setBreadcrumb() {}, setNavActive() {},
+    currentNavigation: () => () => true, navigate() {}, setBreadcrumb() {}, setNavActive() {},
     chartWindow: () => ({ range: "1h" }), getMetricsQueryArgs: () => ({}), getPromRange() {}, setFromSelectValue() {},
     renderMetrics() {}, renderSettingsPage() {}
   };
@@ -217,4 +217,83 @@ test("chart refresh shows a failed query and clears the warning on recovery", as
   await refresh();
   assert.equal(warning, null);
   assert.equal(host.hidden, false);
+});
+
+// Exercise the real chart modal and detail loader together.
+async function detailCharts() {
+  let click, mount, backdrop, respond;
+  const host = { querySelector: () => null };
+  const stats = {};
+  const root = { addEventListener(_, callback) { click = callback; } };
+  const document = {
+    body: { appendChild(node) { backdrop = node; }, classList: { add() {} } },
+    createElement: () => ({
+      addEventListener() {},
+      querySelector: key => key === "[data-modal-chart]" ? host : key === "[data-chart-series-stats]" ? stats : null
+    }),
+    getElementById: key => key === "chartModalBackdrop" ? backdrop : mount,
+    addEventListener() {}
+  };
+  const context = vm.createContext({ document, URLSearchParams, console });
+  const mocks = {
+    api: url => url.endsWith("/status") ? { status: "Connected" } : respond(),
+    main: () => root, $() {}, esc: String, appendMetricsRangeParams: q => q,
+    beginPageLoad() {}, mainHasContent() {}, paintPage() {}, applyButtonHtml() {}, bindMultiSelects() {},
+    csvParamFromSelection() {}, multiSelectHtml() {}, parseCsvParam() {}, readMultiSelect() {},
+    METRIC_TITLES: {}, num: String, pct: String, currentNavigation: () => () => true,
+    navigate() {}, setBreadcrumb() {}, setNavActive() {}, bindEmptyStateActions() {}, emptyStateHtml() {},
+    chartWindow: () => ({ range: "1h", tMin: 0, tMax: 3600 }), getMetricsQueryArgs: () => ({}),
+    getPromRange() {}, setFromSelectValue() {}, setMetricsCapability() {}
+  };
+  const fake = new vm.SyntheticModule(Object.keys(mocks), function () {
+    for (const [key, value] of Object.entries(mocks)) this.setExport(key, value);
+  }, { context });
+  const load = name => new vm.SourceTextModule(readFileSync(
+    new URL("../../src/CacheOrchestrator.AdminConsole/wwwroot/js/" + name, import.meta.url), "utf8"), { context });
+  const charts = load("charts.js");
+  const metrics = load("views-metrics.js");
+  await metrics.link(name => name === "./charts.js" ? charts : fake);
+  await metrics.evaluate();
+  return {
+    host, stats, refresh: charts.namespace.refreshOpenChartModal,
+    open() { click({ target: { closest: () => ({ getAttribute: () => "request_rate" }) } }); },
+    load(domain, wait, failure = false) {
+      mount = { dataset: {}, querySelector: () => null };
+      respond = async () => {
+        await wait;
+        return { status: "Connected", range: "1h", panels: [{
+          id: "request_rate", title: "Requests", unit: "rate",
+          series: failure ? [] : [{ name: domain, points: [{ t: 10, v: 1 }, { t: 15, v: 2 }] }],
+          queryFailed: failure, warning: failure ? "Metrics unavailable" : null
+        }] };
+      };
+      return metrics.namespace.mountDetailMetrics("detail", { scope: "domain", domain });
+    }
+  };
+}
+
+test("open chart shows failure instead of empty traffic and recovers", async () => {
+  const ui = await detailCharts();
+  await ui.load("beta");
+  ui.open();
+  await ui.load("beta", null, true);
+  assert.match(ui.host.innerHTML, /Metrics unavailable/);
+  assert.doesNotMatch(ui.stats.innerHTML, /No series|beta/);
+  await ui.load("beta");
+  assert.doesNotMatch(ui.host.innerHTML, /Metrics unavailable/);
+  assert.match(ui.stats.innerHTML, /beta/);
+});
+
+test("late detail response cannot replace the active domain in an enlarged chart", async () => {
+  const ui = await detailCharts();
+  let release;
+  const old = ui.load("alpha", new Promise(resolve => { release = resolve; }));
+  await Promise.resolve();
+  await ui.load("beta");
+  ui.open();
+  release();
+  await old;
+  ui.refresh();
+  assert.match(ui.stats.innerHTML, /beta/);
+  assert.doesNotMatch(ui.stats.innerHTML, /alpha/);
 });

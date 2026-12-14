@@ -416,6 +416,8 @@ function buildPanelMap(series, extra = {}) {
       title: p.title,
       description: p.description,
       series: p.series || [],
+      queryFailed: p.queryFailed,
+      warning: p.warning,
       unit: p.unit,
       range: series?.range,
       queriedAtUtc: series?.queriedAtUtc,
@@ -482,6 +484,8 @@ export function metricsStatusBanner(status) {
 export async function mountDetailMetrics(mountId, opts) {
   const el = document.getElementById(mountId);
   if (!el) return;
+  const isCurrent = currentNavigation();
+  const active = () => isCurrent() && document.getElementById(mountId) === el;
 
   const mq = getMetricsQueryArgs();
   const range = opts.range || mq.range || "1h";
@@ -495,8 +499,9 @@ export async function mountDetailMetrics(mountId, opts) {
   let status;
   try {
     status = await api("/api/metrics/status");
+    if (!active()) return;
   } catch {
-    if (!soft) el.innerHTML = "";
+    if (active() && !soft) el.innerHTML = "";
     return;
   }
 
@@ -525,8 +530,9 @@ export async function mountDetailMetrics(mountId, opts) {
   let series;
   try {
     series = await api("/api/metrics/series?" + q.toString());
+    if (!active()) return;
   } catch (err) {
-    if (soft) return;
+    if (!active() || soft) return;
     el.innerHTML = `<p class="muted">${esc(err.message)}</p>`;
     return;
   }
@@ -585,8 +591,10 @@ export async function mountDetailMetrics(mountId, opts) {
  *   lookbackMarkerSec: dashed vertical line this many seconds before tMax (Live 1m KPI window).
  */
 export async function metricsOverviewSectionHtml(opts = {}) {
+  const isCurrent = currentNavigation();
   try {
     const status = await api("/api/metrics/status");
+    if (!isCurrent()) return "";
     if (status.status === "NotConfigured")
       return "";
     if (status.status === "Disconnected") {
@@ -604,6 +612,7 @@ export async function metricsOverviewSectionHtml(opts = {}) {
     if (opts.range) q.set("range", opts.range);
     else appendMetricsRangeParams(q);
     const series = await api(`/api/metrics/series?${q.toString()}`);
+    if (!isCurrent()) return "";
     const resolvedRange = series.range || opts.range || getMetricsQueryArgs().range || "1h";
     const windowKey = metricsWindowKey(series);
     const list = series.panels || [];
@@ -646,6 +655,7 @@ export async function metricsOverviewSectionHtml(opts = {}) {
 
     // Defer expand bind to caller after mount is in DOM (overview paints then).
     queueMicrotask(() => {
+      if (!isCurrent()) return;
       ensureChartExpandBound();
       refreshOpenChartModal();
     });
