@@ -196,7 +196,7 @@ The library does **not** emit a single custom string of the form `{domain}:{vers
 | Method + path | Framework Output Cache |
 | Host | `OutputCache.VaryByHost` (default `true`) |
 | `Accept` / language / headers / cookies / query allowlists | Domain vary settings | Shared materializer — [vary.md](vary.md) |
-| Query | `CollectQueryKeysForOutputCache` — `VaryByQueryKeys` / `IgnoreQueryKeys` plus tracking prefixes stripped |
+| Query | `VaryByQueryKeys` / `IgnoreQueryKeys` with tracking keys stripped. Repeated values preserve their order. |
 | Version | `VaryByValues["data-version"]` = `VersionHex` |
 | Domain and policy | `cache-domain` and `cache-policy` identify the domain and Output Cache policy generation. |
 | Entity detail | Reserved `VaryByValues["cache-entity"]` contains the encoded entity tag with the normalized kind and ID. This preserves opaque ID casing even when ASP.NET Core folds path casing. Other path segments still follow the host's `UseCaseSensitivePaths` setting. |
@@ -249,6 +249,10 @@ Version: v1
 ---
 
 ## Tracking query parameters
+
+The order of selected parameter names does not matter. The order of values within a repeated name does. For example, `?sort=name&sort=date` and `?sort=date&sort=name` select different Output Cache entries and URL-shaped Data Cache entries. A single value containing a comma is also distinct. Entity-shaped Data Cache keys continue to omit query parameters.
+
+When a selected name repeats or is literally `*`, CacheOrchestrator sorts the selected names, encodes their values in request order and uses a SHA-256 digest under `co-vary:query`. This avoids native Output Cache sorting the request values before the endpoint sees them. Check that upstream proxies preserve the same ordering.
 
 Both Data Cache and Output Cache **exclude** known marketing and tracking parameters from key material, so cache hit rates stay high when only a tracker changes.
 

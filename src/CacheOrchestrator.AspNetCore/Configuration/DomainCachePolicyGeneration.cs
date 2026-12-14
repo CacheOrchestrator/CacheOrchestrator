@@ -34,8 +34,8 @@ internal static class DomainCachePolicyGeneration
 
         if (outputCache)
         {
-            // Entries stored before endpoint cache restrictions were enforced may be unsafe to replay.
-            Add(value, "responsePolicy", 4);
+            // Isolate entries with older response restrictions, query handling or incomplete dependency tags.
+            Add(value, "responsePolicy", 5);
             Add(value, "varyByHost", options.OutputCacheVaryByHost);
         }
         else

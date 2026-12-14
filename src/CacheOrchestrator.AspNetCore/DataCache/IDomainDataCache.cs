@@ -103,7 +103,8 @@ public interface IDomainDataCache
         CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// Sets entity identity on the request for data-cache-only endpoints (no Output Cache entity metadata).
+    /// Sets the identity for subsequent entity reads, including on data-cache-only endpoints.
+    /// Earlier entity reads remain dependencies of the response in the endpoint domain.
     /// </summary>
     /// <param name="http">Current HTTP context.</param>
     /// <param name="entityKind">Resource type within the domain (e.g. <c>products</c>).</param>

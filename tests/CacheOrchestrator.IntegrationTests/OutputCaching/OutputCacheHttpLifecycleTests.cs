@@ -118,6 +118,50 @@ public class OutputCacheHttpLifecycleTests
         return d;
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task RepeatedQueryValues_PreserveOrderAndBoundaries(bool allowlist)
+    {
+        var config = BaseConfig("catalog", settings =>
+        {
+            if (allowlist)
+            {
+                settings["Cache:Domains:catalog:VaryByQueryKeys:0"] = "sort";
+                settings["Cache:Domains:catalog:VaryByQueryKeys:1"] = "page";
+            }
+        });
+        var (client, app) = await StartAsync(config, host =>
+        {
+            host.MapGet("/ordered", async (HttpContext http, IDomainDataCache cache) =>
+                await cache.GetOrSetAsync<string>(http, _ => Task.FromResult(
+                    string.Join("/", http.Request.Query["sort"].ToArray()) + ":" + http.Request.Query["page"])))
+                .CacheOutputWithDomain("catalog");
+        });
+        await using var lifetime = app;
+        using var httpClient = client;
+
+        async Task CheckAsync(string query, string expected, string status)
+        {
+            using var response = await httpClient.GetAsync("/ordered?" + query, TestContext.Current.CancellationToken);
+            response.EnsureSuccessStatusCode();
+            (await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken)).Should().Be(expected);
+            response.Headers.GetValues("X-CacheOrchestrator").Single().Should().Contain("oc=" + status);
+        }
+
+        await CheckAsync("sort=name&sort=date&page=1", "name/date:1", "miss");
+        await CheckAsync("page=1&sort=name&sort=date&utm_source=x&utm_source=y", "name/date:1", "hit");
+        await CheckAsync("sort=date&sort=name&page=1", "date/name:1", "miss");
+        await CheckAsync("sort=name&sort=date&page=2", "name/date:2", "miss");
+        await CheckAsync("sort=name%2Cdate&page=1", "name,date:1", "miss");
+        await CheckAsync("sort=name&sort=&page=1", "name/:1", "miss");
+        await CheckAsync("sort=&sort=name&page=1", "/name:1", "miss");
+        await CheckAsync("sort=b%26c&sort=a&page=2&page=1", "b&c/a:2,1", "miss");
+        await CheckAsync("page=2&sort=b%26c&page=1&sort=a", "b&c/a:2,1", "hit");
+        await CheckAsync("sort=b%26c&sort=a&page=1&page=2", "b&c/a:1,2", "miss");
+        await CheckAsync("sort=name&sort=date&page=1", "name/date:1", "hit");
+    }
+
     private static Dictionary<string, string?> DefaultsOnlyConfig(Action<Dictionary<string, string?>>? extra = null)
     {
         Dictionary<string, string?> d = new()

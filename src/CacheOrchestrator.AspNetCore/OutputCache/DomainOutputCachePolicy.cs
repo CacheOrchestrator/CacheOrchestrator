@@ -15,6 +15,7 @@ using Microsoft.Extensions.Primitives;
 using Microsoft.Net.Http.Headers;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
+using System.Security.Cryptography;
 using System.Text;
 
 namespace CacheOrchestrator.OutputCache;
@@ -353,7 +354,7 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
         context.ResponseExpirationTimeSpan = opts.OutputTtl;
 
         context.CacheVaryByRules.VaryByHost = opts.OutputCacheVaryByHost;
-        context.CacheVaryByRules.QueryKeys = CacheVaryMaterializer.ToOutputQueryKeys(vary.QueryKeys);
+        ApplyQueryVary(context, vary.QueryKeys);
         context.CacheVaryByRules.CacheKeyPrefix = opts.OutputCacheNamespace;
         context.CacheVaryByRules.VaryByValues[DomainKey] = opts.Domain;
         context.CacheVaryByRules.VaryByValues[VersionKey] = opts.VersionHex;
@@ -399,6 +400,39 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
         }
 
         RegisterResponseHeaders(http, opts, OutputCacheResult.Miss, vary: vary);
+    }
+
+    private static void ApplyQueryVary(OutputCacheContext context, IReadOnlyList<string> keys)
+    {
+        if (keys.Count == 0)
+        {
+            context.CacheVaryByRules.QueryKeys = StringValues.Empty;
+            return;
+        }
+
+        // The native OC key provider can sort repeated values in the request itself.
+        // Keep its normal path for single values. A literal "*" is also a native wildcard.
+        IQueryCollection query = context.HttpContext.Request.Query;
+        for (int i = 0; i < keys.Count; i++)
+        {
+            if (keys[i] != "*" && query[keys[i]].Count <= 1)
+                continue;
+
+            var ordered = new KeyValuePair<string, StringValues>[keys.Count];
+            for (int j = 0; j < keys.Count; j++)
+                ordered[j] = new(keys[j].ToUpperInvariant(), query[keys[j]]);
+            Array.Sort(ordered, static (a, b) => string.CompareOrdinal(a.Key, b.Key));
+
+            // QueryString encodes delimiters and preserves the order within each name.
+            // The reserved co-vary: escape uses hex, so "query" cannot collide with it.
+            string canonical = QueryString.Create(ordered).ToString();
+            context.CacheVaryByRules.QueryKeys = StringValues.Empty;
+            context.CacheVaryByRules.VaryByValues["co-vary:query"] =
+                Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(canonical)));
+            return;
+        }
+
+        context.CacheVaryByRules.QueryKeys = CacheVaryMaterializer.ToOutputQueryKeys(keys);
     }
 
     private static string OutputVaryKey(string key)

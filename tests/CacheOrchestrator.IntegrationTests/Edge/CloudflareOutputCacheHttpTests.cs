@@ -710,6 +710,62 @@ public class CloudflareOutputCacheHttpTests
         app.Services.GetRequiredService<RequestCounter>().Value.Should().Be(1);
     }
 
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task MultipleEntityReads_EachDependencyEvictsResponse(bool data, bool repeatPrice)
+    {
+        await using var app = BuildCatalogApp(configure: config =>
+            config["Cache:Domains:catalog:DataCache:Enabled"] = data.ToString(), queue: new RecordingEdgeInvalidationQueue());
+        int price = 10;
+        int stock = 1;
+        app.MapGet("/summary/{id}", async (HttpContext http, IDomainDataCache cache, RequestCounter calls) =>
+        {
+            calls.Increment();
+            async Task<int> ReadAsync(string kind, string id, int value)
+            {
+                cache.SetEntityIdentity(http, kind, id);
+                return await cache.GetOrSetEntityAsync<int>(http, _ => Task.FromResult(value), http.RequestAborted);
+            }
+            int amount = await ReadAsync("prices", "2", price);
+            int quantity = await ReadAsync("stock", "3", stock);
+            if (repeatPrice)
+                amount = await ReadAsync("prices", "2", price);
+            return Results.Text($"{amount}-{quantity}");
+        }).CacheOutputWithDomain("catalog", "id", "products");
+
+        var token = TestContext.Current.CancellationToken;
+        await app.StartAsync(token);
+        using var client = app.GetTestClient();
+        var projector = new EdgeTagProjector();
+        var invalidator = app.Services.GetRequiredService<ICacheOrchestratorInvalidator>();
+        async Task CheckAsync(string expected, string status)
+        {
+            using var response = await client.GetAsync("/summary/1", token);
+            response.EnsureSuccessStatusCode();
+            (await response.Content.ReadAsStringAsync(token)).Should().Be(expected);
+            response.Headers.GetValues("X-CacheOrchestrator").Single().Should().Contain("oc=" + status);
+            string[] tags = string.Join(',', response.Headers.GetValues("Cache-Tag")).Split(',', StringSplitOptions.TrimEntries);
+            tags.Should().OnlyHaveUniqueItems();
+            foreach (string entity in new[] { "products:1", "prices:2", "stock:3" })
+                tags.Should().Contain(projector.Project("edge-test-edge-edge", "entity:catalog:" + entity));
+        }
+
+        await CheckAsync("10-1", "miss");
+        await CheckAsync("10-1", "hit");
+        price = 20;
+        await invalidator.InvalidateEntityAsync("catalog", "prices", 2, token);
+        await CheckAsync("20-1", "miss");
+        stock = 9;
+        await invalidator.InvalidateEntityAsync("catalog", "stock", 3, token);
+        await CheckAsync("20-9", "miss");
+        await invalidator.InvalidateEntityAsync("catalog", "products", 1, token);
+        await CheckAsync("20-9", "miss");
+        app.Services.GetRequiredService<RequestCounter>().Value.Should().Be(4);
+    }
+
     [Fact]
     public async Task OutputCacheHit_ReplaysOriginalCloudflareTags()
     {
