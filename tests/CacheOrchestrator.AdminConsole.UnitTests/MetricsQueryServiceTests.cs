@@ -252,6 +252,7 @@ public class MetricsQueryServiceTests
         public IReadOnlyList<PrometheusMatrixSeries> Matrix { get; set; } = [];
         public Func<string, IReadOnlyList<PrometheusInstantSample>> InstantHandler { get; set; } = _ => [];
         public Exception? RangeThrows { get; set; }
+        public List<DateTimeOffset?> InstantTimes { get; } = [];
         public string? LastPromQl { get; private set; }
         public DateTimeOffset? LastRangeStart { get; private set; }
         public DateTimeOffset? LastRangeEnd { get; private set; }
@@ -277,8 +278,11 @@ public class MetricsQueryServiceTests
         public Task<IReadOnlyList<PrometheusInstantSample>> QueryInstantAsync(
             string promQl,
             DateTimeOffset? timeUtc = null,
-            CancellationToken cancellationToken = default) =>
-            Task.FromResult(InstantHandler(promQl));
+            CancellationToken cancellationToken = default)
+        {
+            InstantTimes.Add(timeUtc);
+            return Task.FromResult(InstantHandler(promQl));
+        }
     }
 
     [Fact]
@@ -290,5 +294,25 @@ public class MetricsQueryServiceTests
             cancellationToken: TestContext.Current.CancellationToken);
         Assert.Contains("1,10", client.LastPromQl);
         Assert.Contains("|GET /other", client.LastPromQl);
+    }
+
+    [Theory]
+    [InlineData("1735689600", "1735693200")]
+    [InlineData("2025-01-01T01:00:07+01:00", "2025-01-01T02:00:13+01:00")]
+    [InlineData(null, null)]
+    public async Task Summary_QueriesAllFiveKpisAtTheDisplayedEnd(string? from, string? to)
+    {
+        FakeMetricsClient client = new()
+        {
+            Probe = new() { Succeeded = true },
+            InstantHandler = _ => [new PrometheusInstantSample { Metric = new Dictionary<string, string>(), Value = 3.5 }]
+        };
+        var service = CreateService(new MetricsStoreOptions { Enabled = true, BaseUrl = "http://localhost:9090" }, client);
+        var summary = await service.GetSummaryAsync("1h", from, to, TestContext.Current.CancellationToken);
+        Assert.Equal(3.5, summary.RequestRate);
+        Assert.Equal(5, client.InstantTimes.Count);
+        if (from is not null)
+            Assert.Equal(DateTimeOffset.FromUnixTimeSeconds(1735693200), summary.ToUtc);
+        Assert.All(client.InstantTimes, time => Assert.Equal(summary.ToUtc, time));
     }
 }

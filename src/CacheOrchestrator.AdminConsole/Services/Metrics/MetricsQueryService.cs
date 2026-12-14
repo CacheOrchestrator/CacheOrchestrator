@@ -299,11 +299,11 @@ public sealed class MetricsQueryService
 
         try
         {
-            Task<double?> requestRateTask = InstantValueAsync("request_rate", rateWindow, cancellationToken);
-            Task<double?> outputCacheHitTask = InstantValueAsync("oc_hit_share", rateWindow, cancellationToken);
-            Task<double?> dataCacheHitTask = InstantValueAsync("dc_hit_rate", rateWindow, cancellationToken);
-            Task<double?> invTask = InstantValueAsync("invalidation_rate", rateWindow, cancellationToken);
-            Task<double?> factoryShareTask = InstantValueAsync("factory_share", rateWindow, cancellationToken);
+            Task<double?> requestRateTask = InstantValueAsync("request_rate", rateWindow, window.End, cancellationToken);
+            Task<double?> outputCacheHitTask = InstantValueAsync("oc_hit_share", rateWindow, window.End, cancellationToken);
+            Task<double?> dataCacheHitTask = InstantValueAsync("dc_hit_rate", rateWindow, window.End, cancellationToken);
+            Task<double?> invTask = InstantValueAsync("invalidation_rate", rateWindow, window.End, cancellationToken);
+            Task<double?> factoryShareTask = InstantValueAsync("factory_share", rateWindow, window.End, cancellationToken);
 
             await Task.WhenAll(requestRateTask, outputCacheHitTask, dataCacheHitTask, invTask, factoryShareTask)
                 .ConfigureAwait(false);
@@ -348,11 +348,12 @@ public sealed class MetricsQueryService
     private async Task<double?> InstantValueAsync(
         string panelId,
         string rangeWindow,
+        DateTimeOffset end,
         CancellationToken cancellationToken)
     {
         string promQl = MetricsPanelCatalog.BuildSummaryPromQl(panelId, rangeWindow);
         IReadOnlyList<PrometheusInstantSample> samples = await _client
-            .QueryInstantAsync(promQl, timeUtc: null, cancellationToken)
+            .QueryInstantAsync(promQl, end, cancellationToken)
             .ConfigureAwait(false);
         return samples.FirstOrDefault()?.Value;
     }
