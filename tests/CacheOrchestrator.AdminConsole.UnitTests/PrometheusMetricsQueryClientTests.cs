@@ -192,4 +192,30 @@ public class PrometheusMetricsQueryClientTests
             CancellationToken cancellationToken) =>
             Task.FromResult(responder(request, cancellationToken));
     }
+
+    [Theory]
+    [InlineData("""{"status":"success","data":{}}""")]
+    [InlineData("""{"data":{"resultType":"vector","result":[]}}""")]
+    [InlineData("""{"status":"success","data":{"resultType":"matrix","result":[]}}""")]
+    [InlineData("""{"status":"success","data":{"resultType":"vector","result":[{}]}}""")]
+    [InlineData("""{"status":"success","data":{"resultType":"vector","result":[{"metric":{},"value":[123,"oops"]}]}}""")]
+    [InlineData("""{"status":"success","data":{"resultType":"vector","result":[{"metric":{},"value":["bad","3"]}]}}""")]
+    public async Task InvalidVector_CannotTriggerFallback(string json)
+    {
+        var client = CreateSut(new RecordingHandler((_, _) => Json(json)), Configured());
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            client.QueryInstantAsync("up", cancellationToken: TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task ValidEmptyVector_AndInvalidMatrix_AreDistinct()
+    {
+        var client = CreateSut(new RecordingHandler((req, _) => Json(req.RequestUri!.AbsolutePath.EndsWith("range")
+            ? """{"status":"success","data":{"resultType":"matrix","result":[{"metric":{},"values":[[0]]}]}}"""
+            : """{"status":"success","data":{"resultType":"vector","result":[]}}""")), Configured());
+        var token = TestContext.Current.CancellationToken;
+        Assert.Empty(await client.QueryInstantAsync("up", cancellationToken: token));
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            client.QueryRangeAsync("up", DateTimeOffset.UnixEpoch, DateTimeOffset.UtcNow, "15s", token));
+    }
 }
