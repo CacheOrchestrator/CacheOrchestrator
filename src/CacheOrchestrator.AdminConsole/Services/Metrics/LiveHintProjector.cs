@@ -11,7 +11,7 @@ namespace CacheOrchestrator.AdminConsole.Services.Metrics;
 internal static class LiveHintProjector
 {
     /// <summary>1m lookback → approximate request count for MinTraffic-style rules.</summary>
-    private const double LookbackSeconds = 60;
+    internal const double LookbackSeconds = 60;
 
     public static AdminHintSummaryDto Evaluate(
         HintEngine engine,

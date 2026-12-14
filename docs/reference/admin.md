@@ -444,7 +444,7 @@ Quick operator steps: [Admin Console App README](../../src/CacheOrchestrator.Adm
 - Overview: instances (Admin health); **top 5 domains/endpoints** from Prometheus window; charts when Metrics connected  
 - Lists: filters, search, sort; detail pages; Hints page (same rules on Prometheus window rows)  
 - **Metrics** (`#/metrics`): window charts from Prometheus; multi-select domains; global Range (relative + absolute from/to)  
-- **Live** (`#/live`): near-real-time health/performance; fixed **1m** Prometheus lookback and **5s** refresh (not Range-scoped). `HintEngine` also runs on this snapshot.  
+- **Live** (`#/live`) uses a fixed **1m** Prometheus lookback and **5s** refresh. Live calculates shares from unrounded rates and rounds displayed counts after aggregation. Unresolved responses contribute to total traffic and Other. Missing rate samples return `null`, while a measured zero returns `0`. `HintEngine` also runs on this snapshot.
 - **Operations** (`#/operations`): invalidate / version / **Patch settings**, including the optional **Apply immediately** control; banner **HTTP fan-out** vs **Cluster bus (distribute)**; cluster probe table; last-run mode in result
 - **Settings** (`#/settings`): hint rule catalog, enable/disable, reload  
 - Auto-refresh interval in `localStorage`  

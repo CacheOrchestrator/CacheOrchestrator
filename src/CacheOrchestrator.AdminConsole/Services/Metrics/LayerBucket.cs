@@ -5,29 +5,29 @@ namespace CacheOrchestrator.AdminConsole.Services.Metrics;
 /// <summary>Aggregates HTTP serving outcomes separately from operation counters.</summary>
 internal sealed class LayerBucket
 {
-    public long OutputCacheHits;
-    public long OutputCacheMisses;
-    public long OutputCacheBypass;
-    public long OutputCacheOff;
-    public long DataCacheHits;
-    public long DataCacheMisses;
-    public long DataCacheStale;
-    public long DataCacheBypass;
-    public long FactoryRuns;
-    public long FactoryFailures;
+    public double OutputCacheHits;
+    public double OutputCacheMisses;
+    public double OutputCacheBypass;
+    public double OutputCacheOff;
+    public double DataCacheHits;
+    public double DataCacheMisses;
+    public double DataCacheStale;
+    public double DataCacheBypass;
+    public double FactoryRuns;
+    public double FactoryFailures;
     public long Invalidations;
     public double FactoryDurationSumMs;
     public long FactoryDurationCount;
 
-    public long FailedRequests { get; private set; }
+    public double FailedRequests { get; private set; }
     private bool _classified;
-    private long _fresh, _miss, _stale, _bypass, _factory;
+    private double _fresh, _miss, _stale, _bypass, _factory;
 
-    public void RecordResult(bool isOc, string result, string source, long n)
+    public void RecordResult(bool isOc, string result, string source, double n)
     {
         if (isOc)
         {
-            Requests += n;
+            Responses += n;
             RecordServing(source, n);
             switch (result)
             {
@@ -65,7 +65,7 @@ internal sealed class LayerBucket
         }
     }
 
-    private void RecordServing(string source, long count)
+    private void RecordServing(string source, double count)
     {
         if (source.Length == 0)
             return;
@@ -86,20 +86,23 @@ internal sealed class LayerBucket
 
     private ServingCounts Served => _classified
         ? new(_fresh, _miss, _stale, _bypass, _factory)
-        : ServingCounts.Estimate(Requests - OutputCacheHits, DataCacheHits, DataCacheMisses,
+        : ServingCounts.Estimate(Responses - OutputCacheHits, DataCacheHits, DataCacheMisses,
             DataCacheStale, DataCacheBypass, FactoryRuns);
 
-    public long FactoryRequests => Served.Factory;
+    public long FactoryRequests => (long)Math.Round(Served.Factory);
 
-    public long Requests { get; private set; }
+    public double Responses { get; private set; }
+    public long Requests => (long)Math.Round(Responses);
 
-    public void EstimateLegacyRequests() =>
-        Requests = AdminStatsMath.Requests(0, 0, 0, DataCacheHits, DataCacheMisses, DataCacheStale,
-            DataCacheBypass, factoryRuns: FactoryRuns);
+    public void EstimateLegacyRequests()
+    {
+        double reads = DataCacheHits + DataCacheMisses + DataCacheStale + DataCacheBypass;
+        Responses = reads > 0 ? reads : FactoryRuns;
+    }
 
     public LayerBucket Add(LayerBucket o)
     {
-        Requests += o.Requests;
+        Responses += o.Responses;
         FailedRequests += o.FailedRequests;
         _classified |= o._classified;
         _fresh += o._fresh;
@@ -128,5 +131,5 @@ internal sealed class LayerBucket
             OutputCacheHits, OutputCacheMisses, OutputCacheBypass,
             DataCacheHits, DataCacheMisses, DataCacheStale, DataCacheBypass,
             FactoryRuns, FactoryFailures,
-            OutputCacheOff, Served, Requests);
+            OutputCacheOff, Served, Responses);
 }

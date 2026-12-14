@@ -91,7 +91,7 @@ public sealed class LiveStatsService
             {
                 foreach (var sample in samples)
                 {
-                    if (sample.Value is not double rate || !double.IsFinite(rate) || rate <= 0)
+                    if (sample.Value is not double rate || !double.IsFinite(rate) || rate < 0)
                         continue;
                     string domain = PrometheusSampleHelpers.Label(sample.Metric, "domain");
                     string route = PrometheusSampleHelpers.Label(sample.Metric, "route");
@@ -127,7 +127,8 @@ public sealed class LiveStatsService
                 OutputCacheHitShare = layers.Pipeline.OutputCacheHitShare,
                 DataCacheHitShare = layers.Pipeline.DataCacheHitShare,
                 FactoryShare = layers.Pipeline.FactoryShare,
-                FactoryFailShare = AdminStatsMath.Share(total.Counts.FailedRequests, layers.Requests),
+                FactoryFailShare = total.Counts.Responses > 0
+                    ? total.Counts.FailedRequests / total.Counts.Responses : null,
             };
 
             Dictionary<string, double> instRps = ToMap(await instOc.ConfigureAwait(false), "instance_id");
@@ -284,7 +285,7 @@ public sealed class LiveStatsService
         {
             Name = name,
             Domain = domain,
-            RequestRate = b.Rps,
+            RequestRate = b.Rps ?? 0,
             Counts = b.Counts
         };
 
@@ -299,7 +300,7 @@ public sealed class LiveStatsService
         foreach (PrometheusInstantSample s in samples)
         {
             string key = PrometheusSampleHelpers.Label(s.Metric, label);
-            if (key.Length == 0 || s.Value is not double v || v <= 0 || double.IsNaN(v))
+            if (key.Length == 0 || s.Value is not double v || v < 0 || !double.IsFinite(v))
                 continue;
             map[key] = map.GetValueOrDefault(key) + v;
         }
@@ -320,23 +321,23 @@ public sealed class LiveStatsService
 
     private sealed class RateBucket
     {
-        public double Rps;
-        public double FactoryRate;
+        public double? Rps;
+        public double? FactoryRate;
         public LayerBucket Counts { get; } = new();
 
         public void Record(string layer, double rate, string result, string source)
         {
-            long count = LiveHintProjector.EstimateRequests(rate);
+            double count = rate * LiveHintProjector.LookbackSeconds;
             if (layer == "factory")
             {
-                FactoryRate += rate;
+                FactoryRate = (FactoryRate ?? 0) + rate;
                 Counts.FactoryRuns += count;
                 if (result is "stale" or "fail")
                     Counts.FactoryFailures += count;
                 return;
             }
             if (layer == "oc")
-                Rps += rate;
+                Rps = (Rps ?? 0) + rate;
             Counts.RecordResult(layer == "oc", result, source, count);
         }
     }

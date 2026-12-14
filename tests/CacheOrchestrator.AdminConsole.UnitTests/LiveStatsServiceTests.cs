@@ -124,6 +124,71 @@ public class LiveStatsServiceTests
         (snap.HintSummary.Warning + snap.HintSummary.Critical).Should().BeGreaterThan(0);
     }
 
+    [Fact]
+    public async Task FractionalRates_ComputeSharesBeforeRoundingAcrossRoutes()
+    {
+        var client = new ScriptedMetricsClient
+        {
+            Probe = new() { Succeeded = true },
+            InstantHandler = query =>
+            {
+                PrometheusInstantSample Row(string route, double rate, string result, string source) =>
+                    Sample(rate / 60, ("domain", "catalog"), ("route", route), ("result", result), ("served_by", source));
+                return query.Contains("served_by")
+                    ? [Row("GET /a", 1.4, "hit", "oc"), Row("GET /a", 1.6, "miss", "factory"),
+                       Row("GET /b", 0.4, "off", "stale"), Row("GET /b", 0.6, "off", "dc")]
+                    : [];
+            }
+        };
+        var service = CreateSut(new() { Enabled = true, BaseUrl = "http://localhost:9090" }, client);
+        var live = await service.GetAsync(TestContext.Current.CancellationToken);
+        var domain = Assert.Single(live.Domains);
+        Assert.Equal(4, domain.Requests);
+        Assert.Equal(.35, live.Cluster.OutputCacheHitShare!.Value, 10);
+        Assert.Equal(.5, live.Cluster.FactoryShare!.Value, 10);
+        Assert.Equal(.1, live.Cluster.FactoryFailShare!.Value, 10);
+        Assert.Equal(.15, live.Pipeline!.DataCacheHitShare!.Value, 10);
+        Assert.Equal(.5, domain.DataCache.FactoryShare!.Value, 10);
+        Assert.Equal(.1, domain.Pipeline.StaleShare!.Value, 10);
+        Assert.Equal(1.6 / 3, live.Endpoints.Single(e => e.Route == "GET /a").Pipeline.FactoryShare!.Value, 10);
+    }
+
+    [Fact]
+    public async Task UnresolvedOutcomes_ContributeToRequestRateAndOtherShare()
+    {
+        var client = new ScriptedMetricsClient
+        {
+            Probe = new() { Succeeded = true },
+            InstantHandler = q => q.Contains("served_by")
+                ? [Sample(1, ("domain", "catalog"), ("result", "hit"), ("served_by", "oc")),
+                   Sample(1, ("domain", "_"), ("result", "unresolved"), ("served_by", "other"))]
+                : []
+        };
+        var service = CreateSut(new() { Enabled = true, BaseUrl = "http://localhost:9090" }, client);
+        var live = await service.GetAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(2, live.Cluster.RequestRate);
+        Assert.Equal(.5, live.Cluster.OutputCacheHitShare);
+        Assert.Equal(.5, live.Pipeline!.OtherShare);
+        Assert.Null(live.Cluster.FactoryRate);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EmptySeries_DistinguishMissingFromMeasuredZero(bool measured)
+    {
+        var client = new ScriptedMetricsClient
+        {
+            Probe = new() { Succeeded = true },
+            InstantHandler = _ => measured ? [Sample(0)] : []
+        };
+        var service = CreateSut(new() { Enabled = true, BaseUrl = "http://localhost:9090" }, client);
+        var live = await service.GetAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(measured ? 0d : (double?)null, live.Cluster.RequestRate);
+        Assert.Equal(measured ? 0d : (double?)null, live.Cluster.FactoryRate);
+        Assert.Null(live.Cluster.FactoryShare);
+    }
+
     private static LiveStatsService CreateSut(
         MetricsStoreOptions metrics,
         ScriptedMetricsClient client,
