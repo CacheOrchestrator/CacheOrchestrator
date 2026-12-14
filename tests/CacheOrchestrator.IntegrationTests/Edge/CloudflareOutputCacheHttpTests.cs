@@ -316,13 +316,28 @@ public class CloudflareOutputCacheHttpTests
     [InlineData("No-Store", "no-store", false)]
     [InlineData("private, max-age=5", "private", true)]
     [InlineData("private", "private", false)]
-    public async Task EndpointRestriction_PreventsSharedStorage(string directives, string expected, bool writeBody)
+    [InlineData("no-store", "no-store", false, true)]
+    [InlineData("private", "private", false, true)]
+    [InlineData("no-store", "no-store", true, true)]
+    [InlineData("private", "private", true, true)]
+    public async Task EndpointRestriction_PreventsSharedStorage(string directives, string expected, bool writeBody, bool late = false)
     {
         await using WebApplication app = BuildCatalogApp();
         app.MapGet("/restricted", (HttpContext http, RequestCounter calls) =>
         {
             calls.Increment();
-            http.Response.Headers.CacheControl = directives;
+            if (late)
+            {
+                http.Response.OnStarting(() =>
+                {
+                    http.Response.Headers.CacheControl = directives;
+                    return Task.CompletedTask;
+                });
+            }
+            else
+            {
+                http.Response.Headers.CacheControl = directives;
+            }
             return writeBody ? Results.Text("content") : Results.Empty;
         }).CacheOutputWithDomain("catalog");
         await app.StartAsync(TestContext.Current.CancellationToken);

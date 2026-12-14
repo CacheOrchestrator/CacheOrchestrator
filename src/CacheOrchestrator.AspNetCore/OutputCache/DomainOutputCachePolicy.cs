@@ -33,7 +33,7 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
     private static readonly object LoggerItemsKey = new();
     private static readonly object EndpointRestrictionKey = new();
     private static readonly object OutputOptionsKey = new();
-    private static readonly object ResponseClientOverrideKey = new();
+    private static readonly object PendingRestrictionKey = new();
     private readonly Func<HttpContext, string> _domainProvider;
 
     /// <summary>
@@ -512,37 +512,36 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
     /// </summary>
     /// <param name="context">The output cache context for the current request.</param>
     /// <param name="cancellationToken">Cancellation token (unused; interface contract).</param>
-    /// <returns>A task that completes after response contributors have staged their metadata.</returns>
-    public async ValueTask ServeResponseAsync(OutputCacheContext context, CancellationToken cancellationToken)
+    /// <returns>A completed task after the storage decision. Response contributors run at response start.</returns>
+    public ValueTask ServeResponseAsync(OutputCacheContext context, CancellationToken cancellationToken)
     {
         HttpContext http = context.HttpContext;
-        DomainHttpCacheOptions? opts = http.Items.TryGetValue(OutputOptionsKey, out object? pinned)
-            ? (DomainHttpCacheOptions?)pinned
-            : http.Features.Get<ICacheOrchestratorFeature>()?.DomainOptions;
-        if (opts is not null)
-        {
-            bool firstCallback = TryBeginResponse(http, out ClientCacheClass? restriction);
-            if (restriction is not null
-                || !IsCacheableStatusCode(http.Response.StatusCode, opts.CacheableStatusCodesArray)
-                || http.Response.Headers.ContainsKey(HeaderNames.SetCookie)
-                || http.Response.Headers.ContainsKey(HeaderNames.Authorization))
-            {
-                context.AllowCacheStorage = false;
-            }
-            else
-            {
-                MergePendingFootprintTags(context, opts.Domain);
-            }
+        bool registered = http.Items.TryGetValue(OutputOptionsKey, out object? pinned);
+        DomainHttpCacheOptions? opts = (DomainHttpCacheOptions?)pinned
+            ?? http.Features.Get<ICacheOrchestratorFeature>()?.DomainOptions;
+        if (opts is null)
+            return ValueTask.CompletedTask;
 
-            if (firstCallback)
-            {
-                bool sharedCacheEligible = restriction is null && IsSharedCacheEligible(http, opts);
-                OutputCacheResult output = http.Features.Get<ICacheOrchestratorFeature>()?.Disposition?.Output
-                    ?? OutputCacheResult.Miss;
-                await ContributeResponseAsync(http, opts, sharedCacheEligible, output, cancellationToken)
-                    .ConfigureAwait(false);
-            }
+        // A bodyless or buffered response may reach storage before endpoint OnStarting callbacks.
+        // Never commit that response based on provisional headers or force the response to start.
+        bool finalized = http.Items.TryGetValue(EndpointRestrictionKey, out object? captured);
+        ClientCacheClass? restriction = finalized ? (ClientCacheClass?)captured : ReadRestriction(http.Response);
+        if (!finalized && restriction is not null)
+            http.Items[PendingRestrictionKey] = restriction;
+
+        if ((registered && !finalized)
+            || restriction is not null
+            || !IsCacheableStatusCode(http.Response.StatusCode, opts.CacheableStatusCodesArray)
+            || http.Response.Headers.ContainsKey(HeaderNames.SetCookie)
+            || http.Response.Headers.ContainsKey(HeaderNames.Authorization))
+        {
+            context.AllowCacheStorage = false;
         }
+        else
+        {
+            MergePendingFootprintTags(context, opts.Domain);
+        }
+        return ValueTask.CompletedTask;
     }
 
     private static void MergePendingFootprintTags(OutputCacheContext context, string domain)
@@ -580,22 +579,12 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
         return false;
     }
 
-    // Either ServeResponseAsync or OnStarting can run first. Capture the endpoint's decision
-    // before writing domain client headers, and run response contributors only on the first callback.
-    private static bool TryBeginResponse(HttpContext http, out ClientCacheClass? restriction)
+    private static ClientCacheClass? ReadRestriction(HttpResponse response)
     {
-        if (http.Items.TryGetValue(EndpointRestrictionKey, out object? captured))
-        {
-            restriction = (ClientCacheClass?)captured;
-            return false;
-        }
-
-        StringValues directives = http.Response.Headers.CacheControl;
-        restriction = HttpHelper.ContainsCacheDirective(directives, "no-store")
+        StringValues directives = response.Headers.CacheControl;
+        return HttpHelper.ContainsCacheDirective(directives, "no-store")
             ? ClientCacheClass.NoStore
             : HttpHelper.ContainsCacheDirective(directives, "private") ? ClientCacheClass.Private : null;
-        http.Items[EndpointRestrictionKey] = restriction;
-        return true;
     }
 
     private static void RegisterResponseHeaders(
@@ -605,9 +594,6 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
         ClientCacheClass? forceClient = null,
         CacheVaryMaterial? vary = null)
     {
-        if (forceClient is not null)
-            http.Items[ResponseClientOverrideKey] = forceClient.Value;
-
         IReadOnlyList<string>? varyNames = null;
         if (opts.EmitResponseVary && forceClient is null)
         {
@@ -625,7 +611,14 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
             ((HttpContext, DomainHttpCacheOptions, OutputCacheResult, ClientCacheClass?, IReadOnlyList<string>?))state;
 
         HttpResponse response = httpContext.Response;
-        bool firstCallback = TryBeginResponse(httpContext, out ClientCacheClass? restriction);
+        ClientCacheClass? restriction = ReadRestriction(response);
+        if (httpContext.Items.TryGetValue(PendingRestrictionKey, out object? pending)
+            && (restriction is null || (pending is ClientCacheClass.NoStore && restriction != ClientCacheClass.NoStore)))
+        {
+            HttpHelper.ApplyNoCache(response);
+            restriction = ClientCacheClass.NoStore;
+        }
+        httpContext.Items[EndpointRestrictionKey] = restriction;
         if (varyNames is { Count: > 0 })
             AppendResponseVary(response, varyNames);
         int sc = response.StatusCode;
@@ -751,34 +744,13 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
                 phase: phase);
         }
 
-        if (firstCallback)
-        {
-            await ContributeResponseAsync(
-                httpContext,
-                config,
-                client == ClientCacheClass.Public,
-                output,
-                httpContext.RequestAborted,
-                storedResponseTags).ConfigureAwait(false);
-        }
-    }
-
-    private static bool IsSharedCacheEligible(HttpContext http, DomainHttpCacheOptions options)
-    {
-        HttpResponse response = http.Response;
-        if ((!IsCacheableStatusCode(response.StatusCode, options.CacheableStatusCodesArray)
-                && response.StatusCode != StatusCodes.Status304NotModified)
-            || response.Headers.ContainsKey(HeaderNames.SetCookie)
-            || response.Headers.ContainsKey(HeaderNames.Authorization)
-            || (http.Items.TryGetValue(ResponseClientOverrideKey, out object? forced)
-                && forced is ClientCacheClass.NoStore or ClientCacheClass.Blocked))
-        {
-            return false;
-        }
-
-        return options.ClientCacheability == ClientCacheability.Public
-            && (!options.ClientForcePrivateWhenAuthenticated
-                || http.User?.Identity?.IsAuthenticated != true);
+        await ContributeResponseAsync(
+            httpContext,
+            config,
+            client == ClientCacheClass.Public,
+            output,
+            httpContext.RequestAborted,
+            storedResponseTags).ConfigureAwait(false);
     }
 
     private static async ValueTask ContributeResponseAsync(

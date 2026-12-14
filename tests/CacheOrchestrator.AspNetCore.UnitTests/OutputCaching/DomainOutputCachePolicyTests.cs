@@ -514,6 +514,61 @@ public class DomainOutputCachePolicyTests
     }
 
     [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Custom_options_cannot_enable_shared_caching_or_generated_etags_for_strict_domains(bool hit)
+    {
+        var contributor = Substitute.For<ICacheResponseContributor>();
+        var policy = new DomainOutputCachePolicy("products");
+        var (context, http) = CreateContext(contributor: contributor, customOptions: new DomainHttpCacheOptions
+        {
+            CoreOptions = new DomainCacheOptions { Domain = "products" },
+            RequireAllAuthClaims = true,
+            VaryByAuthClaims = ["sub"],
+            AuthBypassMode = AuthBypassMode.Never,
+            ClientForcePrivateWhenAuthenticated = false,
+            ClientCacheability = ClientCacheability.Public,
+            ClientTtlSeconds = 120,
+            ETagMode = ETagMode.Version,
+            ETag = "test"
+        });
+        http.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", "alice")], "test"));
+        var token = TestContext.Current.CancellationToken;
+        await policy.CacheRequestAsync(context, token);
+        context.AllowCacheLookup.Should().BeTrue();
+        if (hit)
+            await policy.ServeFromCacheAsync(context, token);
+        await FlushHeadersAsync(http);
+        if (!hit)
+            await policy.ServeResponseAsync(context, token);
+        http.Response.Headers.CacheControl.ToString().Should().Be("no-store");
+        http.Response.Headers.ETag.Should().BeEmpty();
+        await contributor.Received(1).ContributeAsync(
+            Arg.Is<CacheResponseContext>(response => !response.SharedCacheEligible), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Pending_endpoint_callbacks_prevent_storage_and_can_tighten_privacy()
+    {
+        var contributor = Substitute.For<ICacheResponseContributor>();
+        var policy = new DomainOutputCachePolicy("products");
+        var (context, http) = CreateContext(contributor: contributor);
+        var token = TestContext.Current.CancellationToken;
+        await policy.CacheRequestAsync(context, token);
+        http.Response.OnStarting(() =>
+        {
+            http.Response.Headers.CacheControl = "no-store";
+            return Task.CompletedTask;
+        });
+        await policy.ServeResponseAsync(context, token);
+        context.AllowCacheStorage.Should().BeFalse();
+        await FlushHeadersAsync(http);
+        http.Response.Headers.CacheControl.ToString().Should().Be("no-store");
+        await contributor.Received(1).ContributeAsync(
+            Arg.Is<CacheResponseContext>(response => !response.SharedCacheEligible), Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
     [InlineData(true, "no-store", "no-store")]
     [InlineData(false, "private, no-store", "no-store")]
     [InlineData(true, "private", "private")]
@@ -652,7 +707,8 @@ public class DomainOutputCachePolicyTests
         int clientTtlMinSeconds = 60,
         TimeProvider? timeProvider = null,
         CacheOrchestratorHttpOptions? httpOptions = null,
-        ICacheResponseContributor? contributor = null)
+        ICacheResponseContributor? contributor = null,
+        DomainHttpCacheOptions? customOptions = null)
     {
         var http = new DefaultHttpContext();
         var responseFeature = new OnStartingResponseFeature();
@@ -661,7 +717,7 @@ public class DomainOutputCachePolicyTests
         http.Request.Method = method;
         http.Request.Path = "/api/products";
 
-        DomainHttpCacheOptions cfg = CreateEffectiveConfig(
+        DomainHttpCacheOptions cfg = customOptions ?? CreateEffectiveConfig(
             outputCacheEnabled,
             outputTtlSeconds,
             version,

@@ -138,7 +138,11 @@ public sealed class DomainHttpCacheOptions
     public bool EmitResponseVary { get; init; } = true;
 
     /// <summary>ETag mode for Output Cache responses.</summary>
-    public ETagMode ETagMode { get; init; } = ETagMode.Version;
+    public ETagMode ETagMode
+    {
+        get => RequireAllAuthClaims ? ETagMode.None : field;
+        init;
+    } = ETagMode.Version;
 
     /// <summary>Precomputed Version ETag.</summary>
     public StringValues ETag
@@ -172,7 +176,11 @@ public sealed class DomainHttpCacheOptions
     internal string[]? EncodingNormalizationListArray => _encodingNormalizationList?.Values;
 
     /// <summary>Client Cache response cacheability.</summary>
-    public ClientCacheability ClientCacheability { get; init; }
+    public ClientCacheability ClientCacheability
+    {
+        get => RequireAllAuthClaims ? ClientCacheability.NoStore : field;
+        init;
+    }
 
     /// <summary>Client Cache max-age away from a scheduled update.</summary>
     public int ClientTtlSeconds { get; init; }

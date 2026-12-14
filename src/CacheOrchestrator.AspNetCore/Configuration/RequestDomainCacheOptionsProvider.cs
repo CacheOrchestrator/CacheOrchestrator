@@ -148,7 +148,6 @@ internal sealed class RequestDomainCacheOptionsProvider : IRequestDomainCacheOpt
         TimeSpan clientTtlMin = overlay?.ClientTtlMin
             ?? Seconds(Pick(domainSettings.ClientCache?.TtlMinSeconds, defaults.ClientCache?.TtlMinSeconds, 60));
 
-        bool strictClaims = Pick(domainSettings.RequireAllAuthClaims, defaults.RequireAllAuthClaims, false);
         var resolved = new DomainHttpCacheOptions
         {
             CoreOptions = core,
@@ -161,7 +160,7 @@ internal sealed class RequestDomainCacheOptionsProvider : IRequestDomainCacheOpt
                 ?? Pick(domainSettings.TreatAuthorizationAsAuthSignal, defaults.TreatAuthorizationAsAuthSignal, true),
             AuthVaryIncludeAuthorizationHash = overlay?.AuthVaryIncludeAuthorizationHash
                 ?? Pick(domainSettings.AuthVaryIncludeAuthorizationHash, defaults.AuthVaryIncludeAuthorizationHash, true),
-            RequireAllAuthClaims = strictClaims,
+            RequireAllAuthClaims = Pick(domainSettings.RequireAllAuthClaims, defaults.RequireAllAuthClaims, false),
             VaryByAuthClaims = overlay?.VaryByAuthClaims
                 ?? domainSettings.VaryByAuthClaims
                 ?? defaults.VaryByAuthClaims,
@@ -198,7 +197,7 @@ internal sealed class RequestDomainCacheOptionsProvider : IRequestDomainCacheOpt
                 ?? defaults.VaryByCookies,
             EmitResponseVary = overlay?.EmitResponseVary
                 ?? Pick(domainSettings.EmitResponseVary, defaults.EmitResponseVary, true),
-            ETagMode = strictClaims ? ETagMode.None : overlay?.ETagMode
+            ETagMode = overlay?.ETagMode
                 ?? domainSettings.OutputCache?.ETagMode
                 ?? defaults.OutputCache?.ETagMode
                 ?? ETagMode.Version,
@@ -209,7 +208,7 @@ internal sealed class RequestDomainCacheOptionsProvider : IRequestDomainCacheOpt
             EncodingNormalizationList = domainSettings.OutputCache?.EncodingNormalizationList
                 ?? defaults.OutputCache?.EncodingNormalizationList
                 ?? ["br", "gzip"],
-            ClientCacheability = strictClaims ? ClientCacheability.NoStore : overlay?.ClientCacheability
+            ClientCacheability = overlay?.ClientCacheability
                 ?? domainSettings.ClientCache?.Cacheability
                 ?? defaults.ClientCache?.Cacheability
                 ?? ClientCacheability.Public,
