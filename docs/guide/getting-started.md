@@ -25,7 +25,7 @@ dotnet new web -n CacheDemo
 cd CacheDemo
 ```
 
-Install the `CacheOrchestrator` meta package:
+Install the `CacheOrchestrator` meta package. The product example uses `WithIntegerEntityId<int>()` from version 3.1 or later.
 
 ```bash
 dotnet add package CacheOrchestrator

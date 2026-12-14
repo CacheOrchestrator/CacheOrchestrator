@@ -87,6 +87,7 @@ The Data Cache provider-key shape is `co3:{escapedDomain}:{versionHex}:u:{hash}`
 | `[ContentHashCacheIdentity(["POST"], MaxBodyBytes = 65536)]` | MVC form of content-hash |
 | `[CacheIdentity(["POST"], CacheIdentities.Url)]` | MVC form of Url identity on POST |
 | `AddCacheIdentityContract<T>()` | Register a singleton `ICacheIdentityContract` |
+| `AddEntityRevisionContract("product-revision", readRevision)` | Register a named [revision contract](invalidation.md#isolating-concurrent-entity-reads) for concurrent reads and writes |
 
 The same fluent calls and attributes accept **GET** and **HEAD** in the method list (for example `.WithCacheIdentity(["GET", "HEAD"], "…")`). The table uses **POST** because that is the usual opt-in; see [GET / HEAD with a custom identity](#get--head-with-a-custom-identity).
 

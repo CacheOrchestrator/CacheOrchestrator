@@ -1,6 +1,6 @@
 # CacheOrchestrator
 
-[**CacheOrchestrator**](https://github.com/CacheOrchestrator/CacheOrchestrator) is a multi-tier cache coordination and synchronized invalidation library for .NET.
+[**CacheOrchestrator**](https://github.com/CacheOrchestrator/CacheOrchestrator) coordinates cache policies and invalidation across .NET applications.
 
 This **meta** package is the usual starting point for web apps: it includes **`CacheOrchestrator.AspNetCore`** + **`CacheOrchestrator.FusionCache`**.
 
@@ -34,6 +34,11 @@ dotnet add package CacheOrchestrator
 ## Usage
 
 ```csharp
+using CacheOrchestrator.DataCache;
+using CacheOrchestrator.DependencyInjection;
+using CacheOrchestrator.OutputCache;
+
+var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddCacheOrchestrator(builder.Configuration);
 
 var app = builder.Build();
@@ -46,7 +51,11 @@ app.MapGet("/api/products/{id:int}", async (HttpContext http, int id, IDomainDat
 })
 .CacheOutputWithDomain("catalog", entityKind: "products", resourceRouteKey: "id")
 .WithIntegerEntityId<int>();
+
+app.Run();
 ```
+
+Supply your own `LoadProductAsync` method. See the [complete product read and update example](https://github.com/CacheOrchestrator/CacheOrchestrator/blob/main/docs/guide/getting-started.md) for a runnable application and post-write invalidation.
 
 More layouts (Redis, Hybrid, libraries, EF): [packages.md](https://github.com/CacheOrchestrator/CacheOrchestrator/blob/main/docs/guide/packages.md) · [composition how-to](https://github.com/CacheOrchestrator/CacheOrchestrator/blob/main/docs/how-to/composition.md).
 

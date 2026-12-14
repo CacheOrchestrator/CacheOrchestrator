@@ -7,21 +7,11 @@
 [![Build Status](https://img.shields.io/github/actions/workflow/status/CacheOrchestrator/CacheOrchestrator/build.yml?branch=main&style=flat-square)](https://github.com/CacheOrchestrator/CacheOrchestrator/actions)
 [![NuGet](https://img.shields.io/nuget/vpre/CacheOrchestrator.svg?style=flat-square)](https://www.nuget.org/packages/CacheOrchestrator)
 
-**CacheOrchestrator is a multi-tier cache coordination and synchronized invalidation library for .NET.**
-
-**CacheOrchestrator** defines **Client Cache**, **Edge Cache**, **Output Cache**, and **Data Cache** policies through a **single domain** model. Each cache keeps its own responsibility, while the domain coordinates lifetimes, cache identity, and server-side invalidation.
+**CacheOrchestrator coordinates caching and invalidation across .NET applications.** Define a domain once, then apply its policies to endpoints. Each layer keeps its own lifetime.
 
 <img src="docs/assets/drawing-01.svg" height="350" alt="A request passing through Client Cache, Edge Cache, Output Cache, and Data Cache" />
 
-A request can pass through the following cache layers:
-
-* **Client Cache (CC)** — prevents unnecessary requests from leaving the client.
-* **Edge Cache (EC)** — serves the stored HTTP response from an edge node (a CDN or a reverse proxy) so the request need not hit your server.
-* **Output Cache (OC)** — serves the stored HTTP response so the server endpoint need not run.
-* **Data Cache (L1/L2)** — serves the stored object so the factory (your database or service) need not run.
-
-
-In real-world applications, caching layers are often fragmented. You might have an in-memory Output Cache on one end, a Redis-backed Data Cache on the other, and optionally an Edge Cache—each operating with different TTLs. When these isolated layers aren't synchronized, they easily work against each other. CacheOrchestrator unifies them under a single domain model to coordinate their lifecycles and policies. This is especially critical for cache invalidation: clearing the Data Cache is pointless if the Output Cache or Edge Cache continues serving stale HTTP responses. CacheOrchestrator applies the same logical invalidation to Output Cache and Data Cache and, when the optional Edge integration is configured, queues a provider-specific tag purge. Edge delivery is asynchronous and best-effort; responses already cached by browsers remain subject to their client cache policy.
+When a product price changes, one call can evict both the cached object and the HTTP responses tagged for that product. Optional Edge purges run asynchronously. Browsers keep existing copies until their freshness policy requires another request.
 
 ---
 
@@ -32,6 +22,7 @@ In real-world applications, caching layers are often fragmented. You might have 
 - [Why domains](#why-domains)
 - [Playground topology labs](#playground-topology-labs)
 - [Packages and applications](#packages-and-applications)
+- [Upgrading from 3.0 to 3.1](#upgrading-from-30-to-31)
 - [Upgrading to 3.0](#upgrading-to-30)
 - [Documentation](#documentation)
 
@@ -57,7 +48,7 @@ In real-world applications, caching layers are often fragmented. You might have 
 
 ### Try it in one minute
 
-Clone the repository and run the minimal sample:
+The checkout uses .NET SDK 10.0.403 or a later patch in the same feature band (see [global.json](global.json)). For a new app without cloning, follow [Getting started](docs/guide/getting-started.md). To try the sample, run this from the repository root.
 
 ```bash
 dotnet run --project samples/CacheOrchestrator.Minimal
@@ -76,7 +67,7 @@ Sample notes: [samples/CacheOrchestrator.Minimal](samples/CacheOrchestrator.Mini
 
 ### Add it to your app
 
-Install the `CacheOrchestrator` meta package (`CacheOrchestrator.AspNetCore` + `CacheOrchestrator.FusionCache`):
+Install the `CacheOrchestrator` meta package (`CacheOrchestrator.AspNetCore` + `CacheOrchestrator.FusionCache`). The integer route helper below requires version 3.1 or later.
 
 ```bash
 dotnet add package CacheOrchestrator
@@ -134,7 +125,7 @@ Next, apply the `catalog` domain to a product endpoint. Declare entity identity 
 app.MapGet("/api/products/{id:int}", async (HttpContext http, int id, IDomainDataCache cache) =>
 {
     // Caches the object and HTTP response, and applies Client Cache headers.
-    var product = await cache.GetOrSetEntityAsync(http, ct => LoadProductAsync(id, ct));
+    var product = await cache.GetOrSetEntityAsync(http, token => LoadProductAsync(id, token));
     return product is null ? Results.NotFound() : Results.Json(product);
 })
 .CacheOutputWithDomain("catalog", entityKind: "products", resourceRouteKey: "id")
@@ -219,6 +210,8 @@ Domains are the unit of configuration. Within a domain you can optionally use **
 
 To try **multi-layer layouts** (Admin Console App, Prometheus, Redis L2, multiple instances, cluster bus, and Varnish Edge) without wiring Docker yourself, use the playground **topology labs** — one Compose command per stage.
 
+The Admin Console has no operator login. Its API key authenticates calls to application instances. Follow the [deployment and access control guide](deploy/admin/README.md) before sharing the console.
+
 ```bash
 docker compose -f samples/CacheOrchestrator.Sample/labs/compose/01-observability.yml up --build
 ```
@@ -256,6 +249,12 @@ The library is **modular**. `CacheOrchestrator.Core` provides the foundational p
 | [CacheOrchestrator.AdminConsole](src/CacheOrchestrator.AdminConsole/) | Standalone Admin Console App for live stats, domain configuration, triggering invalidations, and adjusting Versions or TTLs on the fly. Available as a Docker image. See [Admin Console README](src/CacheOrchestrator.AdminConsole/) · [Deploy Admin Console App](deploy/admin/README.md). |
 
 ---
+
+## Upgrading from 3.0 to 3.1
+
+Upgrade the packages together and plan for a cold Output Cache. A new key generation keeps responses stored under the earlier policy separate. Explicit endpoint `private` and `no-store` directives now prevent server response storage and shared Edge caching. Drain older hosts and purge affected Edge copies when tightening access. Browser copies retain their original lifetime.
+
+Existing API calls remain valid. Opt in to [integer entity IDs](docs/reference/cache-keys.md), [revision-aware reads](docs/reference/invalidation.md#isolating-concurrent-entity-reads), [required identity claims](docs/reference/vary.md) and [concurrent Edge delivery](docs/guide/edge.md) per use case.
 
 ## Upgrading to 3.0
 
