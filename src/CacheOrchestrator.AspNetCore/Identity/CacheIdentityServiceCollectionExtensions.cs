@@ -12,6 +12,7 @@ public static class CacheIdentityServiceCollectionExtensions
     /// <summary>
     /// Registers a named identity contract for an authoritative, per-entity revision shared by all readers.
     /// Publish a fresh revision atomically with each write. Null or blank skips both server caches.
+    /// The bound method suppresses generated domain ETags. The application may supply its own validator.
     /// The callback runs before lookup and must be safe for concurrent requests.
     /// </summary>
     public static IServiceCollection AddEntityRevisionContract(
@@ -25,7 +26,7 @@ public static class CacheIdentityServiceCollectionExtensions
         return services.AddSingleton<ICacheIdentityContract>(new RevisionContract(name.Trim(), readRevision));
     }
 
-    private sealed class RevisionContract(
+    internal sealed class RevisionContract(
         string name,
         Func<CacheIdentityContext, CancellationToken, ValueTask<string?>> readRevision) : ICacheIdentityContract
     {

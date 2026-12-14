@@ -305,7 +305,9 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
             return;
         }
 
-        ApplyETag(http, opts, entityKind, resourceId);
+        // A domain version and resource ID can outlive many revisions, even with OC disabled.
+        if (identityBinding?.Contract is not CacheIdentityServiceCollectionExtensions.RevisionContract)
+            ApplyETag(http, opts, entityKind, resourceId);
 
         if (!opts.OutputCacheEnabled)
         {

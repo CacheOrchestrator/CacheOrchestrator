@@ -2,6 +2,7 @@ using CacheOrchestrator.Configuration;
 using CacheOrchestrator.DataCache;
 using CacheOrchestrator.DependencyInjection;
 using CacheOrchestrator.Entity;
+using CacheOrchestrator.Identity;
 using CacheOrchestrator.IntegrationTests.Infrastructure;
 using CacheOrchestrator.Invalidation;
 using CacheOrchestrator.OutputCache;
@@ -43,7 +44,8 @@ public class OutputCacheHttpLifecycleTests
         Action<WebApplication> map,
         bool attachTestUserMiddleware = false,
         ICacheVaryContributor? varyContributor = null,
-        IConfigurationSource? overrides = null)
+        IConfigurationSource? overrides = null,
+        Action<IServiceCollection>? configureServices = null)
     {
         IConfigurationBuilder configuration = new ConfigurationBuilder().AddInMemoryCollection(configValues);
         if (overrides is not null)
@@ -60,6 +62,7 @@ public class OutputCacheHttpLifecycleTests
         builder.Services.AddCacheOrchestratorFusionCache(config);
         builder.Services.AddSingleton<HitCounter>();
         builder.Services.AddSingleton<FactoryCounter>();
+        configureServices?.Invoke(builder.Services);
         if (varyContributor is not null)
             builder.Services.AddSingleton(varyContributor);
 
@@ -170,6 +173,66 @@ public class OutputCacheHttpLifecycleTests
         res.Headers.TryGetValues("Cache-Control", out IEnumerable<string>? v)
             ? string.Join(",", v)
             : string.Empty;
+
+    [Theory]
+    [InlineData("GET", "Version", true)]
+    [InlineData("GET", "Resource", true)]
+    [InlineData("GET", "None", true)]
+    [InlineData("HEAD", "Version", true)]
+    [InlineData("HEAD", "Resource", true)]
+    [InlineData("GET", "Version", false)]
+    public async Task RevisionContract_DoesNotRevalidateChangedContentWithDomainETag(
+        string method, string mode, bool output)
+    {
+        string? revision = "v1";
+        int calls = 0;
+        var config = BaseConfig("catalog", d =>
+        {
+            d["Cache:Domains:catalog:OutputCache:ETagMode"] = mode;
+            d["Cache:Domains:catalog:OutputCache:Enabled"] = output.ToString();
+        });
+        var (client, app) = await StartAsync(config, a =>
+        {
+            a.MapGet("/control/{id}", () => "old").CacheOutputWithDomain("catalog", "id", "items");
+            a.MapMethods("/items/{id}", ["GET", "HEAD"], (HttpContext http) =>
+            {
+                calls++;
+                if (revision == "custom")
+                    http.Response.Headers.ETag = "\"app-tag\"";
+                return Results.Text(revision ?? "missing");
+            }).CacheOutputWithDomain("catalog", "id", "items")
+                .WithCacheIdentity(["GET", "HEAD"], "row");
+        }, configureServices: services => services.AddEntityRevisionContract("row",
+            (_, _) => ValueTask.FromResult<string?>(revision)));
+        await using var host = app;
+        using var httpClient = client;
+
+        async Task ReadAsync(string? current, string? validator = null)
+        {
+            revision = current;
+            var (response, _, body) = await SendAsync(client, new HttpMethod(method), "/items/1",
+                validator is null ? null : new() { ["If-None-Match"] = validator });
+            using (response)
+            {
+                response.StatusCode.Should().Be(System.Net.HttpStatusCode.OK);
+                ETag(response).Should().Be(current == "custom" ? "\"app-tag\"" : null);
+                if (method == "GET")
+                    body.Should().Be(current ?? "missing");
+            }
+        }
+
+        using var control = await client.GetAsync("/control/1", TestContext.Current.CancellationToken);
+        control.EnsureSuccessStatusCode();
+        if (mode != "None")
+            ETag(control).Should().NotBeNull();
+        await ReadAsync("v1");
+        await ReadAsync("v2");
+        await ReadAsync("v2", ETag(control) ?? "\"old\"");
+        if (method == "GET")
+            calls.Should().Be(output ? 2 : 3);
+        await ReadAsync(null);
+        await ReadAsync("custom");
+    }
 
     private sealed class ReservedNameContributor(string name) : ICacheVaryContributor
     {

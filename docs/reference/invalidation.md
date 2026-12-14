@@ -105,7 +105,7 @@ For frequently updated detail routes, register a named `AddEntityRevisionContrac
 
 - Use an authoritative revision that changes atomically with every relevant write, including deletion and recreation. All hosts need the same view. A stale replica, a local counter or a timestamp with insufficient precision can defeat this guarantee.
 - The resolver runs even on OC hits. Prefer a cheap row version. Return null or blank to bypass both server caches when no revision is available. Exceptions propagate. The contract is a singleton, so resolve request-scoped services from the current context.
-- The contract protects new server reads. An in-flight caller can still finish with the earlier value. For immediate revalidation at the origin set `ClientCache.Cacheability` to `NoStore`, disable Edge and set `OutputCache.ETagMode` to `None` or use a representation-specific validator.
+- The contract protects new server reads. An in-flight caller can still finish with the earlier value. Methods bound to a revision contract suppress automatic `Version` and `Resource` ETags even when Output Cache is off. The endpoint can set a representation-specific validator that changes with the revision. For immediate reads at the origin set `ClientCache.Cacheability` to `NoStore` and disable Edge.
 - When one method needs multiple identity inputs, use a single custom contract that combines them. The revision helper occupies the method's identity binding.
 
 ### Tag formats (`CacheTags`)
