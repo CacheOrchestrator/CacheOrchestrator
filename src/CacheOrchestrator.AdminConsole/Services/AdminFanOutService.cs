@@ -16,7 +16,6 @@ public sealed class AdminFanOutService
     private readonly AdminConsoleOptions _options;
     private readonly TimeProvider _time;
     private readonly InstanceReachabilityCache _reachability;
-    private long _lastVersionTicks;
 
     public AdminFanOutService(
         IAdminApiClient client,
@@ -285,7 +284,7 @@ public sealed class AdminFanOutService
         AdminVersionRequest body = new()
         {
             Version = !plan.Distribute && string.IsNullOrWhiteSpace(request.Version)
-                ? NextFanOutVersion()
+                ? $"rt-{Guid.NewGuid():N}"
                 : request.Version,
             Distribute = plan.Distribute
         };
@@ -397,20 +396,6 @@ public sealed class AdminFanOutService
                 LatencyMs = outcome.LatencyMs
             };
         }
-    }
-
-    private string NextFanOutVersion()
-    {
-        // The bus origin already generates a shared stamp. Direct fan-out needs one here.
-        long previous, next;
-        do
-        {
-            previous = Volatile.Read(ref _lastVersionTicks);
-            next = Math.Max(_time.GetUtcNow().UtcTicks, previous + 1);
-        }
-        while (Interlocked.CompareExchange(ref _lastVersionTicks, next, previous) != previous);
-
-        return $"rt-{next:x}";
     }
 
     private static string? InvalidationError(CacheInvalidationResult? result) => result switch

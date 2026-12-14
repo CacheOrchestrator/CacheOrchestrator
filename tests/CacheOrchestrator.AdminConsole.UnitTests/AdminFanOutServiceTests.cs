@@ -232,6 +232,7 @@ public class AdminFanOutServiceTests
     {
         var token = TestContext.Current.CancellationToken;
         Dictionary<string, WebApplication> hosts = [];
+        TestMutableTimeProvider clock = new(DateTimeOffset.Parse("2026-01-01T00:00:00Z"));
         int writes = 0;
         bool single = membership is "bad-gateway" or "unavailable" or "disabled-before-write";
         bool invalidReceipt = membership.Contains('-') && !single;
@@ -245,6 +246,7 @@ public class AdminFanOutServiceTests
                 ["Cache:InstanceId"] = id, ["Cache:Admin:Enabled"] = "true", ["Cache:Admin:ApiKey"] = "key",
                 ["Cache:Domains:catalog:Version"] = "v1", ["Cache:OutputCache:Provider"] = "InMemory"
             });
+            builder.Services.AddSingleton<TimeProvider>(clock);
             builder.Services.AddCacheOrchestratorAspNetCore(builder.Configuration);
             var members = Substitute.For<IClusterMembership>();
             members.Kind.Returns(membership == "discovery" ? "ServiceDiscovery" : "Static");
@@ -312,7 +314,10 @@ public class AdminFanOutServiceTests
         factory.CreateClient(Arg.Any<string>()).Returns(http);
         var client = new AdminApiClient(factory, Microsoft.Extensions.Options.Options.Create(
             new AdminConsoleOptions { ApiKey = "key" }));
-        var sut = CreateSut(client, hosts.Take(single ? 1 : 2).Select(h => new AdminInstanceOptions { Id = h.Key, Url = h.Value.Urls.Single() }).ToArray());
+        async Task<string> Bump(WebApplication host) => (await host.Services
+            .GetRequiredService<ICacheOrchestratorManagement>().SetVersionAsync("catalog", new(), token)).Effective.Version;
+        string? previous = membership == "full" ? await Bump(a) : null;
+        var sut = CreateSut(client, clock, 15, hosts.Take(single ? 1 : 2).Select(h => new AdminInstanceOptions { Id = h.Key, Url = h.Value.Urls.Single() }).ToArray());
         var result = membership == "empty-settings"
             ? await sut.PatchSettingsAsync("catalog", new()
             {
@@ -342,6 +347,11 @@ public class AdminFanOutServiceTests
         Assert.Equal(version, await Version(b));
         Assert.False(result.Distribute);
         Assert.Equal(2, writes);
+        if (previous is not null)
+        {
+            string next = await Bump(b);
+            Assert.Equal(3, new[] { previous, version, next }.Distinct().Count());
+        }
     }
 
     [Theory]
@@ -494,11 +504,14 @@ public class AdminFanOutServiceTests
         await sut.SetVersionAsync("catalog", new(), TestContext.Current.CancellationToken);
         await sut.SetVersionAsync("catalog", new() { Version = "  " }, TestContext.Current.CancellationToken);
 
-        string first = $"rt-{time.GetUtcNow().UtcTicks:x}";
+        string first = client.Versions[0]!;
         client.Versions.Should().HaveCount(4);
         client.Versions.Take(2).Should().Equal(first, first);
         client.Versions[2].Should().StartWith("rt-").And.NotBe(first);
         client.Versions[3].Should().Be(client.Versions[2]);
+        var restarted = CreateSut(client, time, 15, new AdminInstanceOptions { Id = "a", Url = "http://a" });
+        await restarted.SetVersionAsync("catalog", new(), TestContext.Current.CancellationToken);
+        client.Versions.Distinct().Should().HaveCount(3);
     }
 
     [Fact]

@@ -229,7 +229,7 @@ The four accepted invalidation shapes are:
 
 `entityId` is a string in this HTTP DTO, so numeric IDs are quoted on the wire. In C# application code, use the generic invalidation overload and pass `42` directly.
 
-Set a specific runtime Version, or omit `version` to generate a unique `rt-{utcTicksHex}` value:
+Set a specific runtime Version, or omit `version` to generate a fresh `rt-` token with a random GUID suffix, independent of host clocks and restarts:
 
 ```json
 { "version": "release-2030-08-15", "distribute": true }

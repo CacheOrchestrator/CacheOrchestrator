@@ -26,7 +26,6 @@ internal sealed class CacheOrchestratorManagement : ICacheOrchestratorManagement
 #else
     private readonly object _versionGate = new();
 #endif
-    private long _lastVersionTicks;
     private readonly ICacheOrchestratorHealthProbe[] _probes;
     private readonly ICacheOrchestratorInvalidator _invalidator;
     private readonly IClusterCommandBus _bus;
@@ -374,18 +373,7 @@ internal sealed class CacheOrchestratorManagement : ICacheOrchestratorManagement
         // Capture the result of this operation before another writer can replace its stamp.
         lock (_versionGate)
         {
-            if (string.IsNullOrWhiteSpace(requested))
-            {
-                _lastVersionTicks = Math.Max(_time.GetUtcNow().UtcTicks, _lastVersionTicks + 1);
-                version = "rt-" + _lastVersionTicks.ToString("x");
-                if (_overrides.Get(normalizedDomain)?.Version == version)
-                    version = "rt-" + (++_lastVersionTicks).ToString("x");
-            }
-            else
-            {
-                version = requested.Trim();
-            }
-
+            version = string.IsNullOrWhiteSpace(requested) ? $"rt-{Guid.NewGuid():N}" : requested.Trim();
             _overrides.SetVersion(normalizedDomain, version);
             effective = _domainConfig.GetDomainConfig(normalizedDomain);
         }
