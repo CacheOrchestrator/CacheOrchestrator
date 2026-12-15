@@ -4,6 +4,8 @@
 
 Use packages from the same CacheOrchestrator release when combining them in a host. Place imports at the top of each file. The web excerpts assume the standard ASP.NET Core implicit usings and the [getting started pipeline](../guide/getting-started.md). Supply your own product types and loaders. The SQL Server excerpts also require `Microsoft.EntityFrameworkCore.SqlServer` matching your EF Core version. The examples show the packages, registration, and configuration for each stack.
 
+The local web examples enable `Cache:EmitDiagnosticsHeaders` to show [cache outcomes](../reference/observability.md#controlling-emission). For development-only diagnostics, move that setting to `appsettings.Development.json`. The library leaves it off by default. Data-only endpoints without a domain response policy and HTTP-free workers do not emit response diagnostics.
+
 Without `.CacheOutputWithDomain` / `[CacheDomain]`, the base Output Cache policy is `NoCache` — there is no Output Cache entry. EF mapping and SaveChanges rules: [EF Core invalidation](../reference/ef-core-invalidation.md).
 
 Decision tables: [packages](../guide/packages.md) · [topologies](../guide/topologies.md).
@@ -48,6 +50,7 @@ builder.Services.AddCacheOrchestrator(builder.Configuration);
 ```json
 {
   "Cache": {
+    "EmitDiagnosticsHeaders": true,
     "OutputCache": { "Provider": "InMemory" },
     "DataCacheInstances": { "default": { "Provider": "InMemory" } },
     "Domains": {
@@ -143,6 +146,7 @@ builder.Services.AddCacheOrchestratorAspNetCore(builder.Configuration);
 ```json
 {
   "Cache": {
+    "EmitDiagnosticsHeaders": true,
     "OutputCache": { "Provider": "InMemory" },
     "Domains": {
       "catalog": {
@@ -247,6 +251,7 @@ builder.Services.AddCacheOrchestrator(builder.Configuration, options => options.
 ```json
 {
   "Cache": {
+    "EmitDiagnosticsHeaders": true,
     "OutputCache": { "Provider": "InMemory" },
     "DataCacheInstances": { "default": { "Provider": "Redis" } },
     "Redis": { "Configuration": "localhost:6379" },
@@ -308,6 +313,7 @@ builder.Services.AddCacheOrchestratorHybridCache();
 ```json
 {
   "Cache": {
+    "EmitDiagnosticsHeaders": true,
     "OutputCache": { "Provider": "InMemory" },
     "DataCacheInstances": { "default": { "Provider": "InMemory" } },
     "Domains": {
@@ -383,6 +389,7 @@ builder.Services.AddScoped<CatalogService>();
 ```json
 {
   "Cache": {
+    "EmitDiagnosticsHeaders": true,
     "OutputCache": { "Provider": "InMemory" },
     "DataCacheInstances": { "default": { "Provider": "InMemory" } },
     "Domains": {
@@ -486,6 +493,7 @@ builder.Services.AddDbContextFactory<AppDbContext>((services, options) =>
 ```json
 {
   "Cache": {
+    "EmitDiagnosticsHeaders": true,
     "OutputCache": { "Provider": "InMemory" },
     "DataCacheInstances": { "default": { "Provider": "InMemory" } },
     "Domains": {
@@ -624,6 +632,7 @@ builder.Services.AddScoped<CatalogService>();
 ```json
 {
   "Cache": {
+    "EmitDiagnosticsHeaders": true,
     "OutputCache": { "Provider": "InMemory" },
     "DataCacheInstances": { "default": { "Provider": "InMemory" } },
     "Domains": {

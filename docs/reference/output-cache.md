@@ -239,7 +239,7 @@ See [vary.md](vary.md), [configuration.md](configuration.md), and [domain-profil
 On response start the policy sets:
 
 - **Cache-Control** — from `ClientCacheHeaderGenerator`, including the [Client Cache Schedule](../guide/client-cache-schedule.md) ramp when `ScheduledUpdateUtc` is set.
-- **X-CacheOrchestrator** — domain, client, output (and data / ms when Output Cache missed). Written when `Cache:EmitDiagnosticsHeaders` is `true` (the default). See [observability.md](observability.md).
+- **X-CacheOrchestrator** — domain, client, output (and data / ms when Output Cache missed). Written only when `Cache:EmitDiagnosticsHeaders` is explicitly enabled. See [observability.md](observability.md).
 
 ## Related
 

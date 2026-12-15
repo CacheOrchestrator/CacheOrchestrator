@@ -1,5 +1,6 @@
 {
   "Cache": {
+    "EmitDiagnosticsHeaders": true,
     "OutputCache": { "Provider": "InMemory" },
     "DataCacheInstances": {
       "default": { "Provider": "Redis" }

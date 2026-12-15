@@ -1,3 +1,4 @@
+using CacheOrchestrator.Admin;
 using CacheOrchestrator.Configuration;
 using CacheOrchestrator.DependencyInjection;
 using CacheOrchestrator.IntegrationTests.Infrastructure;
@@ -10,6 +11,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using System.Net.Http.Json;
 
 namespace CacheOrchestrator.IntegrationTests.Behavior;
 
@@ -18,6 +20,61 @@ namespace CacheOrchestrator.IntegrationTests.Behavior;
 /// </summary>
 public class ConfigReloadAndValidationTests
 {
+    [Fact]
+    public async Task DiagnosticsReload_UpdatesWarmOutputHitsAndAdminHealth()
+    {
+        var source = new ReloadableMemoryConfigurationSource(new Dictionary<string, string?>
+        {
+            ["Cache:Admin:Enabled"] = "true",
+            ["Cache:Admin:ApiKey"] = "test-key",
+            ["Cache:OutputCache:Provider"] = "InMemory",
+            ["Cache:DataCacheInstances:default:Provider"] = "InMemory",
+            ["Cache:Domains:catalog:Version"] = "v1",
+            ["Cache:Domains:catalog:OutputCache:TtlSeconds"] = "120",
+            ["Cache:Domains:catalog:ClientCache:Cacheability"] = "Public",
+            ["Cache:Domains:catalog:ClientCache:TtlSeconds"] = "60"
+        });
+        var config = new ConfigurationBuilder().Add(source).Build();
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Logging.ClearProviders();
+        builder.Services.AddCacheOrchestrator(config);
+        await using var app = builder.Build();
+        app.UseCacheOrchestrator();
+        app.MapCacheOrchestratorAdmin();
+        int calls = 0;
+        app.MapGet("/item", () => Results.Text((++calls).ToString())).CacheOutputWithDomain("catalog");
+        var token = TestContext.Current.CancellationToken;
+        await app.StartAsync(token);
+        using var client = app.GetTestClient();
+
+        async Task CheckAsync(string path, bool enabled, bool hit)
+        {
+            using var response = await client.GetAsync(path, token);
+            response.EnsureSuccessStatusCode();
+            Assert.Equal(enabled, response.Headers.Contains("X-CacheOrchestrator"));
+            if (enabled)
+                Assert.Contains(hit ? "oc=hit" : "oc=miss", response.Headers.GetValues("X-CacheOrchestrator").Single());
+            Assert.True(response.Headers.CacheControl!.Public);
+            Assert.Equal(TimeSpan.FromSeconds(60), response.Headers.CacheControl.MaxAge);
+            using var probe = new HttpRequestMessage(HttpMethod.Get, "/cache-admin/local/health");
+            probe.Headers.Add("X-CacheOrchestrator-Admin-Key", "test-key");
+            using var result = await client.SendAsync(probe, token);
+            result.EnsureSuccessStatusCode();
+            var health = await result.Content.ReadFromJsonAsync<AdminHealthDto>(token);
+            Assert.True(health!.Healthy);
+            Assert.Equal(enabled, health.EmitDiagnosticsHeaders);
+        }
+
+        await CheckAsync("/item?id=1", false, false);
+        source.Provider!.SetAndReload("Cache:EmitDiagnosticsHeaders", "true");
+        await CheckAsync("/item?id=1", true, true);
+        await CheckAsync("/item?id=2", true, false);
+        source.Provider.SetAndReload("Cache:EmitDiagnosticsHeaders", "false");
+        await CheckAsync("/item?id=2", false, true);
+        Assert.Equal(2, calls);
+    }
+
     [Fact]
     public async Task ClientTtl_Reload_OnRunningHost_UpdatesCacheControl()
     {

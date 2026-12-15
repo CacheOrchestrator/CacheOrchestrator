@@ -4,7 +4,7 @@ import { readFileSync } from "node:fs";
 import test from "node:test";
 import vm from "node:vm";
 
-async function setup(metricsPanel) {
+async function setup(metricsPanel, instanceDetail = false) {
   const root = {};
   const writes = [];
   let rejectWrite;
@@ -44,7 +44,12 @@ async function setup(metricsPanel) {
     parseCsvParam() {}, readMultiSelect() {}, METRIC_TITLES: {}, num: String, pct: String,
     currentNavigation: () => () => true, navigate() {}, setBreadcrumb() {}, setNavActive() {},
     chartWindow: () => ({ range: "1h" }), getMetricsQueryArgs: () => ({}), getPromRange() {}, setFromSelectValue() {},
-    renderMetrics() {}, renderSettingsPage() {}
+    renderMetrics() {}, renderSettingsPage() {},
+    formatLatencyMs: String, formatUptime: String, noDataHtml: () => "", pipelinePanelHtml: () => "",
+    tipAttr: () => "", severityStack: () => "", DOMAIN_SORT_OPTS: [], EP_SORT_OPTS: [], INST_SORT_OPTS: [],
+    filterInstancesBySearch() {}, inlineSortSelectHtml() {}, sortDomains() {}, sortEndpoints() {}, sortInstances() {},
+    sortSelectHtml() {}, bindEntityTableClicks() {}, connectivityBanner() {}, domainTableHtml() {},
+    endpointTableHtml() {}, instanceTableHtml() {}, formatMetricsProvider() {}, mountDetailMetrics() {}
   };
   const fake = new vm.SyntheticModule(Object.keys(mocks), function () {
     for (const [key, value] of Object.entries(mocks)) this.setExport(key, value);
@@ -58,12 +63,13 @@ async function setup(metricsPanel) {
     }
     return modules.get(name);
   }
-  if (metricsPanel) {
-    const file = new URL("../../src/CacheOrchestrator.AdminConsole/wwwroot/js/views-metrics.js", import.meta.url);
-    const metrics = new vm.SourceTextModule(readFileSync(file, "utf8"), { context });
-    await metrics.link(() => fake);
-    await metrics.evaluate();
-    return metrics.namespace;
+  if (metricsPanel || instanceDetail) {
+    const moduleName = instanceDetail ? "views-instances.js" : "views-metrics.js";
+    const file = new URL("../../src/CacheOrchestrator.AdminConsole/wwwroot/js/" + moduleName, import.meta.url);
+    const view = new vm.SourceTextModule(readFileSync(file, "utf8"), { context });
+    await view.link(name => instanceDetail && name === "./views-shared.js" ? load(name) : fake);
+    await view.evaluate();
+    return view.namespace;
   }
   const views = load("./views.js");
   await views.link(name => name === "./views-shared.js" ? fake : load(name));
@@ -157,6 +163,21 @@ test("a late failed operation and an old form cannot affect a new target", async
   await pendingWrite;
   assert.deepEqual(ui.writes, [{ scope: "domain", domain: "catalog" }]);
   assert.equal(ui.elements["#opModeUsed"].textContent, "edited");
+});
+
+test("instance diagnostics distinguish disabled, enabled and unreported settings without metrics", async () => {
+  const view = await setup(null, true);
+  for (const [inst, expected] of [
+    [{ emitDiagnosticsHeaders: false }, "Not emitted"],
+    [{ emitDiagnosticsHeaders: true }, "Enabled"],
+    [{}, "Unknown"],
+    [{ emitDiagnosticsHeaders: null }, "Unknown"],
+  ]) {
+    const html = view.instanceDetailHeadHtml("a", inst, {}, "Healthy", "");
+    assert.match(html, /X-CacheOrchestrator/);
+    assert.ok(html.includes(">" + expected + "</div>"));
+    assert.match(html, />Healthy<\/div>/);
+  }
 });
 
 test("instance pipeline weights requests independently of reads and factory runs", async () => {

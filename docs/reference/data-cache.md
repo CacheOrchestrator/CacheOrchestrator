@@ -219,6 +219,8 @@ Keys must be deterministic, must not contain secrets (they land in Redis and in 
 
 ## Results (`X-CacheOrchestrator` `dc=` and `DataCacheResult`)
 
+Enable [diagnostic headers](observability.md#controlling-emission) to see `dc=` on eligible responses. The Data Cache and its metrics work with the default setting of `false`.
+
 | Result | Meaning |
 |--------|---------|
 | `Hit` | Served from cache |

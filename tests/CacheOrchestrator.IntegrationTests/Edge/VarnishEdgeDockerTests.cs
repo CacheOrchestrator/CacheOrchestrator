@@ -34,6 +34,7 @@ public sealed class VarnishEdgeDockerTests(VarnishFixture varnish)
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Cache:Namespace"] = "varnish-ccs",
+            ["Cache:EmitDiagnosticsHeaders"] = "true",
             ["Cache:OutputCache:Provider"] = "InMemory",
             ["Cache:DataCacheInstances:default:Provider"] = "InMemory",
             ["Cache:EdgeQueue:FlushIntervalSeconds"] = "0",

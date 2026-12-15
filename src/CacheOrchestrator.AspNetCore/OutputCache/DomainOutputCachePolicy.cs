@@ -32,7 +32,7 @@ namespace CacheOrchestrator.OutputCache;
 /// <remarks>
 /// Instances are created as endpoint metadata (not via DI). The logger and options are resolved from
 /// <see cref="HttpContext.RequestServices"/> at request time.
-/// Diagnostic headers honour <c>Cache:EmitDiagnosticsHeaders</c> (default on).
+/// Diagnostic headers honour <c>Cache:EmitDiagnosticsHeaders</c> (default off).
 /// </remarks>
 public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadata
 {
@@ -762,6 +762,10 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
             headers["X-CacheOrchestrator"] = CacheOrchestratorHeaderFormatter.Format(
                 "_", ClientCacheClass.NoStore, OutputCacheResult.Bypass, data: null, ms: null, version: "-");
         }
+        else
+        {
+            headers.Remove("X-CacheOrchestrator");
+        }
     }
 
     internal static bool HasResponsePolicy(HttpContext http) => http.Items.ContainsKey(OutputOptionsKey);
@@ -943,6 +947,11 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
                 version: config.Version,
                 phase: phase);
         }
+        else
+        {
+            // Output Cache can replay a response captured while diagnostics were enabled.
+            response.Headers.Remove("X-CacheOrchestrator");
+        }
 
         // A shared edge key cannot be assumed to include a template selector.
         bool selectedByHeader = httpContext.GetEndpoint()?.Metadata.GetMetadata<DomainTemplateCompiler.HeaderSelection>() is not null;
@@ -996,13 +1005,13 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
 
     /// <summary>
     /// Reads <c>Cache:EmitDiagnosticsHeaders</c> from ASP.NET Core options when available.
-    /// Defaults to <see langword="true"/> if options are not registered (unit tests / edge hosts).
+    /// Diagnostics require an explicit opt-in, including when options are unavailable.
     /// </summary>
     private static bool ShouldEmitDiagnosticsHeaders(HttpContext httpContext)
     {
         IOptionsMonitor<CacheOrchestratorHttpOptions>? monitor =
             httpContext.RequestServices.GetService<IOptionsMonitor<CacheOrchestratorHttpOptions>>();
-        return monitor?.CurrentValue.EmitDiagnosticsHeaders ?? true;
+        return monitor?.CurrentValue.EmitDiagnosticsHeaders == true;
     }
 
 }

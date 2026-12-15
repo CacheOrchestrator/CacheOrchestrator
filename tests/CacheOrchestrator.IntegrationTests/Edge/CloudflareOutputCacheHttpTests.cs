@@ -39,6 +39,7 @@ public class CloudflareOutputCacheHttpTests
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Cache:Namespace"] = "edge-schedule",
+            ["Cache:EmitDiagnosticsHeaders"] = "true",
             ["Cache:OutputCache:Provider"] = "InMemory",
             ["Cache:DataCacheInstances:default:Provider"] = "InMemory",
             ["Cache:EdgeInstances:edge:Provider"] = "Cloudflare",
@@ -160,6 +161,7 @@ public class CloudflareOutputCacheHttpTests
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Cache:Namespace"] = "edge-test",
+            ["Cache:EmitDiagnosticsHeaders"] = "true",
             ["Cache:OutputCache:Provider"] = "InMemory",
             ["Cache:DataCacheInstances:default:Provider"] = "InMemory",
             ["Cache:EdgeInstances:edge:Provider"] = "Cloudflare",
@@ -464,6 +466,7 @@ public class CloudflareOutputCacheHttpTests
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
             ["Cache:Namespace"] = "edge-test",
+            ["Cache:EmitDiagnosticsHeaders"] = "true",
             ["Cache:Domains:catalog:RequireAllAuthClaims"] = strict.ToString(),
             ["Cache:Domains:catalog:AuthBypassMode"] = "Never",
             ["Cache:Domains:catalog:VaryByAuthClaims:0"] = "sub",
@@ -1079,7 +1082,7 @@ public class CloudflareOutputCacheHttpTests
     [InlineData("unknown", true)]
     public async Task TemplateUnresolved_EnforcesFinalPolicy(string domain, bool late)
     {
-        await using var app = BuildCatalogApp(configure: c => c["Cache:EmitDiagnosticsHeaders"] = "true");
+        await using var app = BuildCatalogApp();
         int calls = 0;
         app.MapGet("/site", (HttpContext http) =>
         {

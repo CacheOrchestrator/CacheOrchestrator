@@ -33,6 +33,7 @@ For “which package do I need?”, start with [packages](../guide/packages.md),
 {
   "Cache": {
     "Namespace": "app-cache",
+    "EmitDiagnosticsHeaders": false,
     "InstanceId": "",
     "Distributed": { },
     "OutputCache": { "Provider": "InMemory" },
@@ -62,7 +63,7 @@ For “which package do I need?”, start with [packages](../guide/packages.md),
 |----------|-------|------|---------|-------------|
 | `Namespace` | `CacheOrchestrator.Core` + consuming adapters | string | `app-cache` | Global key prefix; isolates multi-app shared stores **and** cluster command isolation |
 | `InstanceId` | `CacheOrchestrator.Core` | string | machine name | Stable process id (management, cluster anti-echo, diagnostics) |
-| `EmitDiagnosticsHeaders` | `CacheOrchestrator.AspNetCore` | bool | `true` | When `true`, emit client-visible diagnostic headers (`X-CacheOrchestrator`). Set `false` in production if you do not want hit/miss/domain details exposed to clients. Does **not** affect metrics, tracing, or logs. |
+| `EmitDiagnosticsHeaders` | `CacheOrchestrator.AspNetCore` | bool | `false` | Enable the client-visible [`X-CacheOrchestrator` header](observability.md#controlling-emission) on domain responses. Metrics, tracing and logs are independent. |
 | `Metrics` | `CacheOrchestrator.AspNetCore` | object | see below | HTTP meter label options (OpenTelemetry / Prometheus) |
 | `Distributed` | `CacheOrchestrator.Core` / Data Cache provider | object | soft 1s / hard 2s / circuit 5s | L2 resilience for **non-InMemory** Data Cache providers (Fusion Redis, …) |
 | `OutputCache` | `CacheOrchestrator.AspNetCore` | object | Provider `InMemory` | Output Cache provider + optional namespace |

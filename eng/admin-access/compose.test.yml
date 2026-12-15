@@ -16,6 +16,7 @@ services:
     working_dir: /app
     environment:
       Cache__Admin__Enabled: "true"
+      Cache__EmitDiagnosticsHeaders: "false"
       Cache__Admin__ApiKey: ${SMOKE_API_KEY:?}
     command: ["dotnet", "CacheOrchestrator.Minimal.dll"]
     volumes:

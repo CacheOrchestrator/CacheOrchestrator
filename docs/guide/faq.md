@@ -39,7 +39,7 @@ See [Output Cache](../reference/output-cache.md#base-policy-and-endpoints-withou
 3. endpoint metadata from `.CacheOutputWithDomain(...)` or `[CacheDomain]`;
 4. otherwise, it runs the factory uncached.
 
-The unresolved path produces a Warning, `result=unresolved` metrics, and typically `dc=unresolved` in `X-CacheOrchestrator`.
+The unresolved path produces a Warning, `result=unresolved` metrics, and, when diagnostics are enabled, `dc=unresolved` in `X-CacheOrchestrator`.
 
 For the normal HTTP path, put the domain on the endpoint. For a route that uses only Data Cache, pass the domain explicitly or call `EnsureDomainOptions`.
 
@@ -70,13 +70,13 @@ First identify the layer:
 - a conditional request may receive `304 Not Modified` from a generation-bound ETag;
 - the write may have invalidated before the database transaction committed, allowing old data to refill the cache.
 
-Reproduce with Client Cache disabled, inspect `X-CacheOrchestrator`, and verify the topology and invalidation result. See [Operations](operations.md#use-a-short-incident-checklist) and [Invalidation](../reference/invalidation.md).
+Reproduce with Client Cache disabled, inspect `X-CacheOrchestrator` if enabled, and verify the topology and invalidation result. See [Operations](operations.md#use-a-short-incident-checklist) and [Invalidation](../reference/invalidation.md).
 
 ### Should I expose `X-CacheOrchestrator` in production?
 
-It is useful in development and staging, but it exposes domain names, hit/miss state, schedule phase, and timing to clients.
+The header is off by default. The samples and labs enable it for testing. It exposes domain names, hit/miss state, schedule phase, and timing to clients.
 
-Set `Cache:EmitDiagnosticsHeaders` to `false` for public production endpoints when that information should remain internal. Metrics, traces, logs, `Cache-Control`, and ETags continue to work.
+Set `Cache:EmitDiagnosticsHeaders` to `true` only in environments where clients should see these details. Metrics, traces, logs, `Cache-Control`, and ETags continue to work.
 
 See [Operations](operations.md#read-one-request-with-x-cacheorchestrator) and [Observability](../reference/observability.md).
 

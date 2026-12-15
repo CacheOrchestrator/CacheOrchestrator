@@ -191,7 +191,7 @@ Base path = `RoutePrefix` (default `/cache-admin/local`).
 
 | Method | Path | Purpose |
 |--------|------|---------|
-| GET | `/health` | `Healthy` (probes + counters), `InstanceId`, `StartedAtUtc`, `UptimeSeconds`, `Requests` |
+| GET | `/health` | `Healthy` (probes + counters), `InstanceId`, `StartedAtUtc`, `UptimeSeconds`, `Requests`, `EmitDiagnosticsHeaders` |
 | GET | `/cluster/info` | Bus/membership snapshot (mapped even **without** the Bus package) |
 | GET | `/stats` | Process-lifetime raw counters — diagnostics / external tools only; the Admin Console App does **not** use this for the traffic UI |
 | GET | `/endpoints` | Discovered + counted routes |
@@ -338,7 +338,9 @@ If Output Cache absorbs almost all traffic, Data Cache hit **share** is still tr
 | HTTP OK + `Healthy == false` | **Degraded** |
 | Timeout / connection error / 401 | **Down** |
 
-`Requests` / uptime on the instance row come from health when the probe succeeds.
+Select an instance under **Instances** to see its **X-CacheOrchestrator** setting. The origin Admin API reports `emitDiagnosticsHeaders` in its health response. The Console shows **Enabled** for true, **Not emitted** for false and **Unknown** if the instance is unreachable or an older host omits the field. This describes the current origin policy. An upstream cache can still serve an earlier response.
+
+The header setting has no effect on health or traffic statistics. Uptime comes from the health probe. Console traffic counts come from the selected Prometheus window.
 
 `Healthy` is **not** “the HTTP endpoint answered”. It is `true` only when live counters can be read **and** every registered `ICacheOrchestratorHealthProbe` succeeds (InMemory with no probes stays `true`). A failed Redis (or other backend) probe returns HTTP 200 with `Healthy: false` so the Admin Console App can show **Degraded**.
 

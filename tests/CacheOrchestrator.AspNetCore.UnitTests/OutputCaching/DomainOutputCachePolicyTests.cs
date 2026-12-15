@@ -60,6 +60,18 @@ public class DomainOutputCachePolicyTests
     // =========================
 
     [Fact]
+    public async Task UnresolvedDomain_WithoutDiagnosticsOptions_RemovesPreviousHeader()
+    {
+        var policy = new DomainOutputCachePolicy(_ => string.Empty);
+        var (context, http) = CreateContext();
+        http.RequestServices = new ServiceCollection().BuildServiceProvider();
+        http.Response.Headers["X-CacheOrchestrator"] = "previous response";
+        await policy.CacheRequestAsync(context, CancellationToken.None);
+        Assert.False(http.Response.Headers.ContainsKey("X-CacheOrchestrator"));
+        Assert.Equal("no-store", http.Response.Headers.CacheControl.ToString());
+    }
+
+    [Fact]
     public async Task CacheRequestAsync_WhenDomainIsEmpty_DoesNotEnableCaching()
     {
         var policy = new DomainOutputCachePolicy(_ => string.Empty);
@@ -746,6 +758,7 @@ public class DomainOutputCachePolicyTests
             httpOptions: new CacheOrchestratorHttpOptions { EmitDiagnosticsHeaders = false });
 
         await policy.CacheRequestAsync(context, CancellationToken.None);
+        http.Response.Headers["X-CacheOrchestrator"] = "previous response";
         await FlushHeadersAsync(http);
 
         http.Response.Headers.ContainsKey("X-CacheOrchestrator").Should().BeFalse();
@@ -817,7 +830,7 @@ public class DomainOutputCachePolicyTests
         }
         IOptionsMonitor<CacheOrchestratorHttpOptions> monitor =
             new FixedOptionsMonitor<CacheOrchestratorHttpOptions>(
-                httpOptions ?? new CacheOrchestratorHttpOptions());
+                httpOptions ?? new CacheOrchestratorHttpOptions { EmitDiagnosticsHeaders = true });
         services.AddSingleton(monitor);
 
         http.RequestServices = services.BuildServiceProvider();

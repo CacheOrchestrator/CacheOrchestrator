@@ -59,6 +59,8 @@ Each playground tab keeps its own response history and request count. Switching 
 
 The Playground sends a unique demo request ID with each request. The app echoes it on every real network response, including an Output Cache hit. If the returned ID is older, the response came from browser cache; the UI reports that the server was not contacted instead of repeating the cached response's old `X-CacheOrchestrator` value.
 
+The Playground sets `Cache:EmitDiagnosticsHeaders` to `true` in `appsettings.json`. The library default is `false`. If a network response has no diagnostic header, the Playground shows **Not emitted** and omits the origin badges. Browser cache hits keep their separate label. The [labs](labs/README.md) enable diagnostics in their Production overrides too.
+
 Response badges summarize `X-CacheOrchestrator` fields (`oc=`, `dc=`, and `fa=`):
 
 - **BROWSER-CACHE** — client cache served the response (only when **Disable browser HTTP cache** is off)

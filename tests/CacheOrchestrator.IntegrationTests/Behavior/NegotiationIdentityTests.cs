@@ -125,7 +125,11 @@ public class NegotiationIdentityTests
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
         builder.Logging.ClearProviders();
-        Dictionary<string, string?> config = new() { ["Cache:Domains:negotiation:Version"] = "1" };
+        Dictionary<string, string?> config = new()
+        {
+            ["Cache:EmitDiagnosticsHeaders"] = "true",
+            ["Cache:Domains:negotiation:Version"] = "1"
+        };
         if (normalize)
         {
             config["Cache:Domains:negotiation:AcceptNormalizationList:0"] = "application/json";

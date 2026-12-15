@@ -57,8 +57,13 @@ public static class AdminApi
 
         group.MapGet("/health", async (
             ICacheOrchestratorManagement management,
+            IOptionsMonitor<CacheOrchestratorHttpOptions> options,
             CancellationToken cancellationToken) =>
-            Results.Ok(await management.GetHealthAsync(cancellationToken).ConfigureAwait(false)));
+        {
+            AdminHealthDto health = await management.GetHealthAsync(cancellationToken).ConfigureAwait(false);
+            health.EmitDiagnosticsHeaders = options.CurrentValue.EmitDiagnosticsHeaders;
+            return Results.Ok(health);
+        });
 
         // Always available when Admin API is on (even without CacheOrchestrator.HttpBus).
         // Prevents SPA MapFallbackToFile HTML from being mistaken for JSON on probe misses.

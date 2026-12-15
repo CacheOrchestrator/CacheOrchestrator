@@ -34,6 +34,9 @@ public sealed class InstanceStatusDto
     /// <summary>Instance id reported by the Local API, if reachable.</summary>
     public string? ReportedInstanceId { get; init; }
 
+    /// <summary>HTTP diagnostics setting reported by the origin, when available.</summary>
+    public bool? EmitDiagnosticsHeaders { get; init; }
+
     /// <summary>Error message when status is not Healthy.</summary>
     public string? Error { get; init; }
 

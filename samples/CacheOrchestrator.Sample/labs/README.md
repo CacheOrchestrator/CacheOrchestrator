@@ -36,6 +36,8 @@ For a single process on your machine without Docker, use the [Playground sample]
 
 ## Experiment (this is the point)
 
+All six labs enable `Cache:EmitDiagnosticsHeaders` in the mounted `playground.Production.json` so diagnostic headers are visible even with an existing shared settings volume. This override takes precedence over edits in the Playground settings editor. In a deployed application the library default is `false`. In stage 06, a Varnish hit can replay the header from the original response. Check `Cache-Status` for the current Edge outcome.
+
 Each lab gives you a **running playground** (and Admin Console + Prometheus). Treat it as a sandpit:
 
 1. Open the **Playground** UI: follow the **Getting started** tab, then try the focused **Vary** and **POST identity** playgrounds.
@@ -66,6 +68,7 @@ If behaviour looks surprising, see **[Troubleshooting](#troubleshooting)** (brow
 ```json
 {
   "Cache": {
+    "EmitDiagnosticsHeaders": true,
     "OutputCache": { "Provider": "InMemory" },
     "DataCacheInstances": {
       "default": { "Provider": "InMemory" }
@@ -131,6 +134,7 @@ docker compose -f samples/CacheOrchestrator.Sample/labs/compose/01-observability
 ```json
 {
   "Cache": {
+    "EmitDiagnosticsHeaders": true,
     "OutputCache": { "Provider": "InMemory" },
     "DataCacheInstances": {
       "default": { "Provider": "Redis" }
@@ -200,6 +204,7 @@ docker compose -f samples/CacheOrchestrator.Sample/labs/compose/02-redis.yml dow
 ```json
 {
   "Cache": {
+    "EmitDiagnosticsHeaders": true,
     "OutputCache": { "Provider": "InMemory" },
     "DataCacheInstances": {
       "default": { "Provider": "Redis" }
@@ -280,6 +285,7 @@ docker compose -f samples/CacheOrchestrator.Sample/labs/compose/03-multi.yml dow
 ```json
 {
   "Cache": {
+    "EmitDiagnosticsHeaders": true,
     "OutputCache": { "Provider": "InMemory" },
     "DataCacheInstances": {
       "default": { "Provider": "Redis" }
@@ -358,6 +364,7 @@ docker compose -f samples/CacheOrchestrator.Sample/labs/compose/04-bus.yml down 
 ```json
 {
   "Cache": {
+    "EmitDiagnosticsHeaders": true,
     "OutputCache": {
       "Provider": "Redis",
       "Redis": { "Configuration": "redis-oc:6379" }
@@ -457,6 +464,7 @@ docker compose -f samples/CacheOrchestrator.Sample/labs/compose/05-dual-redis-bu
 ```json
 {
   "Cache": {
+    "EmitDiagnosticsHeaders": true,
     "EdgeInstances": {
       "varnish": {
         "Provider": "Varnish",

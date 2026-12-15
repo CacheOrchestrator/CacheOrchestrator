@@ -47,6 +47,7 @@ Replace `appsettings.json` with:
   },
   "AllowedHosts": "*",
   "Cache": {
+    "EmitDiagnosticsHeaders": true,
     "Namespace": "cache-demo",
     "OutputCache": { "Provider": "InMemory" },
     "DataCacheInstances": {
@@ -68,6 +69,8 @@ Replace `appsettings.json` with:
   }
 }
 ```
+
+The tutorial sets `Cache:EmitDiagnosticsHeaders` to `true` so you can see cache hits in the response. The library default is `false`. For a real application, keep the opt-in in `appsettings.Development.json` if you only need it locally.
 
 A **domain** is a named set of cache rules. It does not own a cache store. Here, both domains use the same in-memory Output Cache provider, while `catalog` also configures the default in-memory Data Cache instance.
 

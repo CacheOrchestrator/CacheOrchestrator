@@ -48,6 +48,7 @@ The schedule belongs under the domain's `ClientCache` section:
 ```json
 {
   "Cache": {
+    "EmitDiagnosticsHeaders": true,
     "Domains": {
       "maps-satellite": {
         "Version": "2030-11",
@@ -160,7 +161,7 @@ Avoid scheduling highly dynamic CRUD data simply to compensate for missing inval
 
 ## Observe the phase
 
-On domain responses, `X-CacheOrchestrator` includes:
+The example enables `Cache:EmitDiagnosticsHeaders` to show the phase on domain responses. With the default setting of `false`, the schedule and metrics still run.
 
 ```http
 X-CacheOrchestrator: domain=maps-satellite; ...; phase=approaching; ...

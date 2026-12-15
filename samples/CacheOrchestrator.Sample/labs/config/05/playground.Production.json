@@ -1,5 +1,6 @@
 {
   "Cache": {
+    "EmitDiagnosticsHeaders": true,
     "OutputCache": {
       "Provider": "Redis",
       "Redis": { "Configuration": "redis-oc:6379" }

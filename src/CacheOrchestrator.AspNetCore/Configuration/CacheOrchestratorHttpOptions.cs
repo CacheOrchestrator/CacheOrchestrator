@@ -5,7 +5,7 @@ internal sealed class CacheOrchestratorHttpOptions
 {
     public string? Namespace { get; set; } = "app-cache";
 
-    public bool EmitDiagnosticsHeaders { get; set; } = true;
+    public bool EmitDiagnosticsHeaders { get; set; }
 
     public HttpMetricsOptions Metrics { get; set; } = new();
 

@@ -149,6 +149,7 @@ public sealed class LiveStatsService
                     Url = i.Url,
                     Status = i.Status,
                     ReportedInstanceId = i.ReportedInstanceId,
+                    EmitDiagnosticsHeaders = i.EmitDiagnosticsHeaders,
                     LatencyMs = i.LatencyMs,
                     StartedAtUtc = i.StartedAtUtc,
                     UptimeSeconds = i.UptimeSeconds,

@@ -113,7 +113,7 @@ Request state lives on **`ICacheOrchestratorFeature`** via `HttpContext.Features
 4. `EnsureDomainOptions` loads effective config (request L1 → process L2 → bind from options).  
 5. Policy enables/disables lookup/storage, sets vary rules, tags `domain:{name}`, TTL.  
 6. On hit → `ServeFromCacheAsync` marks disposition.  
-7. On response start → client `Cache-Control` + `X-CacheOrchestrator` headers.
+7. On response start → client `Cache-Control` and optional `X-CacheOrchestrator` (`Cache:EmitDiagnosticsHeaders` defaults to `false`).
 
 **Not cached:** methods without an identity binding when identity metadata is present (and non-GET/HEAD when identity metadata is absent), identity material null / content-hash oversize, `Cache-Control: no-store`, authenticated / `Authorization`, disabled domain, non-cacheable status codes, `Set-Cookie` responses. Opt-in non-GET via endpoint cache identity — [cache-identity.md](../reference/cache-identity.md).
 

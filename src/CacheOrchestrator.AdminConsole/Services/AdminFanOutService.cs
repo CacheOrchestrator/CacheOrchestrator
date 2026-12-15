@@ -78,6 +78,7 @@ public sealed class AdminFanOutService
                 Url = cfg.Url,
                 Status = status,
                 ReportedInstanceId = o.Value?.InstanceId,
+                EmitDiagnosticsHeaders = o.Succeeded ? o.Value?.EmitDiagnosticsHeaders : null,
                 Error = o.Error,
                 LatencyMs = o.LatencyMs,
                 StartedAtUtc = o.Value?.StartedAtUtc,

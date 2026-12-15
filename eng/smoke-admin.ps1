@@ -74,7 +74,7 @@ http {
         if ($response.StatusCode -ne 200) { throw "Instances returned HTTP $($response.StatusCode)" }
         $rows = $response.Content | ConvertFrom-Json -NoEnumerate
         $ready = $rows -is [array] -and $rows.Count -eq 2 -and
-            @($rows | Where-Object { $_.id -ceq 'healthy' -and $_.status -ceq 'Healthy' -and $_.reportedInstanceId -ceq 'local-minimal' }).Count -eq 1 -and
+            @($rows | Where-Object { $_.id -ceq 'healthy' -and $_.status -ceq 'Healthy' -and $_.reportedInstanceId -ceq 'local-minimal' -and $_.emitDiagnosticsHeaders -eq $true }).Count -eq 1 -and
             @($rows | Where-Object { $_.id -ceq 'offline' -and $_.status -ceq 'Down' }).Count -eq 1
         if ($ready) { break }
         Start-Sleep -Milliseconds 500

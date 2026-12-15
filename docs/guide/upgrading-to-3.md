@@ -11,6 +11,7 @@
 
 ### When to take an extra step
 
+- **Diagnostic response header.** In 3.1 the default for `Cache:EmitDiagnosticsHeaders` changes from `true` to `false` in every environment. If tests, tools or clients rely on `X-CacheOrchestrator`, [enable it explicitly](../reference/observability.md#controlling-emission) on those hosts. Metrics, traces, Admin Console and caching policies keep working without the header.
 - **Admin API.** An enabled API requires a nonblank `Cache:Admin:ApiKey` at startup. Only isolated development hosts should set `Cache:Admin:AllowUnauthenticated`. Console and HttpBus clients require direct URLs and no longer follow redirects. Keep HttpBus apply bodies within 1 MiB.
 - **Authenticated caching.** Check [per-user variation](../reference/vary.md#authorization). An authentication signal with no usable user key now bypasses per-user caching. Partial bypass modes partition authenticated Data Cache reads by user. Use `RequireAllAuthClaims` for personalized data.
 - **FusionCache.** Eager refresh now defaults to off. Set `FusionCache:EagerRefreshRatio` to `0.9` to restore the previous threshold only for factories that can run outside the request.

@@ -70,7 +70,7 @@ curl -i http://localhost:5290/hello
 curl -i http://localhost:5290/hello
 ```
 
-The first response is an Output Cache miss (the sample waits about 200 ms). The second is a hit. Look at the `X-CacheOrchestrator` header: `oc=miss`, then `oc=hit`.
+The first response is an Output Cache miss (the sample waits about 200 ms). The second is a hit. The sample enables `X-CacheOrchestrator` so you can see `oc=miss`, then `oc=hit`.
 
 Sample notes: [samples/CacheOrchestrator.Minimal](samples/CacheOrchestrator.Minimal/README.md)
 
@@ -82,11 +82,12 @@ Install the `CacheOrchestrator` meta package (`CacheOrchestrator.AspNetCore` + `
 dotnet add package CacheOrchestrator
 ```
 
-Configure a domain in `appsettings.json`:
+Configure a domain in `appsettings.json`.
 
 ```json
 {
   "Cache": {
+    "EmitDiagnosticsHeaders": true,
     "Namespace": "my-app",
     "OutputCache": { "Provider": "InMemory" },
     "DataCacheInstances": { "default": { "Provider": "InMemory" } },

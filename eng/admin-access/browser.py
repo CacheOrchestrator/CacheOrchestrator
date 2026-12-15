@@ -79,6 +79,11 @@ for path in ["/", "/styles.css", "/scalar", "/openapi/v1.json", "/api/instances"
     assert send(viewer, SITE + path).status == 403, path
     assert send(anonymous, SITE + path).geturl().startswith("https://issuer:8443/"), path
 
+# The Console must remain usable when the origin disables client diagnostics.
+instances = json.load(operator.open(SITE + "/api/instances", timeout=10))
+assert len(instances) == 1 and instances[0]["status"] == "Healthy"
+assert instances[0]["emitDiagnosticsHeaders"] is False
+
 # Read back the domain state across the real fan-out API before and after writes.
 def version():
     rows = json.load(operator.open(SITE + "/api/domains", timeout=10))["data"]

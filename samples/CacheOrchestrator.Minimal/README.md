@@ -15,6 +15,8 @@ curl -i http://localhost:5290/hello
 curl -i http://localhost:5290/hello
 ```
 
+This sample explicitly sets `Cache:EmitDiagnosticsHeaders` to `true` in `appsettings.json` for every launch profile. The library default is `false`. Leave diagnostics disabled on public hosts unless clients need the details.
+
 The first response waits about 200 ms (`oc=miss`). The second is served from Output Cache (`oc=hit`).
 
 In a browser, open DevTools, enable **Disable cache** on the Network tab, and request the same URL twice. Otherwise the browser’s own cache hides the server hit.

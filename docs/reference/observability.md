@@ -20,10 +20,11 @@ Operator dashboards and multi-instance actions: [admin](admin.md). Admin Console
 
 ## X-CacheOrchestrator response header
 
-Written by `DomainOutputCachePolicy` on response start via `CacheOrchestratorHeaderFormatter`, when
-**`Cache:EmitDiagnosticsHeaders`** is `true` (the default).
+The header is **off by default** in every environment. When enabled, `DomainOutputCachePolicy` writes it on eligible responses as they start.
 
 ### Controlling emission
+
+To inspect requests locally, put this setting in `appsettings.Development.json`. The Minimal and Playground samples and all Playground labs opt in explicitly.
 
 ```json
 {
@@ -35,10 +36,12 @@ Written by `DomainOutputCachePolicy` on response start via `CacheOrchestratorHea
 
 | Value | Behaviour |
 |-------|-----------|
-| `true` (default) | Clients receive `X-CacheOrchestrator` (and any future diagnostic response headers under this flag) |
-| `false` | No diagnostic response headers; **Cache-Control**, ETag, metrics, activities, and logs still work |
+| `true` | Clients receive `X-CacheOrchestrator` on domain responses |
+| `false` (default) | The policy omits the header. **Cache-Control**, ETag, metrics, activities and logs still work. |
 
-Use `false` in production if you prefer not to expose domain names, hit/miss status, schedule phase, or timing to untrusted clients. Server-side observability (meter `CacheOrchestrator`, activity source `CacheOrchestrator`) is independent of this switch.
+The switch applies to the host. A configuration reload takes effect on the next origin response, including a warm Output Cache hit. The policy removes a stored diagnostic header when emission is disabled. Browser and Edge copies can still carry an earlier response until they expire or are purged. The switch leaves provider-specific Edge headers and the Client Cache Schedule unchanged.
+
+[Admin Console](admin.md#health-semantics-admin-console-app-mapping) displays the host setting on each instance detail page. It uses the Admin API and metrics independently of this response header.
 
 Example when enabled:
 
@@ -112,7 +115,7 @@ In 3.1, invalidation spans use `domain` and `entity_kind` when available, `cache
 
 ## Logging
 
-CacheOrchestrator uses `Microsoft.Extensions.Logging` only. Libraries do not register a logging provider; the host (console, Application Insights, Seq, …) decides sinks. Prefer **metrics** and **`X-CacheOrchestrator`** for steady-state ops; raise log detail for an incident window, then turn it down again ([operations](../guide/operations.md#use-logs-and-traces-for-the-reason)).
+CacheOrchestrator uses `Microsoft.Extensions.Logging` only. Libraries do not register a logging provider; the host (console, Application Insights, Seq, …) decides sinks. Prefer **metrics** for steady-state operations. Use **`X-CacheOrchestrator`** on trusted hosts or raise log detail for an incident window, then turn it down again ([operations](../guide/operations.md#use-logs-and-traces-for-the-reason)).
 
 ### Levels by event
 
@@ -238,7 +241,7 @@ Admin API `GET …/health` is a **separate** endpoint: it still returns HTTP 200
 > [!IMPORTANT]
 > Diagnostics are useful in production only when you decide what clients and operators may see:
 >
-> - [ ] Set `Cache:EmitDiagnosticsHeaders` to `false` if `X-CacheOrchestrator` (domain, hit/miss, phase, `ms`) must not reach untrusted clients
+> - [ ] Keep `Cache:EmitDiagnosticsHeaders` at its default `false` if `X-CacheOrchestrator` (domain, hit/miss, phase, `ms`) must not reach untrusted clients
 > - [ ] Keep server-side meter / activity / logs enabled independently of that switch when you still need ops visibility
 > - [ ] Do not log raw `Authorization`, cookies, or other secrets — vary and key paths already avoid putting them in `X-CacheOrchestrator`
 > - [ ] Treat Admin `GET …/health` and process `/health` as internal endpoints; do not expose them anonymously on the public internet

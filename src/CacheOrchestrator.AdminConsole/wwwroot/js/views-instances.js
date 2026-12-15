@@ -238,6 +238,8 @@ export function instanceDetailHeadHtml(id, inst, stats, st, startedTitle, promOk
   const startedDisp = startedTitle
     ? startedTitle.replace("T", " ").replace(/\.\d+Z$/, "Z")
     : "—";
+  const diagnostics = inst?.emitDiagnosticsHeaders === true ? "Enabled"
+    : inst?.emitDiagnosticsHeaders === false ? "Not emitted" : "Unknown";
   const reqFromDomains = stats.requests ?? (stats.domains || []).reduce((s, d) => s + (d.requests || 0), 0);
   const errLine = inst?.error
     ? `<p class="muted status-Down" style="margin:0.5rem 0 0">${esc(inst.error)}</p>`
@@ -252,6 +254,10 @@ export function instanceDetailHeadHtml(id, inst, stats, st, startedTitle, promOk
         <div class="kpi"${tipAttr("status")}>
           <div class="label">Status</div>
           <div class="value status-${esc(st)}" style="font-size:1.05rem">${esc(st)}</div>
+        </div>
+        <div class="kpi" title="Cache:EmitDiagnosticsHeaders on this instance. Metrics are independent of this setting.">
+          <div class="label">X-CacheOrchestrator</div>
+          <div class="value" style="font-size:1.05rem">${diagnostics}</div>
         </div>
         <div class="kpi" title="${esc(METRIC_TITLES.uptime)}${startedTitle ? ` (${startedTitle})` : ""}"><div class="label">Uptime</div><div class="value col-uptime" style="font-size:1.05rem">${esc(formatUptime(inst?.uptimeSeconds))}</div></div>
         <div class="kpi" title="Started (UTC) - Process start time"><div class="label">Started (UTC)</div><div class="value" style="font-size:0.85rem">${esc(startedDisp)}</div></div>

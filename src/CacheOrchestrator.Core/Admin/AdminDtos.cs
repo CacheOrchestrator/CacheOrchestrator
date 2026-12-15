@@ -100,6 +100,10 @@ public sealed class AdminHealthDto
     /// <summary>Admin feature is enabled on this process.</summary>
     public bool AdminEnabled { get; init; }
 
+    /// <summary>Whether the HTTP host emits diagnostics on eligible responses. Null when unreported.</summary>
+    [System.Text.Json.Serialization.JsonInclude]
+    public bool? EmitDiagnosticsHeaders { get; internal set; }
+
     /// <summary>UTC process start time (host process).</summary>
     public DateTimeOffset StartedAtUtc { get; init; }
 
