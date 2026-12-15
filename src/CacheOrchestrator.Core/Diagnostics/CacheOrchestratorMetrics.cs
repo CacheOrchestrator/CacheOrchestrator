@@ -217,10 +217,14 @@ public static class CacheOrchestratorMetrics
     /// <param name="domain">Domain name.</param>
     /// <param name="result">Result code: hit, miss, bypass, off.</param>
     /// <param name="route">Optional stable endpoint key when IncludeEndpointLabel is enabled.</param>
-    internal static void RecordOutput(string domain, string result, string? route = null)
+    /// <param name="servedBy">Exclusive serving outcome across all reads at response start.</param>
+    internal static void RecordOutput(string domain, string result, string? route = null, string? servedBy = null)
     {
-        if (OcRequests.Enabled)
-            OcRequests.Add(1, BuildDomainResultTags(domain, result, route));
+        if (!OcRequests.Enabled)
+            return;
+        TagList tags = BuildDomainResultTags(domain, result, route);
+        tags.Add("served_by", servedBy ?? (result == "hit" ? "oc" : "other"));
+        OcRequests.Add(1, tags);
     }
 
     /// <summary>

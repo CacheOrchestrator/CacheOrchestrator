@@ -9,7 +9,7 @@ public enum AuthBypassMode
     /// <summary>Bypass authenticated identities.</summary>
     AuthenticatedIdentityOnly = 1,
 
-    /// <summary>Bypass authenticated identities or requests carrying Authorization.</summary>
+    /// <summary>Bypass only requests carrying Authorization. Cookie authentication alone does not trigger this mode.</summary>
     AuthorizationHeaderOnly = 2,
 
     /// <summary>Bypass authenticated identities or requests carrying Authorization.</summary>

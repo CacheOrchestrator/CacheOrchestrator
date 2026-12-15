@@ -146,19 +146,49 @@ public class HttpClusterCommandBusTests
     }
 
     [Fact]
-    public async Task PublishAsync_WhenDisabled_ReturnsEmptyWithoutCallingMembership()
+    public async Task PublishAsync_DisabledAfterProbe_ReportsSkippedDelivery()
     {
         IClusterMembership membership = Substitute.For<IClusterMembership>();
-        HttpClusterCommandBus bus = CreateBus(
-            membership,
-            instanceId: "a",
-            enabled: false,
-            new RecordingHandler([], HttpStatusCode.OK));
+        var options = new HttpBusOptions { Cluster = { Bus = { Enabled = true } } };
+        var monitor = new FixedOptionsMonitor<HttpBusOptions>(options);
+        var bus = new HttpClusterCommandBus(Substitute.For<IHttpClientFactory>(), membership,
+            Substitute.For<IInstanceIdProvider>(), monitor, NullLogger<HttpClusterCommandBus>.Instance);
 
+        bus.IsEnabled.Should().BeTrue();
+        options.Cluster.Bus.Enabled = false;
         ClusterPublishResult published = await bus.PublishAsync(CreateCommand("a"), TestContext.Current.CancellationToken);
 
-        published.Peers.Should().BeEmpty();
+        published.AllSucceeded.Should().BeFalse();
+        published.Failures.Single().Error.Should().Contain("disabled");
         await membership.DidNotReceive().GetPeersAsync(Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task PublishAsync_SuccessfulEmptyMembershipRemainsSuccessful()
+    {
+        IClusterMembership membership = Substitute.For<IClusterMembership>();
+        membership.GetPeersAsync(Arg.Any<CancellationToken>()).Returns(Array.Empty<ClusterPeer>());
+        var bus = CreateBus(membership, "a", true, new ThrowingHandler());
+
+        var result = await bus.PublishAsync(CreateCommand("a"), TestContext.Current.CancellationToken);
+
+        result.AllSucceeded.Should().BeTrue();
+        result.Peers.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task PublishAsync_CancellationDuringDiscoveryPropagates()
+    {
+        using var source = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        IClusterMembership membership = Substitute.For<IClusterMembership>();
+        membership.GetPeersAsync(Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            source.Cancel();
+            return Task.FromCanceled<IReadOnlyList<ClusterPeer>>(source.Token);
+        });
+        var bus = CreateBus(membership, "a", true, new ThrowingHandler());
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => bus.PublishAsync(CreateCommand("a"), source.Token));
     }
 
     [Fact]
@@ -334,14 +364,160 @@ public class HttpClusterCommandBusTests
             throw new HttpRequestException("boom");
     }
 
-    private sealed class RecordingHandler(List<HttpRequestMessage> seen, HttpStatusCode status) : HttpMessageHandler
+    private sealed class RecordingHandler(List<HttpRequestMessage> seen, HttpStatusCode status,
+        string body = """{"status":"Applied","applied":true,"succeeded":true}""") : HttpMessageHandler
     {
         protected override Task<HttpResponseMessage> SendAsync(
             HttpRequestMessage request,
             CancellationToken cancellationToken)
         {
             seen.Add(request);
-            return Task.FromResult(new HttpResponseMessage(status));
+            return Task.FromResult(new HttpResponseMessage(status) { Content = new StringContent(body) });
         }
+    }
+
+    [Theory]
+    [InlineData("", false)]
+    [InlineData("<html>fallback</html>", false)]
+    [InlineData("{}", false)]
+    [InlineData("null", false)]
+    [InlineData("""{"status":"Failed","applied":false,"succeeded":false}""", false)]
+    [InlineData("""{"status":"Applied","applied":false,"succeeded":true}""", false)]
+    [InlineData("""{"status":"Applied","applied":true,"succeeded":true,"commandId":"00000000-0000-0000-0000-000000000000"}""", false)]
+    [InlineData("""{"status":"Applied","applied":true,"succeeded":true,"commandType":"Other"}""", false)]
+    [InlineData("""{"status":"AlreadyApplied","applied":false,"succeeded":true}""", true)]
+    [InlineData("""{"applied":false,"reason":"origin-is-self"}""", true)]
+    [InlineData("""{"status":"Applied","applied":true,"succeeded":true,"CommandId":"00000000-0000-0000-0000-000000000000"}""", false)]
+    [InlineData("""{"status":"Applied","applied":true,"succeeded":true,"errors":["failure"]}""", false)]
+    [InlineData("""{"status":"Applied","applied":true,"succeeded":true,"invalidation":{"succeeded":false}}""", false)]
+    [InlineData("""{"status":"Applied","applied":true,"succeeded":true,"invalidation":{"outputSucceeded":false}}""", false)]
+    [InlineData("""{"status":"Applied","applied":true,"succeeded":true,"invalidation":{"parts":[{"isSkipped":true}]}}""", false)]
+    [InlineData("""{"status":"AlreadyApplied","succeeded":true,"reason":"already-applied"}""", true)]
+    [InlineData("""{"reason":"origin-is-self"}""", true)]
+    [InlineData("""{"status":"Applied","applied":true,"succeeded":false,"Succeeded":true}""", false)]
+    [InlineData("""{"status":"Applied","applied":true,"Succeeded":true,"succeeded":false}""", false)]
+    [InlineData("""{"status":"Failed","Status":"Applied","applied":true,"succeeded":true}""", false)]
+    [InlineData("""{"status":"Applied","applied":true,"succeeded":true,"invalidation":{"succeeded":false,"succeeded":true}}""", false)]
+    [InlineData("""{"status":"Applied","applied":true,"succeeded":true,"invalidation":{"parts":[{"isSkipped":true,"IsSkipped":false}]}}""", false)]
+    [InlineData("""{"Status":"Applied","Applied":true,"Succeeded":true,"Invalidation":{"Succeeded":true,"Parts":[{"Succeeded":true},{"Succeeded":true}]}}""", true)]
+    public async Task PublishAsync_RequiresAcknowledgement(string body, bool expected)
+    {
+        IClusterMembership membership = Substitute.For<IClusterMembership>();
+        membership.GetPeersAsync(Arg.Any<CancellationToken>()).Returns(
+            [new ClusterPeer("b", new Uri("http://127.0.0.1:5002"))]);
+        var bus = CreateBus(membership, "a", true, new RecordingHandler([],
+            body.Length == 0 ? HttpStatusCode.NoContent : HttpStatusCode.OK, body));
+        var result = await bus.PublishAsync(CreateCommand("a"), TestContext.Current.CancellationToken);
+        result.AllSucceeded.Should().Be(expected);
+    }
+
+    [Theory]
+    [InlineData(1, true, "products", "[]", true)]
+    [InlineData(1, false, "products", "[]", false)]
+    [InlineData(1, true, "other", "[]", false)]
+    [InlineData(1, true, "products", """["unclassified"]""", false)]
+    [InlineData(-1, true, "products", "[]", false)]
+    public async Task PublishAsync_ObserverWarningsRequireConfirmedEviction(
+        int count, bool data, string domain, string errors, bool expected)
+    {
+        var command = CreateCommand("a");
+        string body = $$$"""
+            {"status":"Applied","commandId":"{{{command.CommandId}}}","commandType":"InvalidateCommand",
+             "succeeded":true,"applied":true,"observerWarningCount":{{{count}}},
+             "invalidation":{"succeeded":true,"dataCacheSucceeded":{{{data.ToString().ToLowerInvariant()}}},
+              "outputSucceeded":true,"tags":["domain:{{{domain}}}"],"scope":"products","errors":{{{errors}}}}}
+            """;
+        var membership = Substitute.For<IClusterMembership>();
+        membership.GetPeersAsync(Arg.Any<CancellationToken>()).Returns(
+            [new ClusterPeer("b", new Uri("http://127.0.0.1:5002"))]);
+        var bus = CreateBus(membership, "a", true, new RecordingHandler([], HttpStatusCode.OK, body));
+        var result = await bus.PublishAsync(command, TestContext.Current.CancellationToken);
+        Assert.Equal(expected, result.AllSucceeded);
+    }
+
+    [Fact]
+    public async Task PublishAsync_IncompleteBodyHonorsPeerTimeout()
+    {
+        IClusterMembership membership = Substitute.For<IClusterMembership>();
+        membership.GetPeersAsync(Arg.Any<CancellationToken>()).Returns(
+            [new ClusterPeer("b", new Uri("http://127.0.0.1:5002"))]);
+        var bus = CreateBus(membership, "a", true, new IncompleteHandler());
+        var result = await bus.PublishAsync(CreateCommand("a"), TestContext.Current.CancellationToken);
+        result.Peers.Single().Error.Should().Contain("Timed out");
+    }
+
+    private sealed class IncompleteHandler : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken) =>
+            Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK) { Content = new StreamContent(new StalledStream()) });
+    }
+
+    private sealed class StalledStream : MemoryStream
+    {
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            await Task.Delay(TimeSpan.FromSeconds(10), cancellationToken);
+            return 0;
+        }
+    }
+
+    [Theory]
+    [InlineData("""{"scope":"other","tags":["domain:products"]}""", false)]
+    [InlineData("""{"scope":"products","tags":["domain:other"]}""", false)]
+    [InlineData("""{"scope":"products","tags":null}""", false)]
+    [InlineData("""{"scope":null}""", false)]
+    [InlineData("""{"scope":"products","tags":[]}""", false)]
+    [InlineData("""{"parts":[{"scope":"other"}]}""", false)]
+    [InlineData("""{"scope":"products","tags":["domain:products"]}""", true)]
+    [InlineData("""{"succeeded":true}""", true)]
+    public async Task PublishAsync_ValidatesAcknowledgedTarget(string target, bool valid)
+    {
+        var command = CreateCommand("a");
+        string body = $$$"""
+            {"status":"Applied","commandId":"{{{command.CommandId}}}","succeeded":true,"applied":true,"invalidation":{{{target}}}}
+            """;
+        var membership = Substitute.For<IClusterMembership>();
+        membership.GetPeersAsync(Arg.Any<CancellationToken>()).Returns(
+            [new ClusterPeer("b", new Uri("http://127.0.0.1:5002"))]);
+        var bus = CreateBus(membership, "a", true, new RecordingHandler([], HttpStatusCode.OK, body));
+        var result = await bus.PublishAsync(command, TestContext.Current.CancellationToken);
+        Assert.Equal(valid, result.AllSucceeded);
+    }
+
+    [Theory]
+    [InlineData(null, true)]
+    [InlineData("A", true)]
+    [InlineData("other", false)]
+    public async Task PublishAsync_SingleIdBatchAcceptsReceiverEntityScope(string? entityId, bool expected)
+    {
+        var command = CreateCommand("a") with
+        {
+            Kind = CacheInvalidationKind.Entity, EntityKind = "item", Scope = "products/item",
+            EntityId = entityId, ResourceIds = ["A"], Tags = ["entity:products:item:A"]
+        };
+        var membership = Substitute.For<IClusterMembership>();
+        membership.GetPeersAsync(Arg.Any<CancellationToken>()).Returns(
+            [new ClusterPeer("b", new Uri("http://127.0.0.1:5002"))]);
+        var bus = CreateBus(membership, "a", true, new RecordingHandler([], HttpStatusCode.OK, """
+            {"status":"Applied","applied":true,"succeeded":true,
+             "invalidation":{"scope":"products/item/A","tags":["entity:products:item:A"]}}
+            """));
+        Assert.Equal(expected, (await bus.PublishAsync(command, TestContext.Current.CancellationToken)).AllSucceeded);
+    }
+
+    [Fact]
+    public async Task PublishAsync_StaticSkipsOnlyExactSelf()
+    {
+        List<HttpRequestMessage> sent = [];
+        var membership = Substitute.For<IClusterMembership>();
+        membership.Kind.Returns("Static");
+        membership.GetPeersAsync(Arg.Any<CancellationToken>()).Returns(
+            [new ClusterPeer("a", new Uri("http://127.0.0.1:5001")),
+             new ClusterPeer("A", new Uri("http://127.0.0.1:5002"))]);
+        var bus = CreateBus(membership, "a", true, new RecordingHandler(sent, HttpStatusCode.OK));
+        var result = await bus.PublishAsync(CreateCommand("a"), TestContext.Current.CancellationToken);
+        Assert.True(result.AllSucceeded);
+        Assert.Equal(5002, Assert.Single(sent).RequestUri!.Port);
+        Assert.Equal("A", Assert.Single(result.Peers).PeerId);
     }
 }

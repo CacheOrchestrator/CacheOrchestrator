@@ -42,7 +42,7 @@ internal sealed class CacheOrchestratorService : ICacheOrchestrator
         ArgumentException.ThrowIfNullOrWhiteSpace(request.Domain);
         ArgumentException.ThrowIfNullOrWhiteSpace(request.Key);
 
-        DomainCacheOptions opts = _domainOptions.GetOrCreateDomainOptions(request.Domain);
+        DomainCacheOptions opts = request.PinnedOptions ?? _domainOptions.GetOrCreateDomainOptions(request.Domain);
 
         if (!opts.DataCacheEnabled)
         {
@@ -95,7 +95,7 @@ internal sealed class CacheOrchestratorService : ICacheOrchestrator
         ArgumentException.ThrowIfNullOrWhiteSpace(request.Domain);
         ArgumentException.ThrowIfNullOrWhiteSpace(request.Key);
 
-        DomainCacheOptions opts = _domainOptions.GetOrCreateDomainOptions(request.Domain);
+        DomainCacheOptions opts = request.PinnedOptions ?? _domainOptions.GetOrCreateDomainOptions(request.Domain);
 
         if (!opts.DataCacheEnabled)
         {
@@ -145,7 +145,7 @@ internal sealed class CacheOrchestratorService : ICacheOrchestrator
     }
 
     /// <summary>
-    /// Physical key: <c>co3:{escapedDomain}:{versionHex}:{logicalKey}</c>.
+    /// Physical key: <c>co3.1:{escapedDomain}:{versionHex}:{logicalKey}</c>.
     /// </summary>
     internal static string BuildPhysicalKey(DomainCacheOptions opts, string logicalKey)
         => string.Concat(opts.PhysicalKeyPrefix, logicalKey);
@@ -176,7 +176,7 @@ internal sealed class CacheOrchestratorService : ICacheOrchestrator
 
         if (!hasFootprint && additionalTags is { Count: 1 })
         {
-            string? additionalTag = additionalTags[0];
+            string? additionalTag = additionalTags[0]?.Trim();
             if (string.IsNullOrWhiteSpace(additionalTag)
                 || string.Equals(additionalTag, domainTag, StringComparison.Ordinal))
             {
@@ -195,7 +195,7 @@ internal sealed class CacheOrchestratorService : ICacheOrchestrator
             HashSet<string> seen = new(tags, StringComparer.Ordinal);
             for (int i = 0; i < additionalTags.Count; i++)
             {
-                string? tag = additionalTags[i];
+                string? tag = additionalTags[i]?.Trim();
                 if (string.IsNullOrWhiteSpace(tag))
                     continue;
                 if (seen.Add(tag))

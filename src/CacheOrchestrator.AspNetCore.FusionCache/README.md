@@ -6,12 +6,8 @@ This package registers **FusionCache** as the ASP.NET Core **Output Cache** stor
 
 ## Install
 
-> **Available from source.** The first NuGet release of `CacheOrchestrator.AspNetCore.FusionCache` is pending. Use a checkout containing the adapter.
-
-Run this command from the web project directory, replacing `<repo>` with the checkout path.
-
 ```bash
-dotnet add reference "<repo>/src/CacheOrchestrator.AspNetCore.FusionCache/CacheOrchestrator.AspNetCore.FusionCache.csproj"
+dotnet add package CacheOrchestrator.AspNetCore.FusionCache
 ```
 
 ## Configuration

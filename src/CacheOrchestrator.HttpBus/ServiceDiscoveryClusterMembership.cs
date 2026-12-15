@@ -18,8 +18,11 @@ internal sealed class ServiceDiscoveryClusterMembership : IClusterMembership
 #pragma warning disable IDE0330 // System.Threading.Lock is net9+; multi-target net8/net10 uses object.
     private readonly object _cacheLock = new();
 #pragma warning restore IDE0330
-    private IReadOnlyList<ClusterPeer>? _cached;
-    private DateTimeOffset _cachedUntil = DateTimeOffset.MinValue;
+    private CachedPeers? _cached;
+    private long _lookupVersion;
+
+    private sealed record CachedPeers(
+        string Query, string Scheme, int CacheSeconds, DateTimeOffset Until, IReadOnlyList<ClusterPeer> Peers);
 
     /// <summary>
     /// Initializes a new instance of the <see cref="ServiceDiscoveryClusterMembership"/> class.
@@ -45,14 +48,15 @@ internal sealed class ServiceDiscoveryClusterMembership : IClusterMembership
     /// <inheritdoc />
     public async Task<IReadOnlyList<ClusterPeer>> GetPeersAsync(CancellationToken cancellationToken = default)
     {
-        HttpBusServiceDiscoveryOptions sd =
-            _options.CurrentValue.Cluster.Bus.ServiceDiscovery;
+        cancellationToken.ThrowIfCancellationRequested();
+        HttpBusTransportOptions bus = _options.CurrentValue.Cluster.Bus;
+        HttpBusServiceDiscoveryOptions sd = bus.ServiceDiscovery;
 
         string? configuredName = sd.ServiceName;
         if (string.IsNullOrWhiteSpace(configuredName))
         {
-            _logger.LogWarning(
-                "Cluster:Bus:Membership=ServiceDiscovery but ServiceName is empty; returning no peers.");
+            if (bus.Enabled)
+                throw new HttpRequestException("Cluster service discovery requires a service name.");
             return [];
         }
 
@@ -67,13 +71,19 @@ internal sealed class ServiceDiscoveryClusterMembership : IClusterMembership
         int cacheSeconds = Math.Clamp(sd.CacheSeconds, 0, 300);
         DateTimeOffset now = _time.GetUtcNow();
 
-        if (cacheSeconds > 0)
+        long lookupVersion;
+        lock (_cacheLock)
         {
-            lock (_cacheLock)
+            if (_cached is { } cached && cached.Query == queryName && cached.Scheme == scheme
+                && cached.CacheSeconds == cacheSeconds && now < cached.Until)
             {
-                if (_cached is not null && now < _cachedUntil)
-                    return _cached;
+                return cached.Peers;
             }
+
+            // A reload can start another lookup while the old resolver is still running.
+            // Retire the old list even when caching is being switched off.
+            _cached = null;
+            lookupVersion = ++_lookupVersion;
         }
 
         ServiceEndpointSource source;
@@ -82,11 +92,12 @@ internal sealed class ServiceDiscoveryClusterMembership : IClusterMembership
             source = await _resolver.GetEndpointsAsync(queryName, cancellationToken)
                 .ConfigureAwait(false);
         }
-        catch (Exception ex)
+        catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
         {
             _logger.LogWarning(ex, "Service discovery failed for service '{ServiceName}'", queryName);
-            return [];
+            throw new HttpRequestException("Cluster service discovery failed.", ex);
         }
+        cancellationToken.ThrowIfCancellationRequested();
 
         string peerIdPrefix = configuredName.Trim();
         if (peerIdPrefix.Contains("://", StringComparison.Ordinal))
@@ -119,8 +130,8 @@ internal sealed class ServiceDiscoveryClusterMembership : IClusterMembership
         {
             lock (_cacheLock)
             {
-                _cached = peers;
-                _cachedUntil = now.AddSeconds(cacheSeconds);
+                if (lookupVersion == _lookupVersion)
+                    _cached = new(queryName, scheme, cacheSeconds, now.AddSeconds(cacheSeconds), peers);
             }
         }
 

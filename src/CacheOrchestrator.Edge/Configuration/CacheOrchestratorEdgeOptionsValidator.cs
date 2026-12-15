@@ -18,6 +18,12 @@ internal sealed class CacheOrchestratorEdgeOptionsValidator : IValidateOptions<C
         List<string> failures = [];
         if (options.EdgeQueue.Capacity <= 0)
             failures.Add("Cache:EdgeQueue:Capacity must be greater than zero.");
+        if (options.EdgeQueue.MaxParallelism is < 1 or > 64)
+            failures.Add("Cache:EdgeQueue:MaxParallelism must be between 1 and 64.");
+        if (options.EdgeQueue.EnqueueTimeoutSeconds is < 0 or > 86400)
+            failures.Add("Cache:EdgeQueue:EnqueueTimeoutSeconds must be between 0 and 86400.");
+        if (options.EdgeQueue.FlushIntervalSeconds > 4294967)
+            failures.Add("Cache:EdgeQueue:FlushIntervalSeconds exceeds the maximum timer interval.");
         if (options.EdgeQueue.MaxAttempts <= 0)
             failures.Add("Cache:EdgeQueue:MaxAttempts must be greater than zero.");
         if (options.EdgeQueue.FlushIntervalSeconds < 0)

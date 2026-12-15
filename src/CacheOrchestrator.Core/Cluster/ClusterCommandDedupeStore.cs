@@ -37,7 +37,7 @@ internal sealed class ClusterCommandDedupeStore(
         if (commandId == Guid.Empty || windowSeconds <= 0)
             return await new ClusterCommandExecution(execute).RunAsync(cancellationToken).ConfigureAwait(false);
 
-        long windowTicks = TimeSpan.FromSeconds(Math.Clamp(windowSeconds, 1, 3600)).Ticks;
+        long windowTicks = TimeSpan.FromSeconds(windowSeconds).Ticks;
         CleanupIfNeeded(_time.GetUtcNow().UtcTicks, windowTicks);
         while (true)
         {

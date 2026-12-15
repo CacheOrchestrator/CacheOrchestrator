@@ -6,7 +6,7 @@ namespace CacheOrchestrator.OutputCache;
 /// <summary>
 /// <see cref="IHttpCacheInvalidationSink"/> backed by ASP.NET Core <see cref="IOutputCacheStore"/>.
 /// </summary>
-internal sealed class OutputCacheInvalidationSink : IHttpCacheInvalidationSink
+internal sealed class OutputCacheInvalidationSink : IConcurrentHttpCacheInvalidationSink
 {
     private readonly IOutputCacheStore _store;
 

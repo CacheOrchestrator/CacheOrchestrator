@@ -1,5 +1,7 @@
 # Playground topology labs (Docker Compose)
 
+Compose supplies the same local-only Admin key to each Playground and the Console. Set `CO_LAB_ADMIN_KEY` before starting a lab to replace the demonstration value. HttpBus uses the Admin key fallback. The mounted Production JSON files contain no Admin key.
+
 The lab ports bind to loopback on the Docker host. The origin Admin APIs and lab stores use development credentials. Access remote labs through a private tunnel.
 
 > **Guide (learn by running).** Orientation: [Guide — topologies](../../../docs/guide/topologies.md). Product overview: [root README](../../../README.md). Production wiring: [deployment.md](../../../docs/reference/deployment.md).
@@ -34,6 +36,8 @@ For a single process on your machine without Docker, use the [Playground sample]
 
 ## Experiment (this is the point)
 
+All six labs enable `Cache:EmitDiagnosticsHeaders` in the mounted `playground.Production.json` so diagnostic headers are visible even with an existing shared settings volume. This override takes precedence over edits in the Playground settings editor. In a deployed application the library default is `false`. In stage 06, a Varnish hit can replay the header from the original response. Check `Cache-Status` for the current Edge outcome.
+
 Each lab gives you a **running playground** (and Admin Console + Prometheus). Treat it as a sandpit:
 
 1. Open the **Playground** UI: follow the **Getting started** tab, then try the focused **Vary** and **POST identity** playgrounds.
@@ -64,6 +68,7 @@ If behaviour looks surprising, see **[Troubleshooting](#troubleshooting)** (brow
 ```json
 {
   "Cache": {
+    "EmitDiagnosticsHeaders": true,
     "OutputCache": { "Provider": "InMemory" },
     "DataCacheInstances": {
       "default": { "Provider": "InMemory" }
@@ -129,6 +134,7 @@ docker compose -f samples/CacheOrchestrator.Sample/labs/compose/01-observability
 ```json
 {
   "Cache": {
+    "EmitDiagnosticsHeaders": true,
     "OutputCache": { "Provider": "InMemory" },
     "DataCacheInstances": {
       "default": { "Provider": "Redis" }
@@ -198,6 +204,7 @@ docker compose -f samples/CacheOrchestrator.Sample/labs/compose/02-redis.yml dow
 ```json
 {
   "Cache": {
+    "EmitDiagnosticsHeaders": true,
     "OutputCache": { "Provider": "InMemory" },
     "DataCacheInstances": {
       "default": { "Provider": "Redis" }
@@ -278,6 +285,7 @@ docker compose -f samples/CacheOrchestrator.Sample/labs/compose/03-multi.yml dow
 ```json
 {
   "Cache": {
+    "EmitDiagnosticsHeaders": true,
     "OutputCache": { "Provider": "InMemory" },
     "DataCacheInstances": {
       "default": { "Provider": "Redis" }
@@ -289,7 +297,6 @@ docker compose -f samples/CacheOrchestrator.Sample/labs/compose/03-multi.yml dow
       "Bus": {
         "Enabled": true,
         "Membership": "Static",
-        "ApiKey": "dev-admin-key",
         "Static": {
           "Instances": [
             { "Id": "playground-a", "Url": "http://playground-a:8080" },
@@ -357,6 +364,7 @@ docker compose -f samples/CacheOrchestrator.Sample/labs/compose/04-bus.yml down 
 ```json
 {
   "Cache": {
+    "EmitDiagnosticsHeaders": true,
     "OutputCache": {
       "Provider": "Redis",
       "Redis": { "Configuration": "redis-oc:6379" }
@@ -371,7 +379,6 @@ docker compose -f samples/CacheOrchestrator.Sample/labs/compose/04-bus.yml down 
       "Bus": {
         "Enabled": true,
         "Membership": "Static",
-        "ApiKey": "dev-admin-key",
         "Static": {
           "Instances": [
             { "Id": "playground-a", "Url": "http://playground-a:8080" },
@@ -457,6 +464,7 @@ docker compose -f samples/CacheOrchestrator.Sample/labs/compose/05-dual-redis-bu
 ```json
 {
   "Cache": {
+    "EmitDiagnosticsHeaders": true,
     "EdgeInstances": {
       "varnish": {
         "Provider": "Varnish",
@@ -557,7 +565,7 @@ Other simplifications exist for the same reason: **focus on cache behaviour** (O
 | Symptom | Check |
 |---------|--------|
 | `Bind for 0.0.0.0:9090` (or `5289` / `5290` / `5188` / `6379`) **failed: port is already allocated** | Another lab still holds the port. Run that stage’s **Clean Docker** command (`down -v`) first. Only one lab stack at a time. |
-| Admin instance Down | Playground healthy? ApiKey `dev-admin-key`? |
+| Admin instance Down | Check Playground health and matching `CO_LAB_ADMIN_KEY` values. |
 | Metrics empty | Traffic generated? Wait ~5–10s scrape; Prometheus targets UP? |
 | Redis connection errors | Stage config uses service name `redis` / `redis-oc` / `redis-fc`, not `localhost` inside containers |
 | Settings back to defaults after `down` (stages 01–02) | Expected for single-node labs |

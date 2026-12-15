@@ -1,5 +1,4 @@
 using CacheOrchestrator.Entity;
-using System.Globalization;
 
 namespace CacheOrchestrator.Orchestration;
 
@@ -73,7 +72,7 @@ public static class CacheOrchestratorDomainContextExtensions
         cache.GetOrCreateEntityAsync(
             domain,
             logicalKey,
-            FormatId(resourceId),
+            ResourceId.Format(resourceId),
             factory,
             defaultEntityKind,
             cancellationToken);
@@ -121,15 +120,8 @@ public static class CacheOrchestratorDomainContextExtensions
         cache.GetOrCreateEntityAsync(
             domain,
             logicalKey,
-            FormatId(resourceId),
+            ResourceId.Format(resourceId),
             factory,
             defaultEntityKind,
             cancellationToken);
-
-    private static string FormatId<TId>(TId id) where TId : notnull =>
-        id switch
-        {
-            IFormattable formattable => formattable.ToString(null, CultureInfo.InvariantCulture),
-            _ => id.ToString() ?? string.Empty
-        };
 }

@@ -24,7 +24,7 @@ Start with one response, move to aggregate telemetry, and use Admin mutations on
 
 ## Read one request with `X-CacheOrchestrator`
 
-Domain endpoints emit `X-CacheOrchestrator` by default:
+Set `Cache:EmitDiagnosticsHeaders` to `true` on a trusted test host to inspect individual domain responses. The library defaults to `false`. Both samples and the Playground labs enable the header. A typical response looks like this.
 
 ```http
 X-CacheOrchestrator: domain=catalog; version=v1; client=public; phase=n/a; oc=miss; dc=miss; fa=run; ms=12
@@ -54,7 +54,7 @@ Common flows:
 
 Use `curl` or disable the browser cache while diagnosing. If a browser serves its own fresh copy, the request never reaches the application and no new server header is produced.
 
-Set `Cache:EmitDiagnosticsHeaders` to `false` when exposing domain names and cache state to public clients is undesirable. Metrics, traces, logs, `Cache-Control`, and ETags continue to work.
+In Admin Console, open **Instances** and select an instance to see its current header setting. Leave it off on public hosts unless clients need diagnostic details. Metrics, traces, logs, `Cache-Control`, and ETags continue to work.
 
 Full field semantics: [Observability](../reference/observability.md#x-cacheorchestrator-response-header).
 
@@ -183,13 +183,13 @@ See [Topologies](topologies.md) and [Cluster bus](../reference/cluster-bus.md) f
 >  [ ] Restrict Prometheus and diagnostic headers when their labels reveal sensitive deployment details.
 >  [ ] Audit invalidation and settings mutations outside the cache process when required.
 >
-> An enabled Admin API with an empty key is suitable only for isolated local development and produces a warning.
+> Enabling Admin without a nonblank key fails startup. Only on isolated development hosts, `Cache:Admin:AllowUnauthenticated: true` explicitly permits keyless access and logs a warning.
 
 ## Use a short incident checklist
 
 When cached output appears wrong:
 
-1. Reproduce with the browser cache disabled and capture `X-CacheOrchestrator`.
+1. Reproduce with the browser cache disabled. Capture `X-CacheOrchestrator` if enabled, or use server-side traces and metrics.
 2. Confirm the resolved `domain`, client policy, and schedule phase.
 3. Decide whether the response came from Client Cache, Output Cache, Data Cache, or the factory.
 4. Check auth and vary inputs before assuming the stored value is wrong.

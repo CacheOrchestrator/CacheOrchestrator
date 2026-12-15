@@ -47,6 +47,10 @@ Optional L2: configure HybridCache / `IDistributedCache` as usual (outside this 
 
 Keys and tags are namespaced before they reach HybridCache, so applications can safely share a distributed store when their `Cache:Namespace` values differ.
 
+In a multi-instance deployment, a shared L2 does not clear other instances' L1 entries. This includes footprint markers for dependencies and aliases. A peer can serve stale data until its local TTL expires. For prompt refresh, deliver invalidations to all peers via HttpBus and verify delivery, or use FusionCache with a backplane.
+
+At startup the host warns when a distributed cache is present without an enabled bus and peer membership. A single instance needs no bus. For multiple instances, see [HybridCache with HttpBus](https://github.com/CacheOrchestrator/CacheOrchestrator/blob/main/docs/reference/data-cache.md#hybridcache-provider) for registration and delivery checks.
+
 ## Documentation
 
 - [README](https://github.com/CacheOrchestrator/CacheOrchestrator/blob/main/README.md)

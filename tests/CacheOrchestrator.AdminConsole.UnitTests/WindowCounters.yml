@@ -1,0 +1,83 @@
+# Run with promtool test rules WindowCounters.yml
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'events_total{domain="reset"}'
+        values: '100 110 0 1 4 7'
+      - series: 'events_total{domain="new"}'
+        values: '_ _ _ _ _ 5'
+      - series: 'events_total{domain="gone"}'
+        values: '4 8 10 stale _ _'
+      - series: 'events_total{domain="shared",instance_id="a"}'
+        values: '100 110 0 1 4 7'
+      - series: 'events_total{domain="shared",instance_id="b"}'
+        values: '4 8 10 10 10 10'
+      - series: 'events_total{domain="shared",instance_id="c"}'
+        values: '_ _ _ _ _ 5'
+      - series: 'events_total{domain="newreset"}'
+        values: '_ 5 5 0 0 0'
+      - series: 'events_total{domain="newreset2"}'
+        values: '_ 5 5 0 1 1'
+      - series: 'events_total{domain="newgrowth"}'
+        values: '_ 5 7 0 1 1'
+      - series: 'events_total{domain="oldreset"}'
+        values: '100 110 0 0 0 7'
+      - series: 'events_total{domain="twice"}'
+        values: '_ 5 0 3 0 2'
+      - series: 'events_total{domain="higher"}'
+        values: '_ 5 7 0 8 10'
+      - series: 'events_total{domain="newgone"}'
+        values: '_ 5 0 1 stale _'
+    promql_expr_test:
+      - expr: 'sum by (domain) (((last_over_time(events_total[5m]) + (((max_over_time(events_total[5m]) > last_over_time(events_total[5m])) and (resets(events_total[5m1ms]) == 1)) or sum_over_time((events_total offset 5s > events_total)[5m:5s]))) unless events_total offset 5m) or (round(increase(events_total[5m1ms])) and (resets(events_total[5m1ms]) > 0)) or ((last_over_time(events_total[5m]) - events_total offset 5m) >= 0) or last_over_time(events_total[5m]))'
+        eval_time: 5m
+        exp_samples:
+          - labels: '{domain="reset"}'
+            value: 17
+          - labels: '{domain="shared"}'
+            value: 28
+          - labels: '{domain="new"}'
+            value: 5
+          - labels: '{domain="gone"}'
+            value: 6
+          - labels: '{domain="newreset"}'
+            value: 5
+          - labels: '{domain="newreset2"}'
+            value: 6
+          - labels: '{domain="newgrowth"}'
+            value: 8
+          - labels: '{domain="oldreset"}'
+            value: 17
+          - labels: '{domain="twice"}'
+            value: 10
+          - labels: '{domain="higher"}'
+            value: 17
+          - labels: '{domain="newgone"}'
+            value: 6
+  - interval: 5s
+    input_series:
+      - series: 'events_total{domain="fast"}'
+        values: '_ 1 5 20 110 0 1 120+0x173'
+      - series: 'events_total{domain="lower"}'
+        values: '_ 1 5 20 110 0 1 100+0x173'
+      - series: 'events_total{domain="recovered"}'
+        values: '_ 1 5 20 110 0 120+0x174'
+      - series: 'events_total{domain="shifted"}'
+        values: '_ _ 1 5 20 110 0 1 120+0x172'
+      - series: 'events_total{domain="twiceFast"}'
+        values: '_ 1 5 20 110 0 1 120 0 1 10+0x170'
+    promql_expr_test:
+      - expr: 'sum by (domain) (((last_over_time(events_total[900s]) + (((max_over_time(events_total[900s]) > last_over_time(events_total[900s])) and (resets(events_total[900s1ms]) == 1)) or sum_over_time((events_total offset 5s > events_total)[900s:5s]))) unless events_total offset 900s) or (round(increase(events_total[900s1ms])) and (resets(events_total[900s1ms]) > 0)) or ((last_over_time(events_total[900s]) - events_total offset 900s) >= 0) or last_over_time(events_total[900s]))'
+        eval_time: 15m
+        exp_samples:
+          - labels: '{domain="fast"}'
+            value: 230
+          - labels: '{domain="lower"}'
+            value: 210
+          - labels: '{domain="recovered"}'
+            value: 230
+          - labels: '{domain="shifted"}'
+            value: 230
+          - labels: '{domain="twiceFast"}'
+            value: 240

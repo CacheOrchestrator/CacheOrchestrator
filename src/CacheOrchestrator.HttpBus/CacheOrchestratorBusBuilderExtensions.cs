@@ -37,7 +37,8 @@ public static class CacheOrchestratorBusBuilderExtensions
         ArgumentNullException.ThrowIfNull(builder);
         ArgumentException.ThrowIfNullOrWhiteSpace(configSection);
 
-        builder.Services.AddHttpClient(HttpClusterCommandBus.HttpClientName);
+        builder.Services.AddHttpClient(HttpClusterCommandBus.HttpClientName)
+            .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false });
         builder.Services.AddOptions<HttpBusOptions>()
             .Bind(builder.Configuration.GetSection(configSection))
             .ValidateOnStart();

@@ -18,7 +18,14 @@ internal static class EntityFootprintStaging
 
         ICacheOrchestratorFeature feature = CacheOrchestratorFeatureAccessor.GetOrCreate(http);
 
-        feature.PendingEntityFootprint = feature.PendingEntityFootprint is { } previous ? previous.Merge(footprint) : footprint;
+        if (feature.PendingEntityFootprint is { } previous)
+        {
+            // Merge replaces the primary. The response still depends on the earlier read.
+            if (previous.Primary is { } prior && footprint.Primary is { } next && prior != next)
+                previous = previous.WithDependsOn([prior]);
+            footprint = previous.Merge(footprint);
+        }
+        feature.PendingEntityFootprint = footprint;
         CacheResponseTagStaging.Update(http);
     }
 }

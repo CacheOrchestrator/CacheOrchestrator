@@ -35,6 +35,12 @@ All under `Cache:Domains:{name}:` (and `DomainDefaults`).
 
 The layer-specific dimensions live in their nested sections: `DataCache.VaryOnEncoding`, `DataCache.VaryOnPublicAddress`, `OutputCache.EncodingNormalizationList`, and `OutputCache.VaryByHost`.
 
+Configured cookie and sensitive header dimensions force client `no-store` and Edge bypass on every variant, including missing values. Declaring a sensitive header via `AddHeader` also blocks downstream storage. Declare it unconditionally. These dimensions still partition server caches. Both Output Cache and Data Cache hash sensitive header values with their original order and boundaries. A single value containing a comma differs from two separate values.
+
+For raw, non-sensitive headers used in cache keys, Output Cache preserves the order and boundaries of the values received by ASP.NET Core. Two separate `X-Sort` values `name` and `date` select a different entry from the reverse order or a single `name,date` value. The handler sees the original order and the response still advertises `Vary: X-Sort` when enabled.
+
+When Output Cache is off or a cache identity contract returns no material, a cacheable client response still needs `Vary`. With `EmitResponseVary` enabled, the policy merges non-sensitive header names from the domain and `ICacheVaryBuilder.AddHeader` calls with the endpoint's existing `Vary` tokens. Contributors run with the Output Cache surface even when only response header names are needed. The policy skips built-in query, cookie and user key generation on that path.
+
 Normalization changes cache identity, not the request. CacheOrchestrator stores the canonical single token or complete original negotiation as named vary material for both Output Cache and Data Cache while the endpoint handler continues to see the original `Accept`, `Accept-Language`, and `Accept-Encoding` headers. The response `Vary` header advertises configured non-secret header dimensions even when the request omits them, so intermediate caches do not pin a default representation.
 
 The normalization lists do **not** negotiate a representation or enumerate everything an endpoint can produce. They canonicalize the spelling of one exact, parameter-free token (for example `GZIP` to `gzip`). A header such as `br;q=0,gzip;q=1,*;q=0.5`, `application/xml, */*`, or `en-US` is retained completely unless it is itself one exact configured token. This preserves formatter, compression, and localization decisions, including explicit exclusions and region differences. Applications that intentionally share additional representations can supply an `ICacheVaryContributor` with the same identity contract as their endpoint.
@@ -79,15 +85,16 @@ The normalization lists do **not** negotiate a representation or enumerate every
 |---------|---------|-------|
 | `AuthBypassMode` | `AuthenticatedOrAuthorization` | Controls which authentication signals bypass server caching. |
 | `VaryOutputCacheByUser` | `true` | Partition by user / Authorization hash when caching auth |
+| `RequireAllAuthClaims` | `false` | Require the full configured identity for both server caches. |
 | `VaryByAuthClaims` | `null` | Claim types defining the sharing boundary (e.g. `sub` plus `tenant_id` for per-user caching). |
 | `AuthVaryIncludeAuthorizationHash` | `true` | Fallback hash of `Authorization` when no identity |
 | `TreatAuthorizationAsAuthSignal` | `true` | `Authorization` counts for OR-mode / vary (API keys / gateways) |
 | `DataCacheRespectAuthBypass` | **`true`** | Data Cache skips when Output Cache would bypass for authentication. Set `false` only for [shared Data Cache under Output Cache auth bypass](#shared-data-cache-under-output-cache-auth-bypass). |
-| `ClientCache.ForcePrivateWhenAuthenticated` | `true` | Changes a configured public Client Cache policy to private for a signed-in identity. |
+| `ClientCache.ForcePrivateWhenAuthenticated` | `true` | Changes a public client policy to private for a signed-in identity or an `Authorization` header counted as an authentication signal. |
 
 There is no inverse “Output Cache respects Data Cache” setting: Output Cache owns the request bypass through `AuthBypassMode`. `DataCacheRespectAuthBypass` only decides whether Data Cache follows the same signal.
 
-HTTP Data Cache includes **auth-user** in the key only when `AuthBypassMode` is `Never` **or** `VaryByAuthClaims` is set (`ShouldIncludeAuthUserVary`). Output Cache still varies by `auth-user` whenever authenticated traffic is cached and `VaryOutputCacheByUser` is true.
+HTTP Data Cache includes **auth-user** when user variation is enabled and either `VaryByAuthClaims` is set or the bypass mode allows some authenticated traffic (`Never`, `AuthenticatedIdentityOnly` or `AuthorizationHeaderOnly`). Output Cache still varies by `auth-user` whenever authenticated traffic is cached and `VaryOutputCacheByUser` is true.
 
 ### `AuthBypassMode`
 
@@ -98,11 +105,31 @@ HTTP Data Cache includes **auth-user** in the key only when `AuthBypassMode` is 
 | `AuthorizationHeaderOnly` | Only `Authorization` header |
 | `AuthenticatedOrAuthorization` | Default (Identity **or** Authorization) |
 
+### Authentication warnings at startup
+
+The ASP.NET Core host logs one warning per affected domain under `CacheOrchestrator.Configuration.DomainAuthStartupDiagnostics`. It applies `DomainDefaults` before checking overrides. With no named domains it checks the defaults alone. Domains with both server caches disabled are skipped. The check runs at startup only and leaves cache behavior unchanged.
+
+| Warning | What to check |
+|---|---|
+| `AuthorizationHeaderOnly` with `RequireAllAuthClaims=false` | Cookie authentication alone allows a cache lookup. Use `AuthenticatedOrAuthorization` to bypass signed-in requests. |
+| Partial claims or a name used as a key | Two users can share the same name or tenant. For personalized data, select a unique identifier and every relevant tenant or issuer claim, then enable `RequireAllAuthClaims`. |
+| `VaryOutputCacheByUser=false` with a policy that allows sharing | Confirm that all callers sharing the key can receive the same response. |
+| `DataCacheRespectAuthBypass=false` | Check that the factory can safely share its result when authentication bypasses Output Cache. Restore the default `true` for personalized data. |
+| Strict claims with user variation disabled or no claim types | Both server caches bypass every request. Enable user variation and supply `VaryByAuthClaims`. |
+
 **Private dashboard (cache Output Cache and Data Cache per user):**
 
-When at least one configured `VaryByAuthClaims` claim has a nonblank value, only the available configured claims enter `auth-user` material. The library does **not** append a user id or require every configured claim to be present. Include a stable per-user claim whenever the response must separate users. Tenant-only claims share one entry across users in that tenant; the same sharing occurs with `[ "sub", "tenant_id" ]` when `sub` is missing but `tenant_id` is present.
+For personal data, enable `RequireAllAuthClaims` and select a stable per-user claim plus every relevant tenant or issuer dimension. The primary identity must be authenticated and have exactly one nonblank value per selected type. Missing or ambiguous claims, an empty list, or disabled user variation bypass both server caches even with `DataCacheRespectAuthBypass: false`. Authentication must run first. The application remains responsible for authorization and for choosing claims that uniquely identify the user.
 
-The resolver uses the following precedence when auth-user vary is enabled:
+Strict mode computes the identity fingerprint once per request and domain. After identity resolution and vary contribution the pipeline checks the current claims against the snapshot, including uniqueness. A detected change bypasses both caches for that domain for the rest of the request, even if the original claims return. Direct callers of `DomainAuthEvaluator.ResolveAuthenticatedVaryKey` must first check eligibility. An incomplete strict identity raises `InvalidOperationException`. Custom key generators must preserve the authenticated vary dimension.
+
+Give each contributor its own key, for example `app-tenant`. Both server caches keep an `auth-user` contribution separate from the user identity. Strict mode hashes the contribution as well as the required identity. Changing either dimension changes the key.
+
+On endpoints with the domain Output Cache policy, this setting enforces client `NoStore`, disables generated ETags and excludes shared Edge caching even for HTTP methods without a cache identity binding. Data-only calls do not install a response policy. The configured auth bypass mode still applies. Select `Never` to allow eligible requests through. Use the configuration file to change this setting. Drain older hosts and purge previous shared copies when tightening access.
+
+With the default `RequireAllAuthClaims: false`, only available configured claims enter the key. If `sub` is missing from `[ "sub", "tenant_id" ]`, users in the same tenant can share entries.
+
+Default identity selection follows this order.
 
 | Condition | Selected identity material |
 |-----------|----------------------------|
@@ -112,7 +139,7 @@ The resolver uses the following precedence when auth-user vary is enabled:
 | No usable identity above, `AuthVaryIncludeAuthorizationHash` is true, and the Authorization header is nonempty | A hash of the complete Authorization header. Different tokens can produce different cache entries for the same user. |
 | No material above is available | The shared sentinel `auth`. It does not identify an individual user. |
 
-These fallbacks do not independently bypass caching. With `AuthBypassMode: Never`, callers whose selected identity material is equal can share server entries, including callers who reach `auth`. `Cache-Control: private` affects downstream caches and does not separate users in Output Cache or Data Cache.
+With user variation enabled, an authentication signal that resolves only to `auth` bypasses Output Cache and, by default, Data Cache. Equal names or partial claim sets can still share entries. Anonymous requests to endpoints carrying authorization metadata bypass both stores unless `AllowAnonymous` applies. Keep authentication and authorization ahead of Output Cache. `Cache-Control: private` affects downstream caches and does not separate users in Output Cache or Data Cache.
 
 Use the claim type names actually present after authentication/claim mapping; `ClaimTypes.NameIdentifier` is a URI, not the literal string `NameIdentifier`. For personalized responses, the application must ensure the selected material is present, stable and unique within the cache's sharing boundary. Enforce that contract in authentication before enabling per-user caching; otherwise retain the default authenticated-request bypass.
 
@@ -121,8 +148,9 @@ Use the claim type names actually present after authentication/claim mapping; `C
 "user-dashboard": {
   "AuthBypassMode": "Never",
   "VaryOutputCacheByUser": true,
+  "RequireAllAuthClaims": true,
   "VaryByAuthClaims": [ "sub", "tenant_id" ],
-  "ClientCache": { "Cacheability": "Private" }
+  "ClientCache": { "Cacheability": "NoStore" }
 }
 }
 ```
@@ -134,8 +162,9 @@ Use the claim type names actually present after authentication/claim mapping; `C
 "tenant-catalog": {
   "AuthBypassMode": "Never",
   "VaryOutputCacheByUser": true,
+  "RequireAllAuthClaims": true,
   "VaryByAuthClaims": [ "tenant_id" ],
-  "ClientCache": { "Cacheability": "Private" }
+  "ClientCache": { "Cacheability": "NoStore" }
 }
 }
 ```
@@ -209,6 +238,12 @@ Most contributors should add the same dimension to both surfaces, as the example
 - Sensitive header names (`Authorization`, `Cookie`, `X-Api-Key`, …) added via `AddHeader` are hashed automatically and never advertised on response `Vary`.
 - Full key-shape replacement is still available via `IDomainKeyGenerator`.
 - The full application extension-point catalog is in [Extensibility](extensibility.md).
+
+### Reserved vary names
+
+Use stable application names such as `app-tenant` for `AddValue` and `AddHashedValue`. Both server caches reserve `auth-user` and the prefixes `cookie:`, `hdr:`, `normalized:` and `co-app:`. They store matching contributions separately even when the corresponding request input is absent. Existing contributors using these names will see cold reads on both layers after upgrading.
+
+Output Cache also reserves `cache-domain`, `data-version`, `cache-policy` and the prefixes `co-id:` (endpoint identity) and `co-vary:` (escaped names). Detail endpoints combine `cache-entity` with the entity tag. Reserved name matching is case-insensitive. Escaped names preserve the original casing and escape the prefix itself. Reusing the same application key across contributors still gives the last contributor precedence.
 
 ## Security checklist
 

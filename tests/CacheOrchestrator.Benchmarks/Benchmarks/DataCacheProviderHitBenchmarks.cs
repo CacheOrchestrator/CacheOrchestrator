@@ -154,7 +154,7 @@ public class DataCacheProviderHitBenchmarks
             {
                 HardTtlSeconds = specific.HardTtlSeconds ?? defaults.HardTtlSeconds ?? 43200,
                 FailSafeSeconds = specific.FailSafeSeconds ?? defaults.FailSafeSeconds ?? 86400,
-                EagerRefreshRatio = specific.EagerRefreshRatio ?? defaults.EagerRefreshRatio ?? 0.9,
+                EagerRefreshRatio = specific.EagerRefreshRatio ?? defaults.EagerRefreshRatio ?? 0d,
                 JitterSeconds = specific.JitterSeconds ?? defaults.JitterSeconds ?? 60,
                 FactorySoftTimeoutSeconds = specific.FactorySoftTimeoutSeconds
                     ?? defaults.FactorySoftTimeoutSeconds

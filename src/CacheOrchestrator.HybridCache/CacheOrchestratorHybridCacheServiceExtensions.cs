@@ -29,6 +29,7 @@ public static class CacheOrchestratorHybridCacheServiceExtensions
         // AspNetCore AddCacheOrchestrator registers Fusion via TryAdd — replace for Hybrid topology.
         services.RemoveAll<IDataCacheProvider>();
         services.AddSingleton<IDataCacheProvider, HybridDataCacheProvider>();
+        services.AddHostedService<HybridCacheStartupDiagnostics>();
         services.TryAddEnumerable(
             ServiceDescriptor.Singleton<IValidateOptions<CacheOrchestrator.Configuration.CacheOrchestratorOptions>, HybridCacheOptionsValidator>());
         return services;

@@ -1,5 +1,6 @@
 using CacheOrchestrator.Admin;
 using CacheOrchestrator.Diagnostics;
+using CacheOrchestrator.Identity;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Routing;
 
@@ -12,7 +13,8 @@ public static class ApplicationBuilderExtensions
 {
     /// <summary>
     /// Adds the necessary middleware for CacheOrchestrator.
-    /// Call this after <c>UseRouting()</c> and before Map* endpoints.
+    /// Call after routing and, for protected routes, after authentication and authorization.
+    /// A cache hit can complete the response without running the endpoint.
     /// </summary>
     /// <param name="app">The application builder.</param>
     /// <returns>The same <paramref name="app"/> for chaining.</returns>
@@ -22,6 +24,13 @@ public static class ApplicationBuilderExtensions
 
         // Output Cache must run before endpoints
         app.UseOutputCache();
+
+        // A data-only endpoint may bind the request body before its first cache lookup.
+        app.Use(static (http, next) =>
+        {
+            CacheIdentityBodyHasher.PrepareForDataCache(http);
+            return next(http);
+        });
 
         // Runs only after an Output Cache miss/bypass/off reaches the application pipeline.
         app.UseMiddleware<DirectFactoryTelemetryMiddleware>();

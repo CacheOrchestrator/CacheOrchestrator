@@ -1,5 +1,6 @@
 using CacheOrchestrator.Configuration;
 using CacheOrchestrator.Entity;
+using CacheOrchestrator.Identity;
 using CacheOrchestrator.OutputCache;
 using CacheOrchestrator.Vary;
 using Microsoft.AspNetCore.Http;
@@ -57,6 +58,18 @@ public class DomainOutputCachePolicyTests
     // =========================
     // CacheRequestAsync ï¿½ early exits
     // =========================
+
+    [Fact]
+    public async Task UnresolvedDomain_WithoutDiagnosticsOptions_RemovesPreviousHeader()
+    {
+        var policy = new DomainOutputCachePolicy(_ => string.Empty);
+        var (context, http) = CreateContext();
+        http.RequestServices = new ServiceCollection().BuildServiceProvider();
+        http.Response.Headers["X-CacheOrchestrator"] = "previous response";
+        await policy.CacheRequestAsync(context, CancellationToken.None);
+        Assert.False(http.Response.Headers.ContainsKey("X-CacheOrchestrator"));
+        Assert.Equal("no-store", http.Response.Headers.CacheControl.ToString());
+    }
 
     [Fact]
     public async Task CacheRequestAsync_WhenDomainIsEmpty_DoesNotEnableCaching()
@@ -335,6 +348,41 @@ public class DomainOutputCachePolicyTests
         context.CacheVaryByRules.CacheKeyPrefix.Should().Be("test-oc");
     }
 
+    private sealed class CollidingVaryContributor : ICacheVaryContributor
+    {
+        public void Contribute(CacheVaryContext context, ICacheVaryBuilder builder)
+        {
+            builder.AddValue("cache-policy", "a|b");
+            builder.AddHashedValue(" CACHE-POLICY ", "secret");
+            builder.AddValue("co-vary:" + Convert.ToHexString(Encoding.UTF8.GetBytes("cache-policy")), "literal");
+            builder.AddValue("data-version", string.Empty);
+            builder.AddValue("co-id:q", "app-query");
+            builder.AddValue("app-tenant", "shop");
+        }
+    }
+
+    [Fact]
+    public async Task CacheRequestAsync_KeepsReservedNamesAndEscapedContributionsDistinct()
+    {
+        var policy = new DomainOutputCachePolicy("products");
+        var options = CreateEffectiveConfig(version: "v1");
+        DomainCachePolicyGeneration.Apply(options);
+        var (context, _) = CreateContext(customOptions: options, varyContributor: new CollidingVaryContributor());
+
+        await policy.CacheRequestAsync(context, TestContext.Current.CancellationToken);
+        CacheIdentityApplicator.ApplyToOutputCache(context,
+            new CacheIdentityMaterial([new KeyValuePair<string, string>("q", "contract-query")]));
+
+        var values = context.CacheVaryByRules.VaryByValues;
+        values["cache-policy"].Should().Be(options.OutputCachePolicyGeneration);
+        values["data-version"].Should().Be(options.VersionHex);
+        values["co-id:q"].Should().Be("contract-query");
+        values["app-tenant"].Should().Be("shop");
+        values.Where(pair => pair.Key.StartsWith("co-vary:", StringComparison.Ordinal))
+            .Select(pair => pair.Value).Should().BeEquivalentTo(
+                new[] { "a|b", "h:" + CacheVaryMaterializer.HashSegment("secret"), "literal", string.Empty, "app-query" });
+    }
+
     [Fact]
     public async Task CacheRequestAsync_WhenEntityRoute_AddsEntityTags()
     {
@@ -347,6 +395,20 @@ public class DomainOutputCachePolicyTests
         context.Tags.Should().Contain("domain:store");
         context.Tags.Should().Contain("entity:store:products:42");
         context.Tags.Should().Contain("entitykind:store:products");
+    }
+
+    [Fact]
+    public async Task EntityDimension_PreservesExistingVaryValue()
+    {
+        var policy = new DomainOutputCachePolicy("store", "id", "products");
+        var (context, http) = CreateContext(domain: "store");
+        http.Request.RouteValues["id"] = "Ab|c";
+        context.CacheVaryByRules.VaryByValues["cache-entity"] = "view-A";
+
+        await policy.CacheRequestAsync(context, TestContext.Current.CancellationToken);
+
+        context.CacheVaryByRules.VaryByValues["cache-entity"].Should().Be("entity:store:products:Ab%7Cc|view-A");
+        context.Tags.Should().Contain("entity:store:products:Ab%7Cc");
     }
 
     // =========================
@@ -452,6 +514,38 @@ public class DomainOutputCachePolicyTests
     }
 
     [Fact]
+    public async Task LateFootprint_PreservesServerTagsWithoutReopeningResponseHeaders()
+    {
+        var policy = new DomainOutputCachePolicy("products");
+        var (context, http) = CreateContext(contributor: Substitute.For<ICacheResponseContributor>());
+        var token = TestContext.Current.CancellationToken;
+        await policy.CacheRequestAsync(context, token);
+        await FlushHeadersAsync(http);
+
+        CacheOrchestrator.DataCache.EntityFootprintStaging.Stage(http, new EntityFootprint(new EntityRef("categories", "7")));
+        await policy.ServeResponseAsync(context, token);
+
+        http.Response.Headers.ContainsKey("X-CacheOrchestrator-Staged-Tags").Should().BeFalse();
+        context.Tags.Should().Contain("entity:products:categories:7");
+    }
+
+    [Fact]
+    public async Task HitWithoutStoredTags_DoesNotContributeProvisionalRouteTags()
+    {
+        var contributor = Substitute.For<ICacheResponseContributor>();
+        var policy = new DomainOutputCachePolicy("products");
+        var (context, http) = CreateContext(contributor: contributor);
+        var token = TestContext.Current.CancellationToken;
+        await policy.CacheRequestAsync(context, token);
+        await policy.ServeFromCacheAsync(context, token);
+        await FlushHeadersAsync(http);
+
+        await contributor.Received(1).ContributeAsync(Arg.Is<CacheResponseContext>(response =>
+            response.OutputCacheResult == OutputCacheResult.Hit
+            && !response.SharedCacheEligible && response.Tags.Count == 0), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task OnStarting_ThenServeResponse_ContributesOnlyOnce()
     {
         ICacheResponseContributor contributor = Substitute.For<ICacheResponseContributor>();
@@ -496,6 +590,90 @@ public class DomainOutputCachePolicyTests
 
         await contributor.Received(1).ContributeAsync(
             Arg.Any<CacheResponseContext>(),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Custom_options_cannot_enable_shared_caching_or_generated_etags_for_strict_domains(bool hit)
+    {
+        var contributor = Substitute.For<ICacheResponseContributor>();
+        var policy = new DomainOutputCachePolicy("products");
+        var (context, http) = CreateContext(contributor: contributor, customOptions: new DomainHttpCacheOptions
+        {
+            CoreOptions = new DomainCacheOptions { Domain = "products" },
+            RequireAllAuthClaims = true,
+            VaryByAuthClaims = ["sub"],
+            AuthBypassMode = AuthBypassMode.Never,
+            ClientForcePrivateWhenAuthenticated = false,
+            ClientCacheability = ClientCacheability.Public,
+            ClientTtlSeconds = 120,
+            ETagMode = ETagMode.Version,
+            ETag = "test"
+        });
+        http.User = new ClaimsPrincipal(new ClaimsIdentity([new Claim("sub", "alice")], "test"));
+        var token = TestContext.Current.CancellationToken;
+        await policy.CacheRequestAsync(context, token);
+        context.AllowCacheLookup.Should().BeTrue();
+        if (hit)
+            await policy.ServeFromCacheAsync(context, token);
+        await FlushHeadersAsync(http);
+        if (!hit)
+            await policy.ServeResponseAsync(context, token);
+        http.Response.Headers.CacheControl.ToString().Should().Be("no-store");
+        http.Response.Headers.ETag.Should().BeEmpty();
+        await contributor.Received(1).ContributeAsync(
+            Arg.Is<CacheResponseContext>(response => !response.SharedCacheEligible), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Pending_endpoint_callbacks_prevent_storage_and_can_tighten_privacy()
+    {
+        var contributor = Substitute.For<ICacheResponseContributor>();
+        var policy = new DomainOutputCachePolicy("products");
+        var (context, http) = CreateContext(contributor: contributor);
+        var token = TestContext.Current.CancellationToken;
+        await policy.CacheRequestAsync(context, token);
+        http.Response.OnStarting(() =>
+        {
+            http.Response.Headers.CacheControl = "no-store";
+            return Task.CompletedTask;
+        });
+        await policy.ServeResponseAsync(context, token);
+        context.AllowCacheStorage.Should().BeFalse();
+        await FlushHeadersAsync(http);
+        http.Response.Headers.CacheControl.ToString().Should().Be("no-store");
+        await contributor.Received(1).ContributeAsync(
+            Arg.Is<CacheResponseContext>(response => !response.SharedCacheEligible), Arg.Any<CancellationToken>());
+    }
+
+    [Theory]
+    [InlineData(true, "no-store", "no-store")]
+    [InlineData(false, "private, no-store", "no-store")]
+    [InlineData(true, "private", "private")]
+    [InlineData(false, "private", "private")]
+    public async Task EndpointRestriction_AppliesToBothResponseCallbacks(
+        bool headersFirst, string directive, string expectedClass)
+    {
+        var contributor = Substitute.For<ICacheResponseContributor>();
+        var policy = new DomainOutputCachePolicy("products");
+        var (context, http) = CreateContext(contributor: contributor);
+        var cancellationToken = TestContext.Current.CancellationToken;
+        await policy.CacheRequestAsync(context, cancellationToken);
+        http.Response.Headers.CacheControl = new StringValues(["must-revalidate", directive]);
+
+        if (headersFirst)
+            await FlushHeadersAsync(http);
+        await policy.ServeResponseAsync(context, cancellationToken);
+        if (!headersFirst)
+            await FlushHeadersAsync(http);
+
+        context.AllowCacheStorage.Should().BeFalse();
+        http.Response.Headers.CacheControl.ToString().Should().Contain(directive).And.Contain("must-revalidate");
+        http.Response.Headers["X-CacheOrchestrator"].ToString().Should().Contain("client=" + expectedClass);
+        await contributor.Received(1).ContributeAsync(
+            Arg.Is<CacheResponseContext>(response => !response.SharedCacheEligible),
             Arg.Any<CancellationToken>());
     }
 
@@ -580,6 +758,7 @@ public class DomainOutputCachePolicyTests
             httpOptions: new CacheOrchestratorHttpOptions { EmitDiagnosticsHeaders = false });
 
         await policy.CacheRequestAsync(context, CancellationToken.None);
+        http.Response.Headers["X-CacheOrchestrator"] = "previous response";
         await FlushHeadersAsync(http);
 
         http.Response.Headers.ContainsKey("X-CacheOrchestrator").Should().BeFalse();
@@ -609,7 +788,9 @@ public class DomainOutputCachePolicyTests
         int clientTtlMinSeconds = 60,
         TimeProvider? timeProvider = null,
         CacheOrchestratorHttpOptions? httpOptions = null,
-        ICacheResponseContributor? contributor = null)
+        ICacheResponseContributor? contributor = null,
+        DomainHttpCacheOptions? customOptions = null,
+        ICacheVaryContributor? varyContributor = null)
     {
         var http = new DefaultHttpContext();
         var responseFeature = new OnStartingResponseFeature();
@@ -618,7 +799,7 @@ public class DomainOutputCachePolicyTests
         http.Request.Method = method;
         http.Request.Path = "/api/products";
 
-        DomainHttpCacheOptions cfg = CreateEffectiveConfig(
+        DomainHttpCacheOptions cfg = customOptions ?? CreateEffectiveConfig(
             outputCacheEnabled,
             outputTtlSeconds,
             version,
@@ -639,6 +820,8 @@ public class DomainOutputCachePolicyTests
         var services = new ServiceCollection();
         services.AddSingleton(domainConfig);
         services.AddSingleton<CacheVaryMaterializer>();
+        if (varyContributor is not null)
+            services.AddSingleton(varyContributor);
         services.AddSingleton(typeof(ILogger<DomainOutputCachePolicy>), NullLogger<DomainOutputCachePolicy>.Instance);
         services.AddSingleton(timeProvider ?? TimeProvider.System);
         if (contributor is not null)
@@ -647,7 +830,7 @@ public class DomainOutputCachePolicyTests
         }
         IOptionsMonitor<CacheOrchestratorHttpOptions> monitor =
             new FixedOptionsMonitor<CacheOrchestratorHttpOptions>(
-                httpOptions ?? new CacheOrchestratorHttpOptions());
+                httpOptions ?? new CacheOrchestratorHttpOptions { EmitDiagnosticsHeaders = true });
         services.AddSingleton(monitor);
 
         http.RequestServices = services.BuildServiceProvider();

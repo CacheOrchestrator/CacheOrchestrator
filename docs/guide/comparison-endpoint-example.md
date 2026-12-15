@@ -34,6 +34,7 @@ Almost all of the table is **domain configuration**. The endpoint names the doma
 ```json
 {
   "Cache": {
+    "EmitDiagnosticsHeaders": true,
     "Domains": {
       "catalog": {
         "Version": "2026-08",
@@ -50,7 +51,7 @@ Almost all of the table is **domain configuration**. The endpoint names the doma
 }
 ```
 
-Default auth bypass keeps authenticated / `Authorization` traffic out of the shared Output Cache unless you opt into caching it. Vary and Accept normalization apply to **both** Output Cache and Data Cache keys. Client Cache Schedule drives `max-age` and `phase=` on `X-CacheOrchestrator`.
+Default auth bypass keeps authenticated / `Authorization` traffic out of the shared Output Cache unless you opt into caching it. Vary and Accept normalization apply to **both** Output Cache and Data Cache keys. Client Cache Schedule drives `max-age`. This example enables diagnostics to show `phase=` on `X-CacheOrchestrator`.
 
 ### Endpoint
 
@@ -78,7 +79,7 @@ await invalidator.InvalidateDomainAsync("catalog", cancellationToken);
 // or bump Domains:catalog:Version in shared config
 ```
 
-`Cache-Control` (including schedule ramp), Output Cache policy, Data Cache TTL/Version/vary/fail-safe, ETag, tags, and `X-CacheOrchestrator` come from the domain snapshot — not from endpoint-local helpers.
+`Cache-Control` (including schedule ramp), Output Cache policy, Data Cache TTL/Version/vary/fail-safe, ETag, tags, and the optional `X-CacheOrchestrator` header come from the domain snapshot — not from endpoint-local helpers.
 
 ---
 

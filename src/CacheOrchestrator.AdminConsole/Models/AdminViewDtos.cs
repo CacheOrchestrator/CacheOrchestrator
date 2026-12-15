@@ -96,7 +96,7 @@ public sealed class AdminDataCacheLayerDto
     public double? BypassShare { get; init; }
 
     /// <summary>
-    /// Request share: factoryRuns / requests (data-cache factory / miss path).
+    /// Request share: requests with factory work / requests (data-cache factory / miss path).
     /// Also known as origin share in CDN terms.
     /// </summary>
     public double? FactoryShare { get; init; }
@@ -117,7 +117,7 @@ public sealed class AdminDataCacheLayerDto
 
 /// <summary>
 /// Approximate pipeline breakdown of requests (shares of the same denominator).
-/// Exclusive serving mix: OC hit + FC fresh hit + factory invocations (FA run).
+/// Exclusive serving mix: OC hit + FC fresh hit + requests with factory work (FA run).
 /// FC stale is an overlay (subset of factory runs), not a fourth exclusive segment.
 /// Bypass is a layer skip reason (auth / no-store), not a mix bucket.
 /// </summary>
@@ -136,7 +136,7 @@ public sealed class AdminPipelineDto
     public double? StaleShare { get; init; }
 
     /// <summary>
-    /// Application factory/origin share of requests (factoryRuns / requests), including direct responses and data cache disabled.
+    /// Application factory/origin share of requests (requests with factory work / requests), including direct responses and data cache disabled.
     /// Also known as origin share. Exclusive mix sibling of OC hit and FC hit.
     /// </summary>
     public double? FactoryShare { get; init; }
@@ -364,10 +364,10 @@ public sealed class AdminEndpointStatsDto
 /// </summary>
 public sealed class CacheImpactKpiDto
 {
-    /// <summary><c>1 - factoryRuns/requests</c> when requests &gt; 0.</summary>
+    /// <summary><c>1 - factory requests / requests</c> when requests &gt; 0.</summary>
     public double? FactoryAvoidance { get; init; }
 
-    /// <summary><c>factoryRuns/requests</c> when requests &gt; 0.</summary>
+    /// <summary><c>factory requests / requests</c> when requests &gt; 0.</summary>
     public double? FactoryShare { get; init; }
 
     /// <summary>Average factory-path duration in milliseconds.</summary>

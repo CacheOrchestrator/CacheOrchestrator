@@ -213,7 +213,7 @@ internal sealed class DomainDataCacheService : IDomainDataCache
                 .ConfigureAwait(false);
         }
 
-        if (opts.DataCacheRespectAuthBypass && DomainAuthEvaluator.ShouldBypassForAuth(http, opts))
+        if (DomainAuthEvaluator.ShouldBypassDataCache(http, opts))
         {
             if (_logger.IsEnabled(LogLevel.Debug))
                 _logger.LogDebug("Data cache skipped due to auth bypass (DataCacheRespectAuthBypass)");
@@ -246,7 +246,9 @@ internal sealed class DomainDataCacheService : IDomainDataCache
                 .ConfigureAwait(false);
         }
 
-        if (await TryBypassForIdentityAsync(http, opts, cancellationToken).ConfigureAwait(false))
+        string? key = await TryGenerateKeyAsync(http, opts,
+            useEntityKey ? DomainCacheKeyShape.Entity : DomainCacheKeyShape.Url, cancellationToken).ConfigureAwait(false);
+        if (key is null)
         {
             return await InvokeFootprintFactoryUncachedAsync(
                     http,
@@ -258,11 +260,6 @@ internal sealed class DomainDataCacheService : IDomainDataCache
                     cancellationToken)
                 .ConfigureAwait(false);
         }
-
-        string key = _keyGenerator.Generate(new DomainCacheKeyContext(
-            opts,
-            http,
-            useEntityKey ? DomainCacheKeyShape.Entity : DomainCacheKeyShape.Url));
 
         EntityFootprint early = BuildEarlyFootprint(http, useEntityKey);
         DataCacheProviderOutcome providerOutcome = DataCacheProviderOutcome.Unknown;
@@ -287,6 +284,7 @@ internal sealed class DomainDataCacheService : IDomainDataCache
                         Domain = opts.Domain,
                         Key = key,
                         KeyIsPhysical = true,
+                        PinnedOptions = opts.CoreOptions,
                         OutcomeObserver = outcome => providerOutcome = outcome,
                         Footprint = early,
                         AdditionalTags = useEntityKey
@@ -454,7 +452,7 @@ internal sealed class DomainDataCacheService : IDomainDataCache
                 .ConfigureAwait(false);
         }
 
-        if (opts.DataCacheRespectAuthBypass && DomainAuthEvaluator.ShouldBypassForAuth(http, opts))
+        if (DomainAuthEvaluator.ShouldBypassDataCache(http, opts))
         {
             if (_logger.IsEnabled(LogLevel.Debug))
                 _logger.LogDebug("Data cache skipped due to auth bypass (DataCacheRespectAuthBypass)");
@@ -493,7 +491,8 @@ internal sealed class DomainDataCacheService : IDomainDataCache
                 .ConfigureAwait(false);
         }
 
-        if (await TryBypassForIdentityAsync(http, opts, cancellationToken).ConfigureAwait(false))
+        string? key = await TryGenerateKeyAsync(http, opts, DomainCacheKeyShape.Url, cancellationToken).ConfigureAwait(false);
+        if (key is null)
         {
             using Activity? bypassActivity = CacheOrchestratorActivitySource.Source.StartActivity("cache.dc.get_or_set");
             bypassActivity?.SetTag("domain", opts.Domain);
@@ -508,9 +507,6 @@ internal sealed class DomainDataCacheService : IDomainDataCache
                     cancellationToken)
                 .ConfigureAwait(false);
         }
-
-        string key = _keyGenerator.Generate(
-            new DomainCacheKeyContext(opts, http, DomainCacheKeyShape.Url));
 
         DataCacheProviderOutcome providerOutcome = DataCacheProviderOutcome.Unknown;
         bool factoryFailed = false;
@@ -528,6 +524,7 @@ internal sealed class DomainDataCacheService : IDomainDataCache
                         Domain = opts.Domain,
                         Key = key,
                         KeyIsPhysical = true,
+                        PinnedOptions = opts.CoreOptions,
                         OutcomeObserver = outcome => providerOutcome = outcome
                     },
                     async token =>
@@ -661,6 +658,16 @@ internal sealed class DomainDataCacheService : IDomainDataCache
             "CacheOutputWithDomain(domain, resourceRouteKey, entityKind), or SetEntityIdentity.");
     }
 
+    private async ValueTask<string?> TryGenerateKeyAsync(
+        HttpContext http, DomainHttpCacheOptions opts, DomainCacheKeyShape shape, CancellationToken cancellationToken)
+    {
+        if (await TryBypassForIdentityAsync(http, opts, cancellationToken).ConfigureAwait(false))
+            return null;
+
+        string key = _keyGenerator.Generate(new DomainCacheKeyContext(opts, http, shape));
+        return DomainAuthEvaluator.StrictIdentityChanged(http, opts) ? null : key;
+    }
+
     /// <summary>
     /// When endpoint identity metadata is present, builds material (unless Output Cache already did)
     /// and returns <see langword="true"/> when caching must be skipped (null material).
@@ -672,7 +679,8 @@ internal sealed class DomainDataCacheService : IDomainDataCache
         CancellationToken cancellationToken)
     {
         if (http.Features.Get<CacheIdentityFeature>() is CacheIdentityFeature existing
-            && existing.Resolved)
+            && existing.Resolved
+            && (existing.RevisionScope is not { } scope || scope == EntityRevisionScope.Capture(http, opts)))
         {
             return existing.Bypass;
         }
@@ -909,6 +917,27 @@ internal sealed class DomainDataCacheService : IDomainDataCache
         long? elapsedTicks,
         long? resultSizeBytes = null)
     {
+        CacheFactoryExecutionFeature execution = CacheFactoryExecutionFeatureAccessor.GetOrCreate(http);
+        execution.Observe(result);
+        // Data-only endpoints have no Output Cache callback to count the HTTP request.
+        if (!execution.DataOnlyCallbackRegistered && !http.Response.HasStarted
+            && !DomainOutputCachePolicy.HasResponsePolicy(http) && execution.DirectFactoryDomain != "_"
+            && (_adminStats.IsEnabled || CacheOrchestratorMetrics.IsOutputCacheEnabled))
+        {
+            execution.DataOnlyCallbackRegistered = true;
+            http.Response.OnStarting(static state =>
+            {
+                (HttpContext context, IAdminStatsCollector stats, string domain, CacheFactoryExecutionFeature feature) =
+                    ((HttpContext, IAdminStatsCollector, string, CacheFactoryExecutionFeature))state;
+                CacheOrchestratorMetricsHttpExtensions.ResolveEndpointKeys(context,
+                    stats.IsEnabled, CacheOrchestratorMetrics.IsOutputCacheEnabled, out string? endpoint, out string? route);
+                CacheOrchestratorMetrics.RecordOutput(domain, "off", route, feature.ServedBy);
+                if (stats.IsEnabled)
+                    stats.RecordOutput(endpoint, domain, "off");
+                return Task.CompletedTask;
+            }, (http, _adminStats, metricsDomain, execution));
+        }
+
         CacheOrchestratorMetricsHttpExtensions.ResolveEndpointKeys(
             http,
             forAdminStats: _adminStats.IsEnabled,

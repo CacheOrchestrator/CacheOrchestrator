@@ -163,8 +163,8 @@ internal sealed class HttpDomainSettingsPatchContributor : IDomainSettingsPatchC
         HttpDomainRuntimeOverride merged = context.Get<HttpDomainRuntimeOverride>() ?? new();
         CacheOrchestratorHttpOptions options = _options.CurrentValue;
         options.Domains.TryGetValue(context.Domain, out DomainHttpCacheSettings? specific);
-        double max = merged.ClientTtl?.TotalSeconds ?? specific?.ClientCache?.TtlSeconds ?? options.DomainDefaults.ClientCache?.TtlSeconds ?? 3600;
-        double min = merged.ClientTtlMin?.TotalSeconds ?? specific?.ClientCache?.TtlMinSeconds ?? options.DomainDefaults.ClientCache?.TtlMinSeconds ?? 60;
+        (int max, int min) = DomainClientCacheSettings.ResolveTtls(
+            specific?.ClientCache, options.DomainDefaults.ClientCache, merged);
         if (max > 0 && min > max)
             throw new ArgumentException("clientCache.ttlMinSeconds must be <= effective clientCache.ttlSeconds.");
     }
@@ -195,11 +195,18 @@ internal sealed class HttpDomainSettingsPatchContributor : IDomainSettingsPatchC
             ? result
             : throw new ArgumentException($"Setting '{id}' must be one of: {string.Join(", ", Enum.GetNames<T>())}.", id);
 
-    private static DateTimeOffset ReadDate(JsonElement value, string id) =>
-        value.ValueKind == JsonValueKind.String
-        && DateTimeOffset.TryParse(value.GetString(), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out DateTimeOffset result)
-            ? result.ToUniversalTime()
-            : throw new ArgumentException($"Setting '{id}' must be an ISO-8601 date-time.", id);
+    private static DateTimeOffset ReadDate(JsonElement value, string id)
+    {
+        if (value.ValueKind == JsonValueKind.String && value.GetString() is { Length: >= 17 } text
+            && text[10] == 'T'
+            && (text.EndsWith('Z') || (text[^6] is '+' or '-' && text[^3] == ':'))
+            && value.TryGetDateTimeOffset(out DateTimeOffset result))
+        {
+            return result.ToUniversalTime();
+        }
+
+        throw new ArgumentException($"Setting '{id}' requires an ISO-8601 date and time with Z or an explicit +/-HH:mm offset.", id);
+    }
 
     private static string[] ReadArray(JsonElement value, string id, int max)
     {

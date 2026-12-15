@@ -8,6 +8,22 @@ namespace CacheOrchestrator.AspNetCore.UnitTests.Identity;
 public class CacheIdentityBodyHasherTests
 {
     [Fact]
+    public async Task HashAsync_PartiallyConsumedForwardOnlyBody_DoesNotHashSuffix()
+    {
+        DefaultHttpContext http = new();
+        http.Request.Body = new NonSeekableStream("lime"u8.ToArray());
+        http.Request.ContentLength = 4;
+        http.Request.Body.ReadByte().Should().Be((int)'l');
+
+        var material = await CacheIdentityBodyHasher.HashAsync(
+            http.Request, 64, NullLogger.Instance, TestContext.Current.CancellationToken);
+
+        material.Should().BeNull();
+        using var reader = new StreamReader(http.Request.Body);
+        (await reader.ReadToEndAsync(TestContext.Current.CancellationToken)).Should().Be("ime");
+    }
+
+    [Fact]
     public async Task HashAsync_OversizedNonSeekableBody_BypassesIdentity_ButLeavesBodyReadable()
     {
         byte[] payload = Encoding.UTF8.GetBytes("0123456789abcdefghij"); // 20 bytes

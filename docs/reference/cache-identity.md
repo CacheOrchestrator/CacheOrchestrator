@@ -44,7 +44,7 @@ Contract   → reusable named extractor (DI); instance stored on endpoint metada
 >
 > When that is clear, the feature set fits the case: named contracts for structured body fields, content-hash for opaque documents, or Url when path/query alone identify the read.
 >
-> **Content-hash cost:** `.WithContentHashCacheIdentity` / `[ContentHashCacheIdentity]` **buffers** the request body (up to `maxBodyBytes`) and hashes it on the identity path. That adds CPU and temporary memory versus Url-only GET/HEAD. Prefer a named contract when you can extract a few stable fields; use content-hash when the body is opaque (typical GraphQL) and keep `maxBodyBytes` as tight as your largest legitimate query allows. Oversized bodies bypass caching (no silent truncation) and are logged at **Warning**.
+> **Content-hash cost.** `.WithContentHashCacheIdentity` and `[ContentHashCacheIdentity]` use `maxBodyBytes` to limit identity hashing. Rewind buffering can use memory and temporary disk space as the endpoint reads the full body. Configure request size limits on the server. Prefer a named contract when you can extract a few stable fields. For opaque bodies such as GraphQL documents, choose a limit that covers the largest query you want to cache. Oversized bodies bypass caching and are logged at **Warning**.
 
 ---
 
@@ -71,7 +71,7 @@ Identity bindings apply to **both** layers when each layer is in use:
 
 Identity does **not** call the Data Cache by itself. Without `GetOrSet*`, only Output Cache (if enabled) stores the HTTP response.
 
-The Data Cache provider-key shape is `co3:{escapedDomain}:{versionHex}:u:{hash}` (URL) or `…:e:{hash}` (entity); identity adds sorted `co-id:{name}` segments into the hash (named contract / content-hash). `CacheIdentities.Url` adds no extra segments. `null` material / content-hash oversize → Data Cache bypass for that request. Details: [cache-keys.md](cache-keys.md). Example wiring: [With Data Cache (GetOrSet)](#with-data-cache-getorset).
+The Data Cache provider-key shape is `co3.1:{escapedDomain}:{versionHex}:u:{hash}` (URL) or `…:e:{hash}` (entity); identity adds sorted `co-id:{name}` segments into the hash (named contract / content-hash). `CacheIdentities.Url` adds no extra segments. `null` material / content-hash oversize → Data Cache bypass for that request. Details: [cache-keys.md](cache-keys.md). Example wiring: [With Data Cache (GetOrSet)](#with-data-cache-getorset).
 
 ---
 
@@ -87,10 +87,13 @@ The Data Cache provider-key shape is `co3:{escapedDomain}:{versionHex}:u:{hash}`
 | `[ContentHashCacheIdentity(["POST"], MaxBodyBytes = 65536)]` | MVC form of content-hash |
 | `[CacheIdentity(["POST"], CacheIdentities.Url)]` | MVC form of Url identity on POST |
 | `AddCacheIdentityContract<T>()` | Register a singleton `ICacheIdentityContract` |
+| `AddEntityRevisionContract("product-revision", readRevision)` | Register a named [revision contract](invalidation.md#isolating-concurrent-entity-reads) for concurrent reads and writes |
 
 The same fluent calls and attributes accept **GET** and **HEAD** in the method list (for example `.WithCacheIdentity(["GET", "HEAD"], "…")`). The table uses **POST** because that is the usual opt-in; see [GET / HEAD with a custom identity](#get--head-with-a-custom-identity).
 
 ### Minimal API vs MVC
+
+Keep the default MVC convention enabled for controller attributes. It combines controller and action bindings during action discovery. Each method can appear only once across both levels, including inherited actions.
 
 | Intent | Minimal API | MVC |
 |--------|-------------|-----|
@@ -140,6 +143,10 @@ Use a contract when **Url or raw body hash is the wrong cache key** for your bus
 - Search criteria live in a **JSON body**, not in the URL — Url identity would ignore them; every POST would collide or miss incorrectly.
 - Only a **subset** of body fields matters (e.g. `q` + `sort` + `page`). UI-only fields must not fragment the cache.
 - Some requests must **not** be cached (empty query, drafts) — return `null`.
+
+A custom named contract makes the bound method server-cache-only. The response policy sends `no-store` and bypasses Edge on both hits and misses, including requests where the contract returns material. Otherwise an external cache could answer the next draft request before the contract runs. With Output Cache off, Data Cache evaluates the contract on demand. A client-only response needs no contract execution. The built-in `AddEntityRevisionContract` only controls server entries and suppresses generated ETags. Set client and Edge policy separately for revisioned data.
+
+**Content-hash is server-only.** On a domain endpoint, GET and POST bodies can distinguish two responses at the same URL. Browsers and Edge caches cannot use the server's body hash to select the right response. The policy sends `Cache-Control: no-store`, bypasses Edge and omits generated ETags on hits, misses and oversized requests, even with Output Cache switched off. Output Cache and Data Cache can still reuse entries for matching request bodies within the limit.
 
 Content-hash keys on the entire raw body (good for opaque GraphQL documents). A contract encodes *your* notion of “same search”.
 
@@ -237,6 +244,10 @@ app.MapPost("/api/reports/run", ...)
 
 ### With Data Cache (GetOrSet)
 
+For content-hash endpoints, call `UseCacheOrchestrator()` after routing and before the first body reader, including model binding. It enables rewinding for the bound method even when Output Cache is disabled or no Output Cache policy is attached. For a Data Cache-only endpoint, supply the domain to `GetOrSetAsync`. If an earlier middleware needs the body, enable buffering before that read and rewind it for the endpoint.
+
+The Data Cache bypasses a late content-hash lookup if a forward-only stream has no known length or the number of bytes read differs from `Content-Length`. A genuinely empty buffered body is a valid identity. Oversized bodies remain readable and bypass caching. The identity size limit bounds the hash input. Set server request size limits separately.
+
 Same identity binding feeds the Data Cache key when the handler uses `IDomainDataCache` and Data Cache is enabled on the domain:
 
 ```csharp
@@ -290,7 +301,7 @@ public sealed class GraphQlController : ControllerBase
 }
 ```
 
-Same body twice → Output Cache hit (`oc=hit`). Different query text → different hash → separate entry. Body larger than `MaxBodyBytes` → content-hash identity is skipped for that request (no Output Cache store for the identity path), but the endpoint can still read the **full** body. `MaxBodyBytes` limits only identity hashing, not the host request body size (use Kestrel / server limits for that).
+Same body twice → Output Cache hit (`oc=hit` with [diagnostics enabled](observability.md#controlling-emission)). Different query text → different hash → separate entry. Body larger than `MaxBodyBytes` → content-hash identity is skipped for that request (no Output Cache store for the identity path), but the endpoint can still read the **full** body. `MaxBodyBytes` limits only identity hashing, not the host request body size (use Kestrel / server limits for that).
 
 ### MVC controllers
 
@@ -348,7 +359,7 @@ POST examples stay in [DX examples](#dx-examples) and the [Minimal API vs MVC](#
 
 | Mechanism | When | Effect |
 |-----------|------|--------|
-| Roslyn analyzer **COIDENTITY001** | `dotnet build` / IDE, on attributes | Compile-time error if the same method is bound twice on one action |
+| Roslyn analyzer **COIDENTITY001** | `dotnet build` / IDE, on attributes | Compile-time error for duplicate HTTP methods on one action, including a public action inherited by a controller with its own binding |
 | Fluent / endpoint registration | `With*` conventions when metadata is applied | `InvalidOperationException` (endpoint + method) before the app serves requests |
 | Contract catalog | Host start / lazy resolve | Unknown contract name → `InvalidOperationException` |
 | Host build / integration tests | Building a web host with fluent duplicates | Surfaces fluent duplicates that the analyzer does not see in `Program.cs` |
@@ -361,7 +372,7 @@ If one request needs both field extraction and hashing, implement that in a **si
 
 - No identity metadata: the policy does not allocate an identity map, does not buffer the body, and does not resolve contracts — only the GET/HEAD + Url path runs.
 - With identity metadata: O(1) lookup by `request.Method`, then the binding already stored on the endpoint (no per-request name lookup).
-- Body I/O runs only for content-hash, or for contracts that read the body themselves. Content-hash buffering and hashing cost CPU and temporary memory proportional to the body size (bounded by `maxBodyBytes`); see the warning above.
+- Body I/O runs only for content-hash or for contracts that read the body themselves. Hashing reads at most `maxBodyBytes` plus one byte to detect overflow. Rewind buffering can use temporary storage as the application reads the rest of the body.
 - Content-hash oversize → **Warning** log, then bypass. Contract returning `null` → **Debug** log, then bypass.
 
 ---

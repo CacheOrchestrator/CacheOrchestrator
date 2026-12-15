@@ -38,7 +38,7 @@ public static class AdminApi
             ? "/cache-admin/local"
             : opts.Admin.RoutePrefix.TrimEnd('/');
 
-        if (string.IsNullOrEmpty(opts.Admin.ApiKey))
+        if (string.IsNullOrWhiteSpace(opts.Admin.ApiKey) && opts.Admin.AllowUnauthenticated)
         {
             ILogger? logger = endpoints.ServiceProvider.GetService<ILoggerFactory>()
                 ?.CreateLogger("CacheOrchestrator.Admin");
@@ -51,21 +51,36 @@ public static class AdminApi
         // Admin is operational traffic — never store responses in Output Cache.
         RouteGroupBuilder group = endpoints
             .MapGroup(prefix)
-            .AddEndpointFilter<AdminApiKeyEndpointFilter>()
+            .AddEndpointFilter(endpoints.ServiceProvider.GetRequiredService<AdminApiKeyEndpointFilter>())
             .WithTags("CacheOrchestrator Admin")
             .WithMetadata(new OutputCacheAttribute { NoStore = true });
 
         group.MapGet("/health", async (
             ICacheOrchestratorManagement management,
+            IOptionsMonitor<CacheOrchestratorHttpOptions> options,
             CancellationToken cancellationToken) =>
-            Results.Ok(await management.GetHealthAsync(cancellationToken).ConfigureAwait(false)));
+        {
+            AdminHealthDto health = await management.GetHealthAsync(cancellationToken).ConfigureAwait(false);
+            health.EmitDiagnosticsHeaders = options.CurrentValue.EmitDiagnosticsHeaders;
+            return Results.Ok(health);
+        });
 
         // Always available when Admin API is on (even without CacheOrchestrator.HttpBus).
         // Prevents SPA MapFallbackToFile HTML from being mistaken for JSON on probe misses.
         group.MapGet("/cluster/info", async (
             ICacheOrchestratorManagement management,
             CancellationToken cancellationToken) =>
-            Results.Ok(await management.GetClusterInfoAsync(cancellationToken).ConfigureAwait(false)));
+        {
+            try
+            {
+                return Results.Json(await management.GetClusterInfoAsync(cancellationToken).ConfigureAwait(false), WireOptions);
+            }
+            catch (HttpRequestException)
+            {
+                return Results.Json(new { error = "Cluster discovery unavailable." },
+                    statusCode: StatusCodes.Status503ServiceUnavailable);
+            }
+        });
 
         // Process-lifetime raw counters. Prefer OTEL/Prometheus for time-window analytics.
         // Kept for external tools; Admin Console stats UI uses Prometheus only.
@@ -154,13 +169,16 @@ public static class AdminApi
         return endpoints;
     }
 
+    // Confirmation fields such as busEnabled=false must survive host default suppression.
+    private static readonly System.Text.Json.JsonSerializerOptions WireOptions = new(System.Text.Json.JsonSerializerDefaults.Web);
+
     private static IResult MutationResult(AdminDomainMutationResultDto result) =>
         result.LocalInvalidationErrors.Count > 0
-            ? Results.Json(new { error = "Local settings invalidation incomplete.", localApplied = true, result },
+            ? Results.Json(new { error = "Local invalidation incomplete.", localApplied = true, result },
                 statusCode: StatusCodes.Status503ServiceUnavailable)
             : result.ClusterPublish is { AllSucceeded: false } publish
-            ? ClusterPublishIncomplete(result.Domain, publish, payload: null)
-            : Results.Ok(result);
+            ? ClusterPublishIncomplete(result.Domain, publish, result)
+            : Results.Json(result, WireOptions);
 
     private static IResult ClusterPublishIncomplete(
         string? domain,

@@ -5,7 +5,7 @@
 import { api } from "./api.js";
 import { $, main } from "./dom.js";
 import { esc } from "./format.js";
-import { setBreadcrumb } from "./router.js";
+import { beginNavigation, setBreadcrumb } from "./router.js";
 import * as shell from "./shell.js";
 import { shortError } from "./views-shared.js";
 
@@ -23,7 +23,7 @@ function overlayCatalog(catalog) {
   return (catalog || []).filter((s) => s.runtimeOverlay);
 }
 
-export async function renderOperations(params) {
+export async function renderOperations(params, isCurrent = beginNavigation()) {
   setBreadcrumb([]);
   const domainParam = params.get("domain") || "";
   const action = normalizeAction(params.get("action") || "invalidate");
@@ -34,6 +34,7 @@ export async function renderOperations(params) {
     api("/api/domain-settings/catalog").catch(() => ({ settings: [] })),
   ]);
 
+  if (!isCurrent()) return;
   const domains = (domainsFan?.data || [])
     .map((d) => d.name)
     .filter(Boolean)
@@ -175,7 +176,7 @@ export async function renderOperations(params) {
   actionEl.addEventListener("change", mountActionPanel);
   mountActionPanel();
 
-  function renderModeUsed(result) {
+  function renderModeUsed(result, operation) {
     const meta = $("#opModeUsed");
     if (!result) {
       meta.textContent = "No operation yet.";
@@ -192,7 +193,9 @@ export async function renderOperations(params) {
     const outcome = result.outcome
       ? ` · <span class="badge ${result.outcome === "success" ? "ok" : "bad"}">${esc(result.outcome)}</span>`
       : "";
-    meta.innerHTML = `${badge} · ${dist}${origin}${outcome}<br/><span class="muted">${esc(result.distributionSummary || "")}</span>`;
+    const stamp = operation === "version" && result.data?.effective?.version;
+    const version = stamp ? ` · Applied version <code>${esc(stamp)}</code>` : "";
+    meta.innerHTML = `${badge} · ${dist}${origin}${outcome}${version}<br/><span class="muted">${esc(result.distributionSummary || "")}</span>`;
   }
 
   function renderWriteAlert(result) {
@@ -228,7 +231,7 @@ export async function renderOperations(params) {
   function confirmRunWithUnreachable(downIds) {
     return new Promise((resolve) => {
       const existing = document.getElementById("opConfirmBackdrop");
-      if (existing) existing.remove();
+      existing?.querySelector("[data-op-confirm-cancel]")?.click();
 
       const list = downIds.map((id) => `<li><code>${esc(id)}</code></li>`).join("");
       const backdrop = document.createElement("div");
@@ -282,8 +285,22 @@ export async function renderOperations(params) {
     });
   }
 
+  const run = $("#opForm button[type=submit]");
+  let submitting = false;
   $("#opForm").addEventListener("submit", async (ev) => {
     ev.preventDefault();
+    if (!isCurrent() || submitting) return;
+    submitting = true;
+    run.disabled = true;
+    try {
+      await submitOperation();
+    } finally {
+      submitting = false;
+      run.disabled = false;
+    }
+  });
+
+  async function submitOperation() {
     const a = normalizeAction(actionEl.value);
     const dom = $("#opDomain").value.trim();
     const out = $("#opResult");
@@ -301,6 +318,7 @@ export async function renderOperations(params) {
 
     if (unreachableIds.length) {
       const ok = await confirmRunWithUnreachable(unreachableIds);
+      if (!isCurrent()) return;
       if (!ok) {
         $("#opModeUsed").textContent = "Cancelled";
         out.textContent = "Cancelled — operation not sent.";
@@ -350,14 +368,16 @@ export async function renderOperations(params) {
           }),
         });
       }
-      renderModeUsed(result);
+      if (!isCurrent()) return;
+      renderModeUsed(result, a);
       renderWriteAlert(result);
       out.textContent = formatResultJson(result);
       shell.refreshHeader();
     } catch (err) {
+      if (!isCurrent()) return;
       const body = err?.body;
       if (err?.status === 409 && body && Array.isArray(body.results)) {
-        renderModeUsed(body);
+        renderModeUsed(body, a);
         renderWriteAlert(body);
         out.textContent = formatResultJson(body);
         shell.refreshHeader();
@@ -370,7 +390,7 @@ export async function renderOperations(params) {
         out.textContent = "Error: " + formatResultJson(err?.message || String(err));
       }
     }
-  });
+  }
 }
 
 /** Pretty-print JSON for the Operations result panel. */

@@ -97,7 +97,7 @@ internal sealed class FusionDomainSettingsProvider : IFusionDomainSettingsProvid
             HardTtlSeconds = ToNonNegSeconds(hardTtl),
             FailSafeSeconds = ToNonNegSeconds(failSafe),
             EagerRefreshRatio = overlay?.EagerRefreshRatio
-                ?? Pick(specific.EagerRefreshRatio, defaults.EagerRefreshRatio, 0.9),
+                ?? Pick(specific.EagerRefreshRatio, defaults.EagerRefreshRatio, 0d),
             JitterSeconds = ToNonNegSeconds(jitter),
             FactorySoftTimeoutSeconds = ToNonNegSeconds(factorySoft),
             FactoryHardTimeoutSeconds = ToNonNegSeconds(factoryHard),

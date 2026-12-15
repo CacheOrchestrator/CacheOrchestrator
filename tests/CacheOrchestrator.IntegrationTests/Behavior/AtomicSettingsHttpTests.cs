@@ -49,6 +49,41 @@ public class AtomicSettingsHttpTests
     }
 
     [Fact]
+    public async Task ETagMode_CanReturnToAutoAfterAnExplicitOverride()
+    {
+        await using WebApplication app = await StartAsync();
+        using HttpClient client = CreateClient(app);
+        var options = app.Services.GetRequiredService<IRequestDomainCacheOptions>();
+        options.GetOrCreateDomainOptions("catalog").ETagMode.Should().Be(ETagMode.Auto);
+
+        foreach (ETagMode mode in new[] { ETagMode.Version, ETagMode.Auto })
+        {
+            using HttpResponseMessage response = await PatchAsync(client, new()
+            {
+                ["outputCache.eTagMode"] = JsonSerializer.SerializeToElement(mode.ToString())
+            });
+            response.StatusCode.Should().Be(HttpStatusCode.OK);
+            options.GetOrCreateDomainOptions("catalog").ETagMode.Should().Be(mode);
+        }
+    }
+
+    [Fact]
+    public async Task TtlOnlyPatch_RecomputesOmittedMinimumWithoutPersistingIt()
+    {
+        await using WebApplication app = await StartAsync(omitMinimum: true);
+        using HttpClient client = CreateClient(app);
+        var options = app.Services.GetRequiredService<IRequestDomainCacheOptions>();
+        options.GetOrCreateDomainOptions("catalog").ClientTtlMinSeconds.Should().Be(60);
+
+        foreach ((int ttl, int expected) in new[] { (30, 30), (0, 0), (120, 60) })
+        {
+            using HttpResponseMessage response = await PatchAsync(client, Values(("clientCache.ttlSeconds", ttl)));
+            response.StatusCode.Should().Be(HttpStatusCode.OK);
+            options.GetOrCreateDomainOptions("catalog").ClientTtlMinSeconds.Should().Be(expected);
+        }
+    }
+
+    [Fact]
     public async Task SingleFieldPatch_ValidatesAgainstExistingOverlayAndConfiguration()
     {
         await using WebApplication app = await StartAsync();
@@ -132,7 +167,7 @@ public class AtomicSettingsHttpTests
         return client;
     }
 
-    private static async Task<WebApplication> StartAsync(bool includeFusion = true, bool duplicateOwner = false)
+    private static async Task<WebApplication> StartAsync(bool includeFusion = true, bool duplicateOwner = false, bool omitMinimum = false)
     {
         IConfigurationRoot config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
         {
@@ -142,7 +177,7 @@ public class AtomicSettingsHttpTests
             ["Cache:Admin:ApiKey"] = "k",
             ["Cache:Domains:catalog:Version"] = "1",
             ["Cache:Domains:catalog:ClientCache:TtlSeconds"] = "100",
-            ["Cache:Domains:catalog:ClientCache:TtlMinSeconds"] = "10",
+            ["Cache:Domains:catalog:ClientCache:TtlMinSeconds"] = omitMinimum ? null : "10",
             ["Cache:Domains:catalog:DataCache:TtlSeconds"] = "100",
             ["Cache:Domains:catalog:FusionCache:HardTtlSeconds"] = "1000",
             ["Cache:Domains:catalog:FusionCache:FailSafeSeconds"] = "200"

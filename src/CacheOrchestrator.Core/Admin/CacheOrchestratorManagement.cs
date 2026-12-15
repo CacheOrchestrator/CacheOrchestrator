@@ -21,6 +21,11 @@ internal sealed class CacheOrchestratorManagement : ICacheOrchestratorManagement
     private readonly IDomainRuntimeOverrideStore _overrides;
     private readonly IOptionsMonitor<CacheOrchestratorOptions> _options;
     private readonly TimeProvider _time;
+#if NET9_0_OR_GREATER
+    private readonly Lock _versionGate = new();
+#else
+    private readonly object _versionGate = new();
+#endif
     private readonly ICacheOrchestratorHealthProbe[] _probes;
     private readonly ICacheOrchestratorInvalidator _invalidator;
     private readonly IClusterCommandBus _bus;
@@ -96,8 +101,12 @@ internal sealed class CacheOrchestratorManagement : ICacheOrchestratorManagement
         try
         {
             AdminLiveStatsRawSnapshot snap = _stats.GetRawSnapshot();
-            foreach (AdminDomainCountersDto d in snap.Domains)
-                requests += RequestDenominator(d);
+            // The response can belong to a different domain from its reads.
+            // Use operation estimates only when there are no HTTP outcomes anywhere.
+            requests = snap.Domains.Sum(d =>
+                d.OutputCacheHits + d.OutputCacheMisses + d.OutputCacheBypass + d.OutputCacheOff);
+            if (requests == 0)
+                requests = snap.Domains.Sum(RequestDenominator);
             if (requests == 0)
             {
                 foreach (AdminEndpointCountersDto e in snap.UnassignedEndpoints)
@@ -359,12 +368,17 @@ internal sealed class CacheOrchestratorManagement : ICacheOrchestratorManagement
 
         string normalizedDomain = DomainName.Normalize(domain);
         string? requested = request?.Version;
-        string version = string.IsNullOrWhiteSpace(requested)
-            ? "rt-" + _time.GetUtcNow().UtcTicks.ToString("x")
-            : requested.Trim();
+        string version;
+        AdminDomainConfigDto effective;
+        // Capture the result of this operation before another writer can replace its stamp.
+        lock (_versionGate)
+        {
+            version = string.IsNullOrWhiteSpace(requested) ? $"rt-{Guid.NewGuid():N}" : requested.Trim();
+            _overrides.SetVersion(normalizedDomain, version);
+            effective = _domainConfig.GetDomainConfig(normalizedDomain);
+        }
 
-        _overrides.SetVersion(normalizedDomain, version);
-
+        List<string> localErrors = [];
         for (int i = 0; i < _versionChangeObservers.Length; i++)
         {
             IDomainVersionChangeObserver observer = _versionChangeObservers[i];
@@ -375,10 +389,12 @@ internal sealed class CacheOrchestratorManagement : ICacheOrchestratorManagement
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
+                localErrors.Add(ex is TimeoutException
+                    ? "Version change observer timed out."
+                    : "Version change observer failed.");
                 _logger.LogWarning(
-                    ex,
-                    "IDomainVersionChangeObserver.OnDomainVersionChangedAsync failed ({Observer})",
-                    observer.GetType().Name);
+                    "Version change observer {Observer} failed for {Domain} ({ErrorType})",
+                    observer.GetType().Name, normalizedDomain, ex.GetType().Name);
             }
         }
 
@@ -396,8 +412,9 @@ internal sealed class CacheOrchestratorManagement : ICacheOrchestratorManagement
         return new AdminDomainMutationResultDto
         {
             Domain = normalizedDomain,
-            Effective = _domainConfig.GetDomainConfig(normalizedDomain),
-            ClusterPublish = clusterPublish
+            Effective = effective,
+            ClusterPublish = clusterPublish,
+            LocalInvalidationErrors = localErrors
         };
     }
 

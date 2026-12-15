@@ -33,6 +33,49 @@ public class DomainAuthEvaluatorTests
     }
 
     [Fact]
+    public void Strict_snapshot_reuses_the_fingerprint_and_keeps_bypass_after_claim_restoration()
+    {
+        var identity = new ClaimsIdentity([new Claim("tenant", "org"), new Claim("sub", "alice")], "test");
+        var http = new DefaultHttpContext { User = new ClaimsPrincipal(identity) };
+        DomainHttpCacheOptions options = new()
+        {
+            AuthBypassMode = AuthBypassMode.Never,
+            RequireAllAuthClaims = true,
+            VaryByAuthClaims = ["tenant", "sub"]
+        };
+        DomainAuthEvaluator.ShouldBypassOutputCache(http, options).Should().BeFalse();
+        string key = DomainAuthEvaluator.RequiredVaryKey(http, options);
+        DomainAuthEvaluator.ShouldBypassDataCache(http, options).Should().BeFalse();
+        DomainAuthEvaluator.RequiredVaryKey(http, options).Should().BeSameAs(key);
+        var duplicate = new Claim("tenant", "org", ClaimValueTypes.String, "issuer", "issuer", identity);
+        identity.AddClaim(duplicate);
+        DomainAuthEvaluator.StrictIdentityChanged(http, options).Should().BeTrue();
+        identity.RemoveClaim(duplicate);
+        DomainAuthEvaluator.ShouldBypassDataCache(http, options).Should().BeTrue();
+        DomainAuthEvaluator.ShouldBypassOutputCache(http, options).Should().BeTrue();
+    }
+
+    [Fact]
+    public void Strict_claims_reject_ambiguous_values_and_secondary_identities()
+    {
+        var identity = new ClaimsIdentity([new Claim("sub", "alice")], "test");
+        var secondary = new ClaimsIdentity([new Claim("tenant", "one")], "other");
+        var http = new DefaultHttpContext { User = new ClaimsPrincipal(new[] { identity, secondary }) };
+        DomainHttpCacheOptions options = new()
+        {
+            AuthBypassMode = AuthBypassMode.Never,
+            RequireAllAuthClaims = true,
+            VaryByAuthClaims = ["sub", "tenant"]
+        };
+        DomainAuthEvaluator.ShouldBypassForAuth(http, options).Should().BeTrue();
+        Assert.Throws<InvalidOperationException>(() => DomainAuthEvaluator.ResolveAuthenticatedVaryKey(http, options));
+        identity.AddClaim(new Claim("tenant", "two"));
+        DomainAuthEvaluator.ShouldBypassForAuth(http, options).Should().BeFalse();
+        identity.AddClaim(new Claim("tenant", "three"));
+        DomainAuthEvaluator.ShouldBypassForAuth(http, options).Should().BeTrue();
+    }
+
+    [Fact]
     public void TreatAuthorizationAsAuthSignal_False_IgnoresAuthorizationHeaderForOrMode()
     {
         HttpContext http = CreateHttp(authenticated: false, hasAuthorization: true);
@@ -170,6 +213,20 @@ public class DomainAuthEvaluatorTests
         DomainHttpCacheOptions opts = new() { AuthBypassMode = AuthBypassMode.Never };
 
         DomainAuthEvaluator.ResolveAuthenticatedVaryKey(http, opts).Should().Be("auth");
+    }
+
+    [Fact]
+    public void Anonymous_protected_endpoint_and_unidentified_principal_bypass_both_stores()
+    {
+        var http = new DefaultHttpContext();
+        http.SetEndpoint(new Endpoint(null, new EndpointMetadataCollection(
+            new Microsoft.AspNetCore.Authorization.AuthorizeAttribute()), "protected"));
+        var options = new DomainHttpCacheOptions { AuthBypassMode = AuthBypassMode.Never, VaryOutputCacheByUser = true };
+        DomainAuthEvaluator.ShouldBypassOutputCache(http, options).Should().BeTrue();
+        DomainAuthEvaluator.ShouldBypassDataCache(http, options).Should().BeTrue();
+        http.User = new ClaimsPrincipal(new ClaimsIdentity("cookie"));
+        DomainAuthEvaluator.ShouldBypassOutputCache(http, options).Should().BeTrue();
+        DomainAuthEvaluator.ShouldBypassDataCache(http, options).Should().BeTrue();
     }
 
     private static DefaultHttpContext CreateHttp(bool authenticated, bool hasAuthorization)

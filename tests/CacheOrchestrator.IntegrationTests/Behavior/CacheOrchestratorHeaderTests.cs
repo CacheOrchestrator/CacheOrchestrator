@@ -31,6 +31,7 @@ public class CacheOrchestratorHeaderTests
     {
         Dictionary<string, string?> d = new()
         {
+            ["Cache:EmitDiagnosticsHeaders"] = "true",
             [$"Cache:Domains:{domain}:Version"] = "v1",
             [$"Cache:Domains:{domain}:ClientCache:Cacheability"] = "Public",
             [$"Cache:Domains:{domain}:ClientCache:TtlSeconds"] = clientTtl.ToString(),
@@ -530,12 +531,17 @@ public class CacheOrchestratorHeaderTests
     // 11) EmitDiagnosticsHeaders controls client-visible X-CacheOrchestrator
     // =========================================================================
 
-    [Fact]
-    public async Task EmitDiagnosticsHeaders_False_OmitsCacheOrchestratorHeader_StillSetsCacheControl()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EmitDiagnosticsHeaders_DefaultOrFalse_OmitsHeaderAndKeepsCacheControl(bool explicitFalse)
     {
         string domain = "x-nodiag-" + Guid.NewGuid().ToString("N");
         Dictionary<string, string?> config = DomainConfig(domain, clientTtl: 55);
-        config["Cache:EmitDiagnosticsHeaders"] = "false";
+        if (explicitFalse)
+            config["Cache:EmitDiagnosticsHeaders"] = "false";
+        else
+            config.Remove("Cache:EmitDiagnosticsHeaders");
 
         (HttpClient? client, WebApplication? app) = await StartAsync(config, app =>
         {
@@ -564,7 +570,7 @@ public class CacheOrchestratorHeaderTests
     }
 
     [Fact]
-    public async Task EmitDiagnosticsHeaders_Default_EmitsCacheOrchestratorHeader()
+    public async Task EmitDiagnosticsHeaders_True_EmitsCacheOrchestratorHeader()
     {
         string domain = "x-diag-on-" + Guid.NewGuid().ToString("N");
         (HttpClient? client, WebApplication? app) = await StartAsync(DomainConfig(domain), app =>

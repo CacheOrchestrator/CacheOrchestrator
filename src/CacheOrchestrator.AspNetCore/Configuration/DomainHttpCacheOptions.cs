@@ -62,10 +62,13 @@ public sealed class DomainHttpCacheOptions
     private readonly SnapshotList<string>? _varyByAuthClaims;
     internal string[]? VaryByAuthClaimsArray => _varyByAuthClaims?.Values;
 
+    /// <summary>Require every configured claim on the authenticated primary identity for either server cache.</summary>
+    public bool RequireAllAuthClaims { get; init; }
+
     /// <summary>Whether HTTP Data Cache calls respect the same authentication bypass as Output Cache.</summary>
     public bool DataCacheRespectAuthBypass { get; init; } = true;
 
-    /// <summary>Whether public Client Cache policy is forced private for authenticated users.</summary>
+    /// <summary>Whether a public client policy becomes private on an authentication signal, including configured Authorization headers.</summary>
     public bool ClientForcePrivateWhenAuthenticated { get; init; } = true;
 
     /// <summary>Whether HTTP cache identity varies by Accept.</summary>
@@ -135,7 +138,11 @@ public sealed class DomainHttpCacheOptions
     public bool EmitResponseVary { get; init; } = true;
 
     /// <summary>ETag mode for Output Cache responses.</summary>
-    public ETagMode ETagMode { get; init; } = ETagMode.Version;
+    public ETagMode ETagMode
+    {
+        get => RequireAllAuthClaims ? ETagMode.None : field;
+        init;
+    } = ETagMode.Auto;
 
     /// <summary>Precomputed Version ETag.</summary>
     public StringValues ETag
@@ -169,7 +176,11 @@ public sealed class DomainHttpCacheOptions
     internal string[]? EncodingNormalizationListArray => _encodingNormalizationList?.Values;
 
     /// <summary>Client Cache response cacheability.</summary>
-    public ClientCacheability ClientCacheability { get; init; }
+    public ClientCacheability ClientCacheability
+    {
+        get => RequireAllAuthClaims ? ClientCacheability.NoStore : field;
+        init;
+    }
 
     /// <summary>Client Cache max-age away from a scheduled update.</summary>
     public int ClientTtlSeconds { get; init; }

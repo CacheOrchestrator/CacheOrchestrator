@@ -17,6 +17,11 @@ builder.Services.ConfigureHttpJsonOptions(o =>
 builder.Services
     .AddOptions<AdminConsoleOptions>()
     .Bind(builder.Configuration.GetSection(AdminConsoleOptions.SectionName))
+    .Validate(o => !o.Instances
+        .Where(i => !string.IsNullOrWhiteSpace(i.Id))
+        .GroupBy(i => i.Id.Trim(), StringComparer.OrdinalIgnoreCase)
+        .Any(group => group.Count() > 1),
+        "AdminConsole:Instances must have unique IDs after trimming, ignoring case.")
     .Validate(o => o.RequestTimeoutMs is > 0 and <= 120_000, "AdminConsole:RequestTimeoutMs must be 1–120000.")
     .Validate(o => o.Parallelism is > 0 and <= 64, "AdminConsole:Parallelism must be 1–64.")
     .Validate(o => o.DownReprobeSeconds is >= 5 and <= 300, "AdminConsole:DownReprobeSeconds must be 5–300.")
@@ -26,10 +31,11 @@ builder.Services
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<InstanceReachabilityCache>();
 builder.Services.AddHttpClient(AdminApiClient.HttpClientName)
+    .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false })
     .ConfigureHttpClient((sp, client) =>
     {
         AdminConsoleOptions opts = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<AdminConsoleOptions>>().Value;
-        client.Timeout = TimeSpan.FromMilliseconds(Math.Max(500, opts.RequestTimeoutMs));
+        client.Timeout = TimeSpan.FromMilliseconds(opts.RequestTimeoutMs);
     });
 
 builder.Services.AddHttpClient(PrometheusMetricsQueryClient.HttpClientName)

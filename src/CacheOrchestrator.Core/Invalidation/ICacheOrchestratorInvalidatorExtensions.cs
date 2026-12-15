@@ -1,4 +1,4 @@
-using System.Globalization;
+using CacheOrchestrator.Entity;
 
 namespace CacheOrchestrator.Invalidation;
 
@@ -9,6 +9,7 @@ public static class ICacheOrchestratorInvalidatorExtensions
 {
     /// <summary>
     /// Invalidates a single entity using a generic resource id.
+    /// A read in progress can cache an older value after eviction.
     /// </summary>
     public static ValueTask<CacheInvalidationResult> InvalidateEntityAsync<TId>(
         this ICacheOrchestratorInvalidator invalidator,
@@ -18,11 +19,12 @@ public static class ICacheOrchestratorInvalidatorExtensions
         CancellationToken cancellationToken = default) where TId : notnull
     {
         ArgumentNullException.ThrowIfNull(invalidator);
-        return invalidator.InvalidateEntityAsync(domain, entityKind, FormatId(resourceId), cancellationToken);
+        return invalidator.InvalidateEntityAsync(domain, entityKind, ResourceId.Format(resourceId), cancellationToken);
     }
 
     /// <summary>
     /// Invalidates many entities using generic resource ids.
+    /// Reads in progress can cache older values after eviction.
     /// </summary>
     public static ValueTask<CacheInvalidationResult> InvalidateEntitiesAsync<TId>(
         this ICacheOrchestratorInvalidator invalidator,
@@ -33,15 +35,6 @@ public static class ICacheOrchestratorInvalidatorExtensions
     {
         ArgumentNullException.ThrowIfNull(invalidator);
         ArgumentNullException.ThrowIfNull(resourceIds);
-        return invalidator.InvalidateEntitiesAsync(domain, entityKind, resourceIds.Select(FormatId), cancellationToken);
-    }
-
-    private static string FormatId<TId>(TId id) where TId : notnull
-    {
-        return id switch
-        {
-            IFormattable f => f.ToString(null, CultureInfo.InvariantCulture),
-            _ => id.ToString() ?? string.Empty
-        };
+        return invalidator.InvalidateEntitiesAsync(domain, entityKind, resourceIds.Select(ResourceId.Format), cancellationToken);
     }
 }

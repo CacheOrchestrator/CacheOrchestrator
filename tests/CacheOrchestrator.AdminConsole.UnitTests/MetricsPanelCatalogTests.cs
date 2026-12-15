@@ -15,10 +15,10 @@ public class MetricsPanelCatalogTests
     }
 
     [Fact]
-    public void BuildPromQl_domain_filter_sanitized_regex()
+    public void BuildPromQl_domain_filter_preserves_alternatives()
     {
-        string q = MetricsPanelCatalog.BuildPromQl("oc_hit_share", ["catalog", "bad;drop"]);
-        Assert.Contains("domain=~\"catalog|baddrop\"", q, StringComparison.Ordinal);
+        string q = MetricsPanelCatalog.BuildPromQl("oc_hit_share", ["catalog", "other"]);
+        Assert.Contains("domain=~\"catalog|other\"", q, StringComparison.Ordinal);
         Assert.Contains("result=\"hit\"", q, StringComparison.Ordinal);
     }
 
@@ -53,8 +53,10 @@ public class MetricsPanelCatalogTests
 
         Assert.Contains("last_over_time(", q, StringComparison.Ordinal);
         Assert.Contains("offset 900s", q, StringComparison.Ordinal);
-        Assert.Contains("unless on (domain,result)", q, StringComparison.Ordinal);
-        Assert.DoesNotContain("increase(", q, StringComparison.Ordinal);
+        Assert.Contains("and (resets(", q, StringComparison.Ordinal);
+        Assert.Contains("or last_over_time(", q, StringComparison.Ordinal);
+        Assert.DoesNotContain("round(", MetricsPanelCatalog.BuildWindowCountPromQl(
+            "domain", MetricsPanelCatalog.FactoryDurationSum, "900s"));
     }
 
     [Fact]
@@ -70,12 +72,12 @@ public class MetricsPanelCatalogTests
 
         string share = MetricsPanelCatalog.BuildPromQl("factory_share", null);
         Assert.Contains(MetricsPanelCatalog.OcRequests, share, StringComparison.Ordinal);
-        Assert.Contains(MetricsPanelCatalog.FactoryRuns, share, StringComparison.Ordinal);
+        Assert.Contains("served_by=~", share, StringComparison.Ordinal);
 
         string stale = MetricsPanelCatalog.BuildPromQl("dc_stale_share", null);
-        Assert.Contains(MetricsPanelCatalog.DcRequests, stale, StringComparison.Ordinal);
+        Assert.DoesNotContain(MetricsPanelCatalog.DcRequests, stale, StringComparison.Ordinal);
         Assert.Contains(MetricsPanelCatalog.OcRequests, stale, StringComparison.Ordinal);
-        Assert.Contains("result=\"stale\"", stale, StringComparison.Ordinal);
+        Assert.Contains("served_by=\"stale\"", stale, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -101,5 +103,27 @@ public class MetricsPanelCatalogTests
         Assert.Equal("/api/v1/query", PrometheusMetricsQueryClient.CombinePath(null, "/api/v1/query"));
         Assert.Equal("/prometheus/api/v1/query", PrometheusMetricsQueryClient.CombinePath("/prometheus", "/api/v1/query"));
         Assert.Equal("/prometheus/api/v1/query", PrometheusMetricsQueryClient.CombinePath("prometheus/", "/api/v1/query"));
+    }
+
+    [Fact]
+    public void LiteralSelectors_PreserveNamesAndEscapeBothGrammars()
+    {
+        string query = MetricsPanelCatalog.BuildPromQl("request_rate", ["tenant@1", "tenant:1"],
+            ["app.1"], ["GET /foo/{id:int?}"]);
+        Assert.Contains("tenant@1|tenant:1", query);
+        Assert.Contains(@"app\\.1", query);
+        Assert.Contains(@"GET /foo/\\{id:int\\?\\}", query);
+        Assert.Throws<ArgumentException>(() => MetricsPanelCatalog.BuildPromQl("request_rate", ["bad;drop"]));
+    }
+
+    [Theory]
+    [InlineData("5m")]
+    [InlineData("900s")]
+    public void WindowCounter_UsesTheExpressionExercisedByPromtool(string duration)
+    {
+        using var stream = typeof(MetricsPanelCatalogTests).Assembly.GetManifestResourceStream("WindowCounters.yml");
+        using var reader = new StreamReader(stream!);
+        string expression = MetricsPanelCatalog.BuildWindowCountPromQl("domain", "events_total", duration);
+        Assert.Contains($"expr: '{expression}'", reader.ReadToEnd());
     }
 }

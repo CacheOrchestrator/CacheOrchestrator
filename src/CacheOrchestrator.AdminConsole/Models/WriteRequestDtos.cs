@@ -22,7 +22,7 @@ public sealed class AdminConsoleInvalidateRequest
 /// <summary>Version request (cluster-wide).</summary>
 public sealed class AdminConsoleVersionRequest
 {
-    /// <summary>New version token; empty generates a stamp on each instance.</summary>
+    /// <summary>New version token. An empty value generates one stamp for the whole operation.</summary>
     public string? Version { get; set; }
 }
 

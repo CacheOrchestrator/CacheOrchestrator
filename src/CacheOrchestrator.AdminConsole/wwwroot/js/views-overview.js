@@ -20,7 +20,7 @@ import {
   sortEndpoints,
   sortInstances,
 } from "./filters.js";
-import { navigate, setBreadcrumb } from "./router.js";
+import { currentNavigation, navigate, setBreadcrumb } from "./router.js";
 import * as shell from "./shell.js";
 import {
   allInstancesDown,
@@ -36,12 +36,14 @@ import {
 } from "./tables.js";
 import { metricsOverviewSectionHtml } from "./views-metrics.js";
 import {
+  domainVersions,
   fetchWindowStatsIfNeeded,
   instancesUpClass,
   withWindowInstanceTraffic,
 } from "./views-shared.js";
 
 export async function renderOverview(params = new URLSearchParams(), opts = {}) {
+  const isCurrent = currentNavigation();
   const soft = !!opts.soft;
   setBreadcrumb([]);
 
@@ -56,7 +58,9 @@ export async function renderOverview(params = new URLSearchParams(), opts = {}) 
   let o;
   try {
     o = await api("/api/overview");
+    if (!isCurrent()) return;
   } catch (err) {
+    if (!isCurrent()) return;
     if (soft && mainHasContent()) return; // keep previous page on soft failure
     if (cached) return; // keep cached paint
     paintPage(`<div class="card">${emptyStateHtml("error", {
@@ -69,12 +73,15 @@ export async function renderOverview(params = new URLSearchParams(), opts = {}) 
   shell.setLastOverview(o);
   // Header traffic KPIs come from Prometheus; health from overview.
   await shell.refreshHeader({ silent: soft });
+  if (!isCurrent()) return;
   await paintOverviewBody(o, params, soft);
 }
 
 export async function paintOverviewBody(o, params, soft) {
+  const isCurrent = currentNavigation();
   // All traffic from Prometheus only. Overview API = instance health.
   const windowStats = await fetchWindowStatsIfNeeded();
+  if (!isCurrent()) return;
   const promOk = windowStats && windowStats.status === "Connected";
 
   const offline = allInstancesDown(o.instances);
@@ -86,17 +93,15 @@ export async function paintOverviewBody(o, params, soft) {
     withWindowInstanceTraffic(o.instances || [], windowStats),
     instSort);
   // Version overlay from domain config API (current values).
-  let verByName = {};
+  let verByName = new Map();
   try {
     const cfgFan = await api("/api/domains");
-    verByName = Object.fromEntries((cfgFan.data || []).map((d) => [d.name, d.version]));
+    verByName = domainVersions(cfgFan);
   } catch { /* optional */ }
+  if (!isCurrent()) return;
   const srcDomains = promOk ? (windowStats.domains || []) : [];
   const srcEndpoints = promOk ? (windowStats.endpoints || []) : [];
-  const domainsForTable = srcDomains.map((d) =>
-    (d.version == null || d.version === "") && verByName[d.name]
-      ? { ...d, version: verByName[d.name] }
-      : d);
+  const domainsForTable = srcDomains.map(d => ({ ...d, ...verByName.get(d.name) }));
   const top5Domains = sortDomains(domainsForTable, domSort).slice(0, 5);
   const top5Endpoints = sortEndpoints(srcEndpoints, epSort).slice(0, 5);
   const windowed = promOk;

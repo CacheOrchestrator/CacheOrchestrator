@@ -94,6 +94,10 @@ public sealed class MetricsSeriesDto
 /// <summary>One chart panel with zero or more series.</summary>
 public sealed class MetricsPanelDto
 {
+    [System.Text.Json.Serialization.JsonInclude]
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    internal bool QueryFailed { get; init; }
+
     /// <summary>Panel id.</summary>
     public required string Id { get; init; }
 
@@ -241,20 +245,6 @@ public static class MetricsRange
         if (duration <= TimeSpan.FromDays(8))
             return "15m";
         return "1h";
-    }
-
-    /// <summary>Best relative token for a duration (summary rate window / display).</summary>
-    public static string NearestToken(TimeSpan duration)
-    {
-        if (duration <= TimeSpan.FromMinutes(20))
-            return "15m";
-        if (duration <= TimeSpan.FromHours(2))
-            return "1h";
-        if (duration <= TimeSpan.FromHours(8))
-            return "6h";
-        if (duration <= TimeSpan.FromHours(30))
-            return "24h";
-        return "7d";
     }
 
     /// <summary>

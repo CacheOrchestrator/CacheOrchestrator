@@ -143,28 +143,24 @@ internal sealed class RequestDomainCacheOptionsProvider : IRequestDomainCacheOpt
 
         TimeSpan outputTtl = overlay?.OutputCacheTtl
             ?? Seconds(Pick(domainSettings.OutputCache?.TtlSeconds, defaults.OutputCache?.TtlSeconds, 3700));
-        TimeSpan clientTtl = overlay?.ClientTtl
-            ?? Seconds(Pick(domainSettings.ClientCache?.TtlSeconds, defaults.ClientCache?.TtlSeconds, 3600));
-        TimeSpan clientTtlMin = overlay?.ClientTtlMin
-            ?? Seconds(Pick(domainSettings.ClientCache?.TtlMinSeconds, defaults.ClientCache?.TtlMinSeconds, 60));
+        (int clientTtl, int clientTtlMin) = DomainClientCacheSettings.ResolveTtls(
+            domainSettings.ClientCache, defaults.ClientCache, overlay);
 
+        var auth = DomainAuthSettings.Resolve(domainSettings, defaults, overlay);
         var resolved = new DomainHttpCacheOptions
         {
             CoreOptions = core,
             OutputCacheEnabled = overlay?.OutputCacheEnabled
                 ?? Pick(domainSettings.OutputCache?.Enabled, defaults.OutputCache?.Enabled, true),
-            AuthBypassMode = ResolveAuthBypassMode(overlay, domainSettings, defaults),
-            VaryOutputCacheByUser = overlay?.VaryOutputCacheByUser
-                ?? Pick(domainSettings.VaryOutputCacheByUser, defaults.VaryOutputCacheByUser, true),
+            AuthBypassMode = auth.Mode,
+            VaryOutputCacheByUser = auth.VaryByUser,
             TreatAuthorizationAsAuthSignal = overlay?.TreatAuthorizationAsAuthSignal
                 ?? Pick(domainSettings.TreatAuthorizationAsAuthSignal, defaults.TreatAuthorizationAsAuthSignal, true),
             AuthVaryIncludeAuthorizationHash = overlay?.AuthVaryIncludeAuthorizationHash
                 ?? Pick(domainSettings.AuthVaryIncludeAuthorizationHash, defaults.AuthVaryIncludeAuthorizationHash, true),
-            VaryByAuthClaims = overlay?.VaryByAuthClaims
-                ?? domainSettings.VaryByAuthClaims
-                ?? defaults.VaryByAuthClaims,
-            DataCacheRespectAuthBypass = overlay?.DataCacheRespectAuthBypass
-                ?? Pick(domainSettings.DataCacheRespectAuthBypass, defaults.DataCacheRespectAuthBypass, true),
+            RequireAllAuthClaims = auth.RequireAllClaims,
+            VaryByAuthClaims = auth.ClaimTypes,
+            DataCacheRespectAuthBypass = auth.DataCacheRespectAuthBypass,
             ClientForcePrivateWhenAuthenticated = overlay?.ClientForcePrivateWhenAuthenticated
                 ?? Pick(
                     domainSettings.ClientCache?.ForcePrivateWhenAuthenticated,
@@ -199,7 +195,7 @@ internal sealed class RequestDomainCacheOptionsProvider : IRequestDomainCacheOpt
             ETagMode = overlay?.ETagMode
                 ?? domainSettings.OutputCache?.ETagMode
                 ?? defaults.OutputCache?.ETagMode
-                ?? ETagMode.Version,
+                ?? ETagMode.Auto,
             ETag = CacheETagFactory.FromVersion(core.Version),
             CacheableStatusCodes = domainSettings.OutputCache?.CacheableStatusCodes
                 ?? defaults.OutputCache?.CacheableStatusCodes
@@ -211,8 +207,8 @@ internal sealed class RequestDomainCacheOptionsProvider : IRequestDomainCacheOpt
                 ?? domainSettings.ClientCache?.Cacheability
                 ?? defaults.ClientCache?.Cacheability
                 ?? ClientCacheability.Public,
-            ClientTtlSeconds = ToNonNegativeSeconds(clientTtl),
-            ClientTtlMinSeconds = ToNonNegativeSeconds(clientTtlMin),
+            ClientTtlSeconds = clientTtl,
+            ClientTtlMinSeconds = clientTtlMin,
             ScheduledUpdateUtc = overlay?.ScheduledUpdateUtc
                 ?? domainSettings.ClientCache?.ScheduledUpdateUtc
                 ?? defaults.ClientCache?.ScheduledUpdateUtc,
@@ -238,23 +234,4 @@ internal sealed class RequestDomainCacheOptionsProvider : IRequestDomainCacheOpt
 
     private static TimeSpan Seconds(int value) =>
         TimeSpan.FromSeconds(value < 0 ? 0 : value);
-
-    private static int ToNonNegativeSeconds(TimeSpan value)
-    {
-        double seconds = value.TotalSeconds;
-        if (seconds <= 0)
-            return 0;
-        if (seconds >= int.MaxValue)
-            return int.MaxValue;
-        return (int)Math.Round(seconds);
-    }
-
-    private static AuthBypassMode ResolveAuthBypassMode(
-        HttpDomainRuntimeOverride? overlay,
-        DomainHttpCacheSettings domain,
-        DomainHttpCacheSettings defaults) =>
-        overlay?.AuthBypassMode
-        ?? domain.AuthBypassMode
-        ?? defaults.AuthBypassMode
-        ?? AuthBypassMode.AuthenticatedOrAuthorization;
 }

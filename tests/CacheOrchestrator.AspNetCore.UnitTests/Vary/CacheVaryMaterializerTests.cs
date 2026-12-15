@@ -12,6 +12,22 @@ namespace CacheOrchestrator.AspNetCore.UnitTests.Vary;
 
 public class CacheVaryMaterializerTests
 {
+    [Theory]
+    [InlineData("?utm_source=test&debug=true", "")]
+    [InlineData("?id=1&debug=false", "id")]
+    [InlineData("?lang=en&debug=true&other=a&id=2&fbclid=z", "id,lang")]
+    public void Materialized_query_keys_match_the_output_cache_selection(string query, string expected)
+    {
+        var http = new DefaultHttpContext();
+        http.Request.QueryString = new QueryString(query);
+        DomainHttpCacheOptions opts = CreateOptions(varyByQueryKeys: ["id", "lang", "debug", "utm_source", "fbclid"], ignoreQueryKeys: ["debug"]);
+        var materializer = new CacheVaryMaterializer([]);
+        CacheVaryMaterial material = materializer.Build(http, opts, CacheVarySurface.OutputCache);
+        StringValues keys = CacheVaryMaterializer.ToOutputQueryKeys(material.QueryKeys);
+        keys.ToString().Should().Be(expected);
+        keys.Should().Equal(CacheVaryMaterializer.CollectQueryKeysForOutputCache(http.Request.Query, opts));
+    }
+
     [Fact]
     public void Build_NoVaryMaterial_ReusesImmutableEmptyResult()
     {
@@ -178,14 +194,16 @@ public class CacheVaryMaterializerTests
         material.Values.Should().NotContainKey("auth-user");
     }
 
-    [Fact]
-    public void Build_AuthUser_OnFusion_WhenAuthBypassNever()
+    [Theory]
+    [InlineData(AuthBypassMode.Never)]
+    [InlineData(AuthBypassMode.AuthorizationHeaderOnly)]
+    public void Build_AuthUser_OnDataCache_WhenCookieIdentityCanBeCached(AuthBypassMode mode)
     {
         DefaultHttpContext http = CreateHttp();
         http.User = new ClaimsPrincipal(new ClaimsIdentity(
             [new Claim(ClaimTypes.Name, "bob")],
             authenticationType: "test"));
-        DomainHttpCacheOptions opts = CreateOptions(authBypassMode: AuthBypassMode.Never, varyByUser: true);
+        DomainHttpCacheOptions opts = CreateOptions(authBypassMode: mode, varyByUser: true);
 
         CacheVaryMaterial material = new CacheVaryMaterializer().Build(http, opts, CacheVarySurface.DataCache);
 
@@ -208,6 +226,26 @@ public class CacheVaryMaterializerTests
         CacheVaryMaterial material = new CacheVaryMaterializer().Build(http, opts, CacheVarySurface.OutputCache);
 
         material.Values["auth-user"].Should().Be("claims2:00000009tenant_id00000004acme");
+    }
+
+    [Theory]
+    [InlineData(CacheVarySurface.OutputCache)]
+    [InlineData(CacheVarySurface.DataCache)]
+    public void Contributor_ReservedNamesRemainDistinctEvenWhenBuiltInValueIsAbsent(CacheVarySurface surface)
+    {
+        string literal = "co-app:" + Convert.ToHexString(System.Text.Encoding.UTF8.GetBytes("auth-user"));
+        var materializer = new CacheVaryMaterializer([
+            new TestContributor(10, " auth-user ", "one"),
+            new TestContributor(20, "AUTH-USER", "two"),
+            new TestContributor(30, literal, "three"),
+            new TestContributor(40, "Cookie:View", "four"),
+            new TestContributor(50, "HDR:X-Api-Key", "five"),
+            new TestContributor(60, "Normalized:Accept", "six")]);
+
+        var values = materializer.Build(CreateHttp(), CreateOptions(), surface).Values;
+
+        values.Keys.Should().OnlyContain(key => key.StartsWith("co-app:", StringComparison.Ordinal));
+        values.Values.Should().BeEquivalentTo(new[] { "one", "two", "three", "four", "five", "six" });
     }
 
     [Fact]

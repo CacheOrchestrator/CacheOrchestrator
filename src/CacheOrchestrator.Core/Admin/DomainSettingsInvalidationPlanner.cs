@@ -16,10 +16,12 @@ internal static class DomainSettingsInvalidationPlanner
     private static readonly HashSet<string> RequiredEdgeSettings = new(StringComparer.OrdinalIgnoreCase)
     {
         "authBypassMode",
+        "requireAllAuthClaims",
         "treatAuthorizationAsAuthSignal",
         "varyByAccept",
         "varyByAcceptLanguage",
-        "varyByHeaders"
+        "varyByHeaders",
+        "varyByCookies"
     };
 
     private static readonly HashSet<string> ImmediateDataDecreaseSettings = new(StringComparer.OrdinalIgnoreCase)
@@ -91,6 +93,7 @@ internal static class DomainSettingsInvalidationPlanner
                 targets |= DomainSettingsInvalidationTargets.OutputCache | DomainSettingsInvalidationTargets.Edge;
             }
             else if (id.Equals("clientCache.ttlMinSeconds", StringComparison.OrdinalIgnoreCase)
+                     && Int(after, "clientCache.ttlSeconds") != 0
                      && Decreased(id, before, after))
             {
                 targets |= DomainSettingsInvalidationTargets.Edge;

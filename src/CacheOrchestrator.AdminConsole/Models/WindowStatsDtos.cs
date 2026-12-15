@@ -2,6 +2,8 @@ using CacheOrchestrator.Admin;
 
 namespace CacheOrchestrator.AdminConsole.Models;
 
+internal sealed record WindowInstanceTotal(string InstanceId, long Requests, AdminPipelineDto Pipeline);
+
 /// <summary>
 /// Cluster stats derived from Prometheus for a selected time window
 /// (Prometheus-only; Admin API process counters are not used).
@@ -28,6 +30,9 @@ public sealed class WindowStatsDto
 
     /// <summary>Human scope note (e.g. Last 1 hour from Metrics store).</summary>
     public required string StatsWindow { get; init; }
+
+    [System.Text.Json.Serialization.JsonInclude]
+    internal IReadOnlyList<WindowInstanceTotal> InstanceTotals { get; init; } = [];
 
     /// <summary>Cluster request sum in the window (OC outcomes preferred).</summary>
     public long TotalRequests { get; init; }

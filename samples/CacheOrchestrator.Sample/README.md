@@ -1,5 +1,7 @@
 # CacheOrchestrator Sample Playground
 
+The Playground enables the Admin API in Development only. For other environments, supply `Cache__Admin__Enabled=true` and `Cache__Admin__ApiKey` from the host if you need it. Keep the API private. The [Compose labs](labs/README.md) set their own local credentials.
+
 The interactive companion to the [Minimal sample](../CacheOrchestrator.Minimal). Use the browser UI to follow the Getting started flow, inspect cache decisions, change domain settings, and explore Redis and multi-instance topologies without writing a new project.
 
 <img src="../../docs/assets/sample-playground.png" alt="CacheOrchestrator Sample Playground showing cache controls and response diagnostics" width="800" />
@@ -57,6 +59,8 @@ Each playground tab keeps its own response history and request count. Switching 
 
 The Playground sends a unique demo request ID with each request. The app echoes it on every real network response, including an Output Cache hit. If the returned ID is older, the response came from browser cache; the UI reports that the server was not contacted instead of repeating the cached response's old `X-CacheOrchestrator` value.
 
+The Playground sets `Cache:EmitDiagnosticsHeaders` to `true` in `appsettings.json`. The library default is `false`. If a network response has no diagnostic header, the Playground shows **Not emitted** and omits the origin badges. Browser cache hits keep their separate label. The [labs](labs/README.md) enable diagnostics in their Production overrides too.
+
 Response badges summarize `X-CacheOrchestrator` fields (`oc=`, `dc=`, and `fa=`):
 
 - **BROWSER-CACHE** — client cache served the response (only when **Disable browser HTTP cache** is off)
@@ -113,7 +117,7 @@ In an Edge-enabled deployment such as Lab 06, these POST requests are still cach
 | Control | Role |
 |---------|------|
 | `q`, `sort`, `page` | Part of cache identity (normalized by the contract) |
-| `uiHint` | Sent in the JSON body but **ignored** by identity — changing it alone should still HIT |
+| `uiHint` | Excluded from both the identity and the cached response. Changing it alone should still HIT. |
 | **Search once / twice** | `POST /api/demo/search` + `GetOrSetAsync` |
 | **Create (no identity)** | `POST /api/demo/products` — same domain `product-search`, **no** identity binding → not Output Cached |
 
@@ -146,3 +150,11 @@ Minimal sample has a simpler content-hash demo: `POST /echo` in [CacheOrchestrat
 - [Endpoint cache identity](../../docs/reference/cache-identity.md)
 - [Client Cache Schedule](../../docs/guide/client-cache-schedule.md)
 - [Deployment](../../docs/reference/deployment.md) · [Cluster bus](../../docs/reference/cluster-bus.md)
+
+## Revision-aware reads
+
+Read `GET /api/revisioned-products/42` twice, update the row through the usual `PUT /api/products/42`, then repeat the GET. The revisioned route uses its own domain and detects the new snapshot even without an eviction of that domain. For demonstration, the resolver reads the entire row, hashes it and shares the row with the handler. A production resolver should use a cheaper authoritative revision. See [concurrent reads](../../docs/reference/invalidation.md#isolating-concurrent-entity-reads).
+
+### Shared product rows
+
+The integer and CRUD examples share SQLite rows but cache separate projections. Both writes invalidate both entity tags for a canonical integer ID. A text ID such as `042` is a distinct SQLite row. The CRUD route uses SQLite NOCASE rules for cache identity and manual eviction, folding only ASCII letters. IDs with surrounding whitespace, GUID spellings and the reserved `sqlite:` prefix use escaped cache IDs. Pass the original row ID to the demo eviction endpoint. If either purge fails after a save, the response reports HTTP 503 with `saved=true`. Invalidate the affected domains before reading again. Previously issued browser responses remain valid until their own TTL expires.

@@ -34,27 +34,8 @@ public class LiveStatsServiceTests
             Probe = new MetricsProbeResult { Succeeded = true, LatencyMs = 1 },
             InstantHandler = promQl =>
             {
-                // Cluster OC rate (no "by")
-                if (promQl.Contains($"sum(rate({MetricsPanelCatalog.OcRequests}[1m]))", StringComparison.Ordinal)
-                    && !promQl.Contains("by (", StringComparison.Ordinal)
-                    && !promQl.Contains("result=", StringComparison.Ordinal))
-                {
-                    return [Sample(12.5)];
-                }
-
-                if (promQl.Contains("sum by (domain)", StringComparison.Ordinal)
-                    && promQl.Contains(MetricsPanelCatalog.OcRequests, StringComparison.Ordinal)
-                    && !promQl.Contains("result=", StringComparison.Ordinal))
-                {
-                    return [Sample(12.5, ("domain", "catalog"))];
-                }
-
-                if (promQl.Contains("sum by (route,domain)", StringComparison.Ordinal)
-                    && promQl.Contains(MetricsPanelCatalog.OcRequests, StringComparison.Ordinal)
-                    && !promQl.Contains("result=", StringComparison.Ordinal))
-                {
-                    return [Sample(12.5, ("route", "GET /api/catalog"), ("domain", "catalog"))];
-                }
+                if (promQl.Contains("served_by", StringComparison.Ordinal))
+                    return [Sample(12.5, ("route", "GET /api/catalog"), ("domain", "catalog"), ("result", "hit"), ("served_by", "oc"))];
 
                 if (promQl.Contains("sum by (instance_id)", StringComparison.Ordinal))
                 {
@@ -110,26 +91,10 @@ public class LiveStatsServiceTests
             Probe = new MetricsProbeResult { Succeeded = true, LatencyMs = 1 },
             InstantHandler = promQl =>
             {
-                if (promQl.Contains($"sum(rate({MetricsPanelCatalog.OcRequests}[1m]))", StringComparison.Ordinal)
-                    && !promQl.Contains("by (", StringComparison.Ordinal)
-                    && !promQl.Contains("result=", StringComparison.Ordinal))
-                {
-                    return [Sample(10)];
-                }
-
-                if (promQl.Contains("sum by (domain)", StringComparison.Ordinal)
-                    && promQl.Contains(MetricsPanelCatalog.OcRequests, StringComparison.Ordinal)
-                    && !promQl.Contains("result=", StringComparison.Ordinal))
-                {
-                    return [Sample(10, ("domain", "hot"))];
-                }
-
-                if (promQl.Contains("sum by (domain)", StringComparison.Ordinal)
-                    && promQl.Contains(MetricsPanelCatalog.FactoryRuns, StringComparison.Ordinal))
-                {
-                    // Factory rate ≈ OC rate → factory share ~1.0
-                    return [Sample(10, ("domain", "hot"))];
-                }
+                if (promQl.Contains("served_by", StringComparison.Ordinal))
+                    return [Sample(10, ("domain", "hot"), ("result", "miss"), ("served_by", "factory"))];
+                if (promQl.Contains(MetricsPanelCatalog.FactoryRuns, StringComparison.Ordinal))
+                    return [Sample(20, ("domain", "hot"), ("result", "miss"))];
 
                 return [];
             },
@@ -151,22 +116,94 @@ public class LiveStatsServiceTests
         LiveSnapshotDto snap = await sut.GetAsync(TestContext.Current.CancellationToken);
         snap.Status.Should().Be(MetricsStoreStatusCodes.Connected);
         snap.Domains.Should().ContainSingle(d => d.Name == "hot");
+        Assert.Equal(20, snap.Cluster.FactoryRate);
+        Assert.Equal(1, snap.Cluster.FactoryShare);
+        Assert.Equal(600, snap.Domains.Single().Requests);
+        Assert.Equal(1200, snap.Domains.Single().DataCache.FactoryRuns);
+        Assert.Equal(1, snap.Domains.Single().Pipeline.FactoryShare);
         (snap.HintSummary.Warning + snap.HintSummary.Critical).Should().BeGreaterThan(0);
+    }
+
+    [Fact]
+    public async Task FractionalRates_ComputeSharesBeforeRoundingAcrossRoutes()
+    {
+        var client = new ScriptedMetricsClient
+        {
+            Probe = new() { Succeeded = true },
+            InstantHandler = query =>
+            {
+                PrometheusInstantSample Row(string route, double rate, string result, string source) =>
+                    Sample(rate / 60, ("domain", "catalog"), ("route", route), ("result", result), ("served_by", source));
+                return query.Contains("served_by")
+                    ? [Row("GET /a", 1.4, "hit", "oc"), Row("GET /a", 1.6, "miss", "factory"),
+                       Row("GET /b", 0.4, "off", "stale"), Row("GET /b", 0.6, "off", "dc")]
+                    : [];
+            }
+        };
+        var service = CreateSut(new() { Enabled = true, BaseUrl = "http://localhost:9090" }, client);
+        var live = await service.GetAsync(TestContext.Current.CancellationToken);
+        var domain = Assert.Single(live.Domains);
+        Assert.Equal(4, domain.Requests);
+        Assert.Equal(.35, live.Cluster.OutputCacheHitShare!.Value, 10);
+        Assert.Equal(.5, live.Cluster.FactoryShare!.Value, 10);
+        Assert.Equal(.1, live.Cluster.FactoryFailShare!.Value, 10);
+        Assert.Equal(.15, live.Pipeline!.DataCacheHitShare!.Value, 10);
+        Assert.Equal(.5, domain.DataCache.FactoryShare!.Value, 10);
+        Assert.Equal(.1, domain.Pipeline.StaleShare!.Value, 10);
+        Assert.Equal(1.6 / 3, live.Endpoints.Single(e => e.Route == "GET /a").Pipeline.FactoryShare!.Value, 10);
+    }
+
+    [Fact]
+    public async Task UnresolvedOutcomes_ContributeToRequestRateAndOtherShare()
+    {
+        var client = new ScriptedMetricsClient
+        {
+            Probe = new() { Succeeded = true },
+            InstantHandler = q => q.Contains("served_by")
+                ? [Sample(1, ("domain", "catalog"), ("result", "hit"), ("served_by", "oc")),
+                   Sample(1, ("domain", "_"), ("result", "unresolved"), ("served_by", "other"))]
+                : []
+        };
+        var service = CreateSut(new() { Enabled = true, BaseUrl = "http://localhost:9090" }, client);
+        var live = await service.GetAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(2, live.Cluster.RequestRate);
+        Assert.Equal(.5, live.Cluster.OutputCacheHitShare);
+        Assert.Equal(.5, live.Pipeline!.OtherShare);
+        Assert.Null(live.Cluster.FactoryRate);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EmptySeries_DistinguishMissingFromMeasuredZero(bool measured)
+    {
+        var client = new ScriptedMetricsClient
+        {
+            Probe = new() { Succeeded = true },
+            InstantHandler = _ => measured ? [Sample(0)] : []
+        };
+        var service = CreateSut(new() { Enabled = true, BaseUrl = "http://localhost:9090" }, client);
+        var live = await service.GetAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(measured ? 0d : (double?)null, live.Cluster.RequestRate);
+        Assert.Equal(measured ? 0d : (double?)null, live.Cluster.FactoryRate);
+        Assert.Null(live.Cluster.FactoryShare);
     }
 
     private static LiveStatsService CreateSut(
         MetricsStoreOptions metrics,
         ScriptedMetricsClient client,
-        IReadOnlyList<AdminDomainConfigDto>? domains = null)
+        IReadOnlyList<AdminDomainConfigDto>? domains = null,
+        Dictionary<string, string>? aliases = null)
     {
         AdminConsoleOptions opts = new()
         {
             Metrics = metrics,
-            Instances = [new AdminInstanceOptions { Id = "app-1", Url = "http://app-1" }],
+            Instances = (aliases?.Keys.AsEnumerable() ?? ["app-1"])
+                .Select(id => new AdminInstanceOptions { Id = id, Url = "http://" + id }).ToList(),
         };
         IOptions<AdminConsoleOptions> options = Microsoft.Extensions.Options.Options.Create(opts);
         MetricsQueryService metricsSvc = new(client, options, TimeProvider.System);
-        FakeLocal local = new(domains ?? []);
+        FakeLocal local = new(domains ?? [], aliases);
         InstanceReachabilityCache reachability = new(options, TimeProvider.System);
         AdminFanOutService fanOut = new(local, options, reachability, TimeProvider.System);
         HintEngine hints = TestHintEngine.Create(opts);
@@ -203,7 +240,7 @@ public class LiveStatsServiceTests
             Task.FromResult(InstantHandler(promQl));
     }
 
-    private sealed class FakeLocal(IReadOnlyList<AdminDomainConfigDto> domains) : IAdminApiClient
+    private sealed class FakeLocal(IReadOnlyList<AdminDomainConfigDto> domains, Dictionary<string, string>? aliases) : IAdminApiClient
     {
         public Task<InstanceCallOutcome<AdminHealthDto>> GetHealthAsync(
             AdminInstanceOptions instance,
@@ -217,7 +254,7 @@ public class LiveStatsServiceTests
                 Value = new AdminHealthDto
                 {
                     Healthy = true,
-                    InstanceId = instance.Id,
+                    InstanceId = aliases?.GetValueOrDefault(instance.Id) ?? instance.Id,
                     UtcNow = DateTimeOffset.UtcNow,
                     AdminEnabled = true,
                 },
@@ -270,5 +307,125 @@ public class LiveStatsServiceTests
                 Error = "no bus",
                 LatencyMs = 1,
             });
+    }
+
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    [InlineData(false, true)]
+    public async Task RouteOwnership_UsesOnlyActiveResponses(bool reverse, bool shared)
+    {
+        const string route = "GET /{tenant}/items";
+        var rows = new[]
+        {
+            Sample(shared ? 1 : 0, ("domain", "other"), ("route", route), ("result", "hit"), ("served_by", "oc")),
+            Sample(1, ("domain", "active"), ("route", route), ("result", "miss"))
+        };
+        if (reverse)
+            Array.Reverse(rows);
+        var client = new ScriptedMetricsClient
+        {
+            Probe = new() { Succeeded = true },
+            InstantHandler = q => q.Contains("served_by") ? rows :
+                q.Contains(MetricsPanelCatalog.FactoryRuns) ? [Sample(1, ("domain", "active"), ("route", route))] : []
+        };
+        var snapshot = await CreateSut(new() { Enabled = true, BaseUrl = "http://localhost:9090" }, client)
+            .GetAsync(TestContext.Current.CancellationToken);
+        var endpoint = Assert.Single(snapshot.Endpoints);
+        Assert.Equal(shared ? 120 : 60, endpoint.Requests);
+        Assert.Equal(shared ? null : "active", endpoint.ConfiguredDomain);
+        if (!shared)
+            Assert.Equal(1, snapshot.Cluster.FactoryShare);
+    }
+
+    [Fact]
+    public async Task LiveFailure_IsNotAnEmptyMeasurement()
+    {
+        var client = new ScriptedMetricsClient
+        {
+            Probe = new() { Succeeded = true },
+            InstantHandler = q => q.Contains("served_by") ? throw new HttpRequestException("offline") : []
+        };
+        var service = CreateSut(new() { Enabled = true, BaseUrl = "http://localhost:9090" }, client);
+        var snapshot = await service.GetAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(MetricsStoreStatusCodes.Disconnected, snapshot.Status);
+        using var cancel = new CancellationTokenSource();
+        client.InstantHandler = q =>
+        {
+            cancel.Cancel();
+            throw new OperationCanceledException(cancel.Token);
+        };
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => service.GetAsync(cancel.Token));
+    }
+
+    [Theory]
+    [InlineData("a", "b", "b", "c")]
+    [InlineData("b", "c", "b", "c")]
+    [InlineData("A", "B", "A", "B")]
+    [InlineData("x", "X", "x", "X")]
+    [InlineData("b", null, "b", "c")]
+    [InlineData("a", "b", "b", "a")]
+    public async Task LiveLabels_AssignEachSeriesOnce(string first, string? second, string reportedA, string reportedB)
+    {
+        foreach (bool reverse in new[] { false, true })
+        {
+            Dictionary<string, string> aliases = new() { ["a"] = reportedA, ["b"] = reportedB };
+            if (reverse)
+                aliases = aliases.Reverse().ToDictionary();
+            var samples = new List<PrometheusInstantSample> { Sample(2, ("instance_id", first)) };
+            if (second is not null)
+                samples.Add(Sample(5, ("instance_id", second)));
+            if (reverse)
+                samples.Reverse();
+            var client = new ScriptedMetricsClient
+            {
+                Probe = new() { Succeeded = true },
+                InstantHandler = q => q.Contains("instance_id") ? samples
+                    : q.Contains("served_by") ? [Sample(second is null ? 2 : 7, ("result", "hit"))] : []
+            };
+            var service = CreateSut(new() { Enabled = true, BaseUrl = "http://localhost:9090" }, client, aliases: aliases);
+            var live = await service.GetAsync(TestContext.Current.CancellationToken);
+            Assert.Equal(2, live.Instances.Count);
+            if (second is null || reportedB == "a")
+            {
+                Assert.All(live.Instances, i => Assert.Null(i.Requests));
+                var json = System.Text.Json.JsonSerializer.SerializeToElement(live.Instances, System.Text.Json.JsonSerializerOptions.Web);
+                Assert.All(json.EnumerateArray(), i => Assert.True(i.GetProperty("metricsAmbiguous").GetBoolean()));
+                continue;
+            }
+            Assert.Equal(120, live.Instances.Single(i => i.Id == "a").Requests);
+            Assert.Equal(300, live.Instances.Single(i => i.Id == "b").Requests);
+            Assert.Equal(7, live.Cluster.RequestRate);
+        }
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task MixedSchemes_FlagUnassignedSharedTraffic(bool reverse)
+    {
+        Dictionary<string, string> aliases = new() { ["a"] = "b", ["b"] = "c" };
+        var samples = new List<PrometheusInstantSample>
+        {
+            Sample(2, ("instance_id", "a")), Sample(5, ("instance_id", "b")), Sample(3, ("instance_id", "c"))
+        };
+        if (reverse)
+        {
+            samples.Reverse();
+            aliases = aliases.Reverse().ToDictionary();
+        }
+        var client = new ScriptedMetricsClient
+        {
+            Probe = new() { Succeeded = true },
+            InstantHandler = q => q.Contains("instance_id") ? samples
+                : q.Contains("served_by") ? [Sample(10, ("result", "hit"))] : []
+        };
+        var service = CreateSut(new() { Enabled = true, BaseUrl = "http://localhost:9090" }, client, aliases: aliases);
+        var live = await service.GetAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(10, live.Cluster.RequestRate);
+        Assert.Equal(120, live.Instances.Single(i => i.Id == "a").Requests);
+        Assert.Equal(180, live.Instances.Single(i => i.Id == "b").Requests);
+        Assert.All(live.Instances, i => Assert.True(i.MetricsAmbiguous));
     }
 }

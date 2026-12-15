@@ -1,5 +1,6 @@
 {
   "Cache": {
+    "EmitDiagnosticsHeaders": true,
     "OutputCache": { "Provider": "InMemory" },
     "DataCacheInstances": {
       "default": { "Provider": "Redis" }
@@ -11,7 +12,6 @@
       "Bus": {
         "Enabled": true,
         "Membership": "Static",
-        "ApiKey": "dev-admin-key",
         "Static": {
           "Instances": [
             { "Id": "playground-a", "Url": "http://playground-a:8080" },

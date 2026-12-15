@@ -30,7 +30,7 @@ import {
   sortSelectHtml,
 } from "./filters.js";
 import { severityStack } from "./hints.js";
-import { navigate, setBreadcrumb, setNavActive } from "./router.js";
+import { currentNavigation, navigate, setBreadcrumb, setNavActive } from "./router.js";
 import {
   bindEmptyStateActions,
   bindEntityTableClicks,
@@ -42,7 +42,7 @@ import {
 } from "./tables.js";
 import * as shell from "./shell.js";
 import { bindGotoHints, instancesUpClass } from "./views-shared.js";
-import { metricsOverviewSectionHtml } from "./views-metrics.js";
+import { markStale, metricsOverviewSectionHtml } from "./views-metrics.js";
 
 /** Live charts: shortest allowlisted window (Range picker is locked on this page). */
 const LIVE_CHART_RANGE = "15m";
@@ -63,6 +63,7 @@ function rateOrDash(v) {
  * @param {{ soft?: boolean }} [opts]
  */
 export async function renderLive(params = new URLSearchParams(), opts = {}) {
+  const isCurrent = currentNavigation();
   const soft = !!opts.soft;
   setBreadcrumb([]);
   setNavActive("live");
@@ -81,7 +82,9 @@ export async function renderLive(params = new URLSearchParams(), opts = {}) {
   let snap;
   try {
     snap = await api("/api/live");
+    if (!isCurrent()) return;
   } catch (err) {
+    if (!isCurrent()) return;
     if (soft && mainHasContent()) return;
     paintPage(`<div class="card">${emptyStateHtml("error", { detail: err.message })}</div>`, soft);
     bindEmptyStateActions(main());
@@ -333,6 +336,7 @@ function mountLiveCharts(metricsOk) {
   const mount = $("#liveMetricsMount");
   if (!mount) return;
   if (!metricsOk) {
+    if (markStale(mount, "Live metrics unavailable.")) return;
     mount.innerHTML = "";
     delete mount.dataset.ready;
     return;
@@ -345,7 +349,7 @@ function mountLiveCharts(metricsOk) {
     lookbackMarkerSec: 60,
   }).then((html) => {
     const m = $("#liveMetricsMount");
-    if (!m) return;
+    if (!m || m !== mount) return;
     if (html === null) {
       m.dataset.ready = "1";
       return;

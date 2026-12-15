@@ -30,6 +30,19 @@ internal sealed class HybridDataCacheProvider :
     private readonly ILogger<HybridDataCacheProvider> _logger;
     private readonly IOptionsMonitor<CacheOrchestratorOptions> _options;
     private readonly ConcurrentDictionary<string, PreparedDomainOptions> _preparedOptions = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, TaskCompletionSource> _evictions = new(StringComparer.Ordinal);
+    private static readonly HybridCacheEntryOptions RecheckOptions = new()
+    {
+        Flags = HybridCacheEntryFlags.DisableLocalCacheWrite | HybridCacheEntryFlags.DisableDistributedCacheWrite
+    };
+
+    // Probe L2 without consulting the stale L1. A hit repopulates L1 with the
+    // distributed entry's remaining lifetime. Never cache a default value on a miss.
+    private static readonly HybridCacheEntryOptions DistributedRecheckOptions = new()
+    {
+        Flags = HybridCacheEntryFlags.DisableLocalCacheRead | HybridCacheEntryFlags.DisableDistributedCacheWrite
+            | HybridCacheEntryFlags.DisableUnderlyingData
+    };
 
     private sealed class PreparedDomainOptions
     {
@@ -104,7 +117,7 @@ internal sealed class HybridDataCacheProvider :
 
         if (entry.ValidationKey is not null && !await IsValidAsync(entry, prepared, cancellationToken).ConfigureAwait(false))
         {
-            await _cache.RemoveAsync(physicalKey, cancellationToken).ConfigureAwait(false);
+            await EvictIfCurrentAsync(physicalKey, entry, tags, cancellationToken).ConfigureAwait(false);
             return await GetOrCreateWithTagsAsync(request, factory, SelectTags<T>(request.Tags), cancellationToken).ConfigureAwait(false);
         }
 
@@ -143,7 +156,7 @@ internal sealed class HybridDataCacheProvider :
                     T value = await f(token).ConfigureAwait(false);
                     IReadOnlyList<string> finalTags = tagSelector(value);
                     ArgumentNullException.ThrowIfNull(finalTags);
-                    string validationKey = Prefix(prepared.NamespacePrefix, "co3:footprint-tags:" + Guid.NewGuid().ToString("N"));
+                    string validationKey = Prefix(prepared.NamespacePrefix, "co3.1:footprint-tags:" + Guid.NewGuid().ToString("N"));
                     string[] validationTags = PrefixTags(prepared.NamespacePrefix, finalTags);
                     await _cache.SetAsync(
                         validationKey, true, prepared.EntryOptions,
@@ -173,11 +186,46 @@ internal sealed class HybridDataCacheProvider :
             if (valid)
                 return new DataCacheProviderResult<T>(entry.Value, DataCacheProviderOutcome.Cached);
 
-            await _cache.RemoveAsync(physicalKey, cancellationToken).ConfigureAwait(false);
+            await EvictIfCurrentAsync(physicalKey, entry, tags, cancellationToken).ConfigureAwait(false);
         }
 
         return new DataCacheProviderResult<T>(
             await factory(cancellationToken).ConfigureAwait(false), DataCacheProviderOutcome.Materialized);
+    }
+
+    // Only coordinate invalid entries. HybridCache coalesces the subsequent factory calls.
+    private async ValueTask EvictIfCurrentAsync<T>(
+        string physicalKey, HybridProviderCacheEntry<T> stale, string[] tags, CancellationToken cancellationToken)
+    {
+        TaskCompletionSource owner = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource active = _evictions.GetOrAdd(physicalKey, owner);
+        if (active != owner)
+        {
+            await active.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
+        try
+        {
+            // A delayed marker read may describe an entry another reader has already replaced.
+            // Never publish a placeholder on a miss or call user code while owning the eviction.
+            HybridProviderCacheEntry<T>? current = await _cache.GetOrCreateAsync<HybridProviderCacheEntry<T>?>(
+                physicalKey, static _ => ValueTask.FromResult<HybridProviderCacheEntry<T>?>(null),
+                RecheckOptions, tags, cancellationToken).ConfigureAwait(false);
+            if (current?.ValidationKey != stale.ValidationKey)
+                return;
+
+            HybridProviderCacheEntry<T>? distributed = await _cache.GetOrCreateAsync<HybridProviderCacheEntry<T>?>(
+                physicalKey, static _ => ValueTask.FromResult<HybridProviderCacheEntry<T>?>(null),
+                DistributedRecheckOptions, tags, cancellationToken).ConfigureAwait(false);
+            if (distributed is null || distributed.ValidationKey == stale.ValidationKey)
+                await _cache.RemoveAsync(physicalKey, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            _evictions.TryRemove(physicalKey, out _);
+            owner.SetResult();
+        }
     }
 
     // Keep this rare fallback closure out of the ordinary hit path.

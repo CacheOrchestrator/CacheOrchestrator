@@ -32,7 +32,7 @@ internal static class FusionEntryOptionsFactory
             ?? SecondsOrDefault(fusion?.FactoryHardTimeoutSeconds, 5);
         double eagerRefresh = overlay?.EagerRefreshRatio
             ?? fusion?.EagerRefreshRatio
-            ?? 0.9;
+            ?? 0d;
         bool allowBackgroundDistributed = overlay?.AllowBackgroundDistributed
             ?? fusion?.AllowBackgroundDistributed
             ?? true;

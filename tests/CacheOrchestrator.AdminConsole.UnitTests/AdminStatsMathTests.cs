@@ -4,6 +4,20 @@ namespace CacheOrchestrator.AdminConsole.UnitTests;
 
 public class AdminStatsMathTests
 {
+    [Theory]
+    [InlineData(2, 0, 0)]
+    [InlineData(1, 1, 1)]
+    [InlineData(0, 2, 1)]
+    public void TwoReads_OneRequest(int hits, int misses, int factory)
+    {
+        var result = AdminStatsMath.BuildAll(0, 1, 0, hits, misses, 0, 0, misses, 0);
+        Assert.Equal(1, result.Requests);
+        Assert.Equal(misses, result.DataCache.FactoryRuns);
+        Assert.Equal(factory, result.Pipeline.FactoryShare);
+        Assert.Equal(1 - factory, result.Pipeline.DataCacheHitShare);
+        Assert.Equal(0, result.Pipeline.OtherShare);
+    }
+
     [Fact]
     public void OutputCacheHitDominates_DataCacheMissShareIsSmallNotOne()
     {
@@ -105,5 +119,24 @@ public class AdminStatsMathTests
         requests.Should().Be(25);
         pipe.FactoryShare.Should().BeApproximately(1.0, 0.0001);
     }
-}
 
+    [Theory]
+    [InlineData(0L)]
+    [InlineData(1L)]
+    [InlineData(9007199254740991L)]
+    [InlineData(9007199254740992L)]
+    [InlineData(9007199254740993L)]
+    public void IntegralCounters_RetainEveryEvent(long count)
+    {
+        Assert.Equal(count, AdminStatsMath.BuildOutputCache(count, 0, 0, count).Hits);
+        var dc = AdminStatsMath.BuildDataCache(count, 0, count, count, count, count, count);
+        Assert.Equal(count, dc.LayerSampleSize);
+        Assert.Equal(count, dc.FactoryRuns);
+        Assert.Equal(count, dc.FactoryFailures);
+        Assert.Equal(count, dc.Stale);
+        var all = AdminStatsMath.BuildAll(0, count, 0, count, 0, 0, 0, 0, 0);
+        Assert.Equal(count, all.Requests);
+        Assert.Equal(count, all.DataCache.Hits);
+        Assert.Equal(count, all.OutputCache.Misses);
+    }
+}

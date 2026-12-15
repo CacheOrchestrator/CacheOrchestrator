@@ -171,6 +171,7 @@ internal sealed class EdgeDomainChangeMonitor : BackgroundService,
     {
         HashSet<string> domains = new(previous.Keys, StringComparer.Ordinal);
         domains.UnionWith(current.Keys);
+        List<EdgeDomainSnapshot> retry = [];
 
         foreach (string domain in domains.OrderBy(static value => value, StringComparer.Ordinal))
         {
@@ -184,12 +185,12 @@ internal sealed class EdgeDomainChangeMonitor : BackgroundService,
             bool placementChanged = oldState is { Enabled: true }
                 && (newState is not { Enabled: true } || !oldState.HasSamePlacement(newState));
             if (placementChanged)
-                await EnqueueOnceAsync(oldState!, queued, cancellationToken).ConfigureAwait(false);
+                await EnqueueOnceAsync(oldState!, queued, retry, cancellationToken).ConfigureAwait(false);
 
             bool newPlacementNeedsClean = newState is { Enabled: true }
                 && (oldState is not { Enabled: true } || !oldState.HasSamePlacement(newState));
             if (newPlacementNeedsClean)
-                await EnqueueOnceAsync(newState!, queued, cancellationToken).ConfigureAwait(false);
+                await EnqueueOnceAsync(newState!, queued, retry, cancellationToken).ConfigureAwait(false);
 
             bool edgeSafetyChanged = oldState is { Enabled: true }
                 && newState is { Enabled: true }
@@ -200,27 +201,30 @@ internal sealed class EdgeDomainChangeMonitor : BackgroundService,
                         applyImmediately: false)
                     & DomainSettingsInvalidationTargets.Edge) != 0;
             if (edgeSafetyChanged)
-                await EnqueueOnceAsync(newState!, queued, cancellationToken).ConfigureAwait(false);
+                await EnqueueOnceAsync(newState!, queued, retry, cancellationToken).ConfigureAwait(false);
 
             bool configuredVersionChanged = oldState is not null
                 && newState is { Enabled: true, VersionIsRuntimeOverride: false }
                 && !oldState.VersionIsRuntimeOverride
                 && !string.Equals(oldState.Version, newState.Version, StringComparison.Ordinal);
             if (configuredVersionChanged)
-                await EnqueueOnceAsync(newState!, queued, cancellationToken).ConfigureAwait(false);
+                await EnqueueOnceAsync(newState!, queued, retry, cancellationToken).ConfigureAwait(false);
         }
+        await RetryTimeoutsAsync(retry, cancellationToken).ConfigureAwait(false);
     }
 
     internal async Task PurgeOnStartupAsync(
         IReadOnlyDictionary<string, EdgeDomainSnapshot> snapshot,
         CancellationToken cancellationToken)
     {
+        List<EdgeDomainSnapshot> retry = [];
         foreach (EdgeDomainSnapshot state in snapshot.Values
                      .Where(static value => value.Enabled && value.PurgeOnStartup)
                      .OrderBy(static value => value.Domain, StringComparer.Ordinal))
         {
-            await EnqueueAsync(state, cancellationToken).ConfigureAwait(false);
+            await TryEnqueueAsync(state, retry, cancellationToken).ConfigureAwait(false);
         }
+        await RetryTimeoutsAsync(retry, cancellationToken).ConfigureAwait(false);
     }
 
     internal IReadOnlyDictionary<string, EdgeDomainSnapshot> CaptureSnapshot()
@@ -273,15 +277,13 @@ internal sealed class EdgeDomainChangeMonitor : BackgroundService,
             core.Domains.TryGetValue(domain, out CacheOrchestratorOptions.DomainCacheSettings? domainSettings);
             http.Domains.TryGetValue(domain, out DomainHttpCacheSettings? httpSettings);
             httpSettings ??= new DomainHttpCacheSettings();
-            string version = runtimeOverride?.Version
-                ?? domainSettings?.Version
-                ?? core.DomainDefaults.Version
-                ?? "1";
+            string version = DomainCacheOptionsProvider.ResolveVersion(
+                runtimeOverride?.Version, domainSettings?.Version, core.DomainDefaults.Version, out _);
 
             snapshot.Add(domain, new EdgeDomainSnapshot(
                 domain,
                 version,
-                runtimeOverride?.Version is { Length: > 0 },
+                !string.IsNullOrWhiteSpace(runtimeOverride?.Version),
                 enabled,
                 purgeOnStartup,
                 instanceName,
@@ -297,11 +299,41 @@ internal sealed class EdgeDomainChangeMonitor : BackgroundService,
     private async ValueTask EnqueueOnceAsync(
         EdgeDomainSnapshot state,
         HashSet<EdgePurgeIdentity> queued,
+        List<EdgeDomainSnapshot> retry,
         CancellationToken cancellationToken)
     {
         var identity = new EdgePurgeIdentity(state.Target, state.TagNamespace);
         if (queued.Add(identity))
+            await TryEnqueueAsync(state, retry, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task RetryTimeoutsAsync(List<EdgeDomainSnapshot> retry, CancellationToken cancellationToken)
+    {
+        // Keep the original target even if a reload moved the domain to a different instance.
+        foreach (EdgeDomainSnapshot state in retry)
+            await TryEnqueueAsync(state, null, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async ValueTask TryEnqueueAsync(
+        EdgeDomainSnapshot state, List<EdgeDomainSnapshot>? retry, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        try
+        {
             await EnqueueAsync(state, cancellationToken).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (retry is not null)
+            {
+                retry.Add(state);
+                return;
+            }
+            _logger.LogWarning(
+                "Edge purge for domain '{Domain}' instance '{Instance}' provider '{Provider}' timed out twice. Reconcile this target.",
+                state.Domain, state.InstanceName, state.ProviderName);
+        }
     }
 
     private async ValueTask EnqueueAsync(EdgeDomainSnapshot state, CancellationToken cancellationToken)
@@ -328,10 +360,12 @@ internal sealed class EdgeDomainChangeMonitor : BackgroundService,
     private static readonly string[] EdgeSafetySettingIds =
     [
         "authBypassMode",
+        "requireAllAuthClaims",
         "treatAuthorizationAsAuthSignal",
         "varyByAccept",
         "varyByAcceptLanguage",
         "varyByHeaders",
+        "varyByCookies",
         "emitResponseVary",
         "clientCache.cacheability",
         "clientCache.forcePrivateWhenAuthenticated"
@@ -350,6 +384,8 @@ internal sealed class EdgeDomainChangeMonitor : BackgroundService,
             ["authBypassMode"] = JsonSerializer.SerializeToElement(
                 (overlay?.AuthBypassMode ?? domain.AuthBypassMode ?? defaults.AuthBypassMode
                     ?? AuthBypassMode.AuthenticatedOrAuthorization).ToString()),
+            ["requireAllAuthClaims"] = JsonSerializer.SerializeToElement(
+                Pick(domain.RequireAllAuthClaims, defaults.RequireAllAuthClaims, false)),
             ["treatAuthorizationAsAuthSignal"] = JsonSerializer.SerializeToElement(
                 overlay?.TreatAuthorizationAsAuthSignal
                     ?? Pick(domain.TreatAuthorizationAsAuthSignal, defaults.TreatAuthorizationAsAuthSignal, true)),
@@ -360,6 +396,8 @@ internal sealed class EdgeDomainChangeMonitor : BackgroundService,
                     ?? Pick(domain.VaryByAcceptLanguage, defaults.VaryByAcceptLanguage, false)),
             ["varyByHeaders"] = JsonSerializer.SerializeToElement(
                 overlay?.VaryByHeaders ?? domain.VaryByHeaders ?? defaults.VaryByHeaders ?? []),
+            ["varyByCookies"] = JsonSerializer.SerializeToElement(
+                overlay?.VaryByCookies ?? domain.VaryByCookies ?? defaults.VaryByCookies ?? []),
             ["emitResponseVary"] = JsonSerializer.SerializeToElement(
                 overlay?.EmitResponseVary ?? Pick(domain.EmitResponseVary, defaults.EmitResponseVary, true)),
             ["clientCache.cacheability"] = JsonSerializer.SerializeToElement(

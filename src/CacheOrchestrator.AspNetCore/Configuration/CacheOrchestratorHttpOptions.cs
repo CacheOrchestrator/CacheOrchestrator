@@ -5,7 +5,7 @@ internal sealed class CacheOrchestratorHttpOptions
 {
     public string? Namespace { get; set; } = "app-cache";
 
-    public bool EmitDiagnosticsHeaders { get; set; } = true;
+    public bool EmitDiagnosticsHeaders { get; set; }
 
     public HttpMetricsOptions Metrics { get; set; } = new();
 
@@ -39,6 +39,8 @@ internal sealed class HttpAdminOptions
 {
     public bool Enabled { get; set; }
 
+    public bool AllowUnauthenticated { get; set; }
+
     public string? ApiKey { get; set; }
 
     public string RoutePrefix { get; set; } = "/cache-admin/local";
@@ -70,6 +72,9 @@ internal sealed class DomainHttpCacheSettings
 
     [DomainSetting(Kind = DomainSettingValueKind.StringArray, RuntimeOverlay = true, Group = "Cache", DisplayName = "Vary by auth claims")]
     public string[]? VaryByAuthClaims { get; set; }
+
+    [DomainSetting(Kind = DomainSettingValueKind.Bool, RuntimeOverlay = false, Group = "Cache", DisplayName = "Require all auth claims")]
+    public bool? RequireAllAuthClaims { get; set; }
 
     [DomainSetting(Kind = DomainSettingValueKind.Bool, RuntimeOverlay = true, Group = "Data", DisplayName = "Data cache respects auth bypass")]
     public bool? DataCacheRespectAuthBypass { get; set; }
@@ -157,4 +162,19 @@ public sealed class DomainClientCacheSettings
 
     [DomainSetting(Kind = DomainSettingValueKind.Bool, RuntimeOverlay = true, Group = "Client", DisplayName = "Force private when authenticated")]
     public bool? ForcePrivateWhenAuthenticated { get; set; }
+
+    internal static (int Ttl, int Minimum) ResolveTtls(
+        DomainClientCacheSettings? domain,
+        DomainClientCacheSettings? defaults,
+        HttpDomainRuntimeOverride? overlay = null)
+    {
+        int ttl = Seconds(overlay?.ClientTtl) ?? domain?.TtlSeconds ?? defaults?.TtlSeconds ?? 3600;
+        int minimum = Seconds(overlay?.ClientTtlMin) ?? domain?.TtlMinSeconds ?? defaults?.TtlMinSeconds
+            ?? Math.Min(60, ttl);
+        return (ttl, minimum);
+
+        static int? Seconds(TimeSpan? value) => value.HasValue
+            ? (int)Math.Clamp(Math.Round(value.Value.TotalSeconds), 0, int.MaxValue)
+            : null;
+    }
 }

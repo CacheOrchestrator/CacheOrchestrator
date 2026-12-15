@@ -25,7 +25,7 @@ dotnet new web -n CacheDemo
 cd CacheDemo
 ```
 
-Install the `CacheOrchestrator` meta package:
+Install the `CacheOrchestrator` meta package. The product example assumes version 3.1 or later.
 
 ```bash
 dotnet add package CacheOrchestrator
@@ -47,6 +47,7 @@ Replace `appsettings.json` with:
   },
   "AllowedHosts": "*",
   "Cache": {
+    "EmitDiagnosticsHeaders": true,
     "Namespace": "cache-demo",
     "OutputCache": { "Provider": "InMemory" },
     "DataCacheInstances": {
@@ -69,6 +70,8 @@ Replace `appsettings.json` with:
 }
 ```
 
+The tutorial sets `Cache:EmitDiagnosticsHeaders` to `true` so you can see cache hits in the response. The library default is `false`. For a real application, keep the opt-in in `appsettings.Development.json` if you only need it locally.
+
 A **domain** is a named set of cache rules. It does not own a cache store. Here, both domains use the same in-memory Output Cache provider, while `catalog` also configures the default in-memory Data Cache instance.
 
 The three TTLs are independent:
@@ -80,6 +83,8 @@ The three TTLs are independent:
 Configuration durations use integer seconds. `Version` is part of the cache identity; changing it starts a new generation of entries without changing endpoint code.
 
 ## 3. Register CacheOrchestrator
+
+The example uses public endpoints. For protected endpoints, follow the [authentication and authorization middleware order](../reference/output-cache.md#register) before enabling cache lookup.
 
 Replace `Program.cs` with this first version:
 
@@ -112,7 +117,7 @@ There are three important lines:
 2. `UseCacheOrchestrator` adds the middleware that coordinates the request with ASP.NET Core Output Caching and emits diagnostics.
 3. `.CacheOutputWithDomain("promotions")` applies the domain to this endpoint. The endpoint itself does not need to know its TTL or provider.
 
-Keep `UseCacheOrchestrator` before the mapped endpoints.
+Keep `UseCacheOrchestrator` before the mapped endpoints. In apps that authenticate or authorize requests, use `UseRouting()`, `UseAuthentication()`, `UseAuthorization()` and then `UseCacheOrchestrator()`. A cache hit skips later middleware and endpoint filters.
 
 ## 4. See the first cache hit
 
@@ -205,9 +210,13 @@ app.MapPut("/api/products/{id:int}", async (
     ICacheOrchestratorInvalidator invalidator,
     CancellationToken cancellationToken) =>
 {
+    cancellationToken.ThrowIfCancellationRequested();
     products[id] = new Product(id, request.Name, request.Price);
 
-    await invalidator.InvalidateEntityAsync("catalog", "products", id, cancellationToken);
+    using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+    var result = await invalidator.InvalidateEntityAsync("catalog", "products", id, budget.Token);
+    if (!result.Succeeded || result.ClusterPublish?.AllSucceeded == false)
+        app.Logger.LogWarning("Product {Id} saved. Check cache invalidation for {Scope}", id, result.Scope);
 
     return Results.NoContent();
 });
@@ -218,11 +227,14 @@ public sealed record Product(int Id, string Name, decimal Price);
 public sealed record UpdateProduct(string Name, decimal Price);
 ```
 
+Capture immutable inputs such as `id` before entering the factory. A FusionCache factory can continue after a soft timeout or run in the background if you enable eager refresh. Avoid capturing `HttpContext` or request-scoped services. Create a separate scope or use `IDbContextFactory<TContext>` inside the factory when needed.
+
 The dictionary stands in for a database so the example remains self-contained. In an application, the factory passed to `GetOrSetEntityAsync` would query your database or call another service.
 
-The GET endpoint adds two ideas:
+The default `ETagMode: Auto` omits generated ETags for product details and collections. A price change can leave the domain version unchanged, so a version-based ETag could validate an old price. See [domain profiles](domain-profiles.md#choose-an-etag-policy-deliberately).
 
 - `GetOrSetEntityAsync` caches the `Product` object in the `catalog` Data Cache. It runs the factory only on a Data Cache miss.
+- The `{id:int}` constraint makes `/042` and `/42` share the integer identity used by the write. Use `{id}` for codes where leading zeroes matter.
 - `entityKind: "products"` and `resourceRouteKey: "id"` declare the entity identity once on the endpoint. CacheOrchestrator reads `id` from the route and uses the identity for both caching and targeted invalidation.
 
 You do not pass `"catalog"` to `GetOrSetEntityAsync`. `.CacheOutputWithDomain(...)` places the resolved domain options and entity identity on the request before the handler runs, and `IDomainDataCache` reuses that request snapshot.
@@ -248,11 +260,7 @@ curl -i -X PUT http://localhost:5000/api/products/42 \
 
 On PowerShell, use backticks for line continuation, or send the command on one line.
 
-The PUT endpoint first saves the new value, then calls:
-
-```csharp
-await invalidator.InvalidateEntityAsync("catalog", "products", id, cancellationToken);
-```
+After saving, the PUT handler gives invalidation a separate five-second cancellation budget so a client disconnect cannot cancel the work. The response acknowledges the write. Check `Succeeded` for local stores and `ClusterPublish?.AllSucceeded` for peer delivery. For multi-domain results, inspect each item in `Parts`. If delivery must survive a crash, record an outbox item in the write transaction and retry invalidation independently of the write.
 
 That one operation invalidates entries tagged for this product in both Output Cache and the Data Cache. It does not flush other products in the `catalog` domain.
 
@@ -262,7 +270,10 @@ Request product `42` again:
 curl -i http://localhost:5000/api/products/42
 ```
 
-The response now contains price `12.50`. Because the old HTTP response and cached object were both invalidated, the request misses both server-side layers, runs the factory, and caches the updated product again.
+In this sequential example, the GET misses both server-side layers, runs the factory, and caches the updated price of `12.50`.
+
+> [!IMPORTANT]
+> A GET that read `10.00` before the PUT can finish after invalidation and cache `10.00` again, even when `Succeeded` is true. If subsequent GETs must ignore that late result, [include the product revision in both server cache keys](../reference/invalidation.md#isolating-concurrent-entity-reads). Update the revision in the same transaction as the price.
 
 You have now used one domain definition to coordinate Client Cache, Output Cache, and Data Cache, then invalidated one logical entity across the server-side layers.
 

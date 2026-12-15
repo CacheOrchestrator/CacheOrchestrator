@@ -1,6 +1,5 @@
 {
   "AdminConsole": {
-    "ApiKey": "dev-admin-key",
     "RequestTimeoutMs": 5000,
     "Parallelism": 8,
     "AdminApiPathPrefix": "/cache-admin/local",

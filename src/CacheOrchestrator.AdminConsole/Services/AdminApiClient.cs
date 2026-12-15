@@ -1,6 +1,8 @@
 using CacheOrchestrator.Admin;
 using CacheOrchestrator.AdminConsole.Models;
 using CacheOrchestrator.AdminConsole.Options;
+using CacheOrchestrator.Cluster;
+using CacheOrchestrator.Configuration;
 using CacheOrchestrator.Invalidation;
 using Microsoft.Extensions.Options;
 using System.Diagnostics;
@@ -16,7 +18,37 @@ public sealed class AdminApiClient : IAdminApiClient
     /// <summary>Named HttpClient registration key.</summary>
     public const string HttpClientName = "AdminConsoleAdminApi";
 
-    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web);
+    private static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
+    {
+        AllowDuplicateProperties = false,
+        Converters = { new PublishConverter() }
+    };
+
+    // Preserve missing or contradictory wire fields before the Core DTO derives AllSucceeded.
+    private sealed class PublishConverter : System.Text.Json.Serialization.JsonConverter<ClusterPublishResult>
+    {
+        private sealed record Summary(ClusterPeerPublishOutcome?[]? Peers, bool? AllSucceeded, JsonElement Failures);
+
+        public override ClusterPublishResult Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options)
+        {
+            Summary? summary = JsonSerializer.Deserialize<Summary>(ref reader, options);
+            if (summary?.Peers is { } peers && peers.All(p => p is not null && !string.IsNullOrWhiteSpace(p.PeerId)
+                && (!p.Succeeded || string.IsNullOrWhiteSpace(p.Error))))
+            {
+                ClusterPublishResult result = new(peers!);
+                if (!result.AllSucceeded || (summary.AllSucceeded != false
+                    && (summary.Failures.ValueKind == JsonValueKind.Undefined ||
+                        (summary.Failures.ValueKind == JsonValueKind.Array && summary.Failures.GetArrayLength() == 0))))
+                    return result;
+            }
+
+            return new ClusterPublishResult(
+                [new ClusterPeerPublishOutcome { PeerId = "(distribution)", Error = "Invalid cluster confirmation." }]);
+        }
+
+        public override void Write(Utf8JsonWriter writer, ClusterPublishResult value, JsonSerializerOptions options) =>
+            JsonSerializer.Serialize(writer, value, JsonSerializerOptions.Web);
+    }
 
     private readonly IHttpClientFactory _httpClientFactory;
     private readonly AdminConsoleOptions _options;
@@ -148,13 +180,32 @@ public sealed class AdminApiClient : IAdminApiClient
         try
         {
             using HttpResponseMessage response = await client
-                .SendAsync(request, HttpCompletionOption.ResponseHeadersRead, cancellationToken)
+                .SendAsync(request, HttpCompletionOption.ResponseContentRead, cancellationToken)
                 .ConfigureAwait(false);
 
-            sw.Stop();
             string raw = await response.Content.ReadAsStringAsync(cancellationToken).ConfigureAwait(false);
+            sw.Stop();
             if (!response.IsSuccessStatusCode)
             {
+                if ((int)response.StatusCode == StatusCodes.Status503ServiceUnavailable
+                    && typeof(TResponse) == typeof(AdminDomainMutationResultDto)
+                    && TryReadAppliedMutation(raw) is { } applied)
+                {
+                    return new InstanceCallOutcome<TResponse>
+                    {
+                        InstanceId = instance.Id,
+                        StatusCode = StatusCodes.Status503ServiceUnavailable,
+                        Succeeded = false,
+                        LocalApplied = true,
+                        Value = (TResponse)(object)applied,
+                        Error = "Change applied locally. Invalidation incomplete. " + string.Join(", ", applied.LocalInvalidationErrors),
+                        PeerFailures = applied.ClusterPublish?.Failures
+                            .Where(p => p is not null && !string.IsNullOrWhiteSpace(p.PeerId))
+                            .Select(p => new AdminApiPeerFailureDto { PeerId = p.PeerId, Error = p.Error }).ToArray() ?? [],
+                        LatencyMs = sw.Elapsed.TotalMilliseconds
+                    };
+                }
+
                 if ((int)response.StatusCode == StatusCodes.Status409Conflict
                     && TryParseClusterPublishIncomplete(raw, out AdminApiClusterPublishIncompleteDto? incomplete)
                     && incomplete is not null
@@ -171,8 +222,9 @@ public sealed class AdminApiClient : IAdminApiClient
                             : incomplete.Error.Trim(),
                         LatencyMs = sw.Elapsed.TotalMilliseconds,
                         LocalApplied = true,
+                        Value = ReadConflictResult<TResponse>(incomplete.Result, body as AdminInvalidateRequest),
                         PeerFailures = incomplete.PeerFailures
-                            .Where(p => !string.IsNullOrWhiteSpace(p.PeerId))
+                            .Where(p => p is not null && !string.IsNullOrWhiteSpace(p.PeerId))
                             .ToArray(),
                     };
                 }
@@ -197,9 +249,17 @@ public sealed class AdminApiClient : IAdminApiClient
             TResponse? value;
             try
             {
-                value = string.IsNullOrWhiteSpace(raw)
-                    ? default
-                    : JsonSerializer.Deserialize<TResponse>(raw, JsonOptions);
+                if (body is AdminInvalidateRequest invalidation && !string.IsNullOrWhiteSpace(raw))
+                {
+                    using JsonDocument document = JsonDocument.Parse(raw);
+                    value = ReadLocalResult<TResponse>(document.RootElement, invalidation);
+                }
+                else
+                {
+                    value = string.IsNullOrWhiteSpace(raw)
+                        ? default
+                        : JsonSerializer.Deserialize<TResponse>(raw, JsonOptions);
+                }
             }
             catch (JsonException ex)
             {
@@ -214,6 +274,8 @@ public sealed class AdminApiClient : IAdminApiClient
             {
                 InstanceId = instance.Id,
                 Succeeded = true,
+                EffectiveFields = body is AdminSettingsPatchRequest && value is AdminDomainMutationResultDto
+                    ? ReadEffectiveFields(raw) : null,
                 Value = value,
                 StatusCode = (int)response.StatusCode,
                 LatencyMs = sw.Elapsed.TotalMilliseconds
@@ -224,11 +286,103 @@ public sealed class AdminApiClient : IAdminApiClient
             sw.Stop();
             return Fail<TResponse>(instance.Id, null, "Request timed out.", sw.Elapsed.TotalMilliseconds);
         }
-        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
+        catch (Exception ex) when (ex is HttpRequestException or JsonException)
         {
             sw.Stop();
             return Fail<TResponse>(instance.Id, null, ex.Message, sw.Elapsed.TotalMilliseconds);
         }
+    }
+
+    private static T? ReadConflictResult<T>(JsonElement payload, AdminInvalidateRequest? request)
+    {
+        if (payload.ValueKind != JsonValueKind.Object)
+            return default;
+        try
+        {
+            return ReadLocalResult<T>(payload, request);
+        }
+        catch (JsonException)
+        {
+            // Keep the 409 and failed peers even when the local result cannot be confirmed.
+            return default;
+        }
+    }
+
+    private static T? ReadLocalResult<T>(JsonElement payload, AdminInvalidateRequest? request)
+    {
+        T? value = payload.Deserialize<T>(JsonOptions);
+        if (request is not null && value is CacheInvalidationResult result && result.Succeeded)
+            ValidateInvalidation(payload, result, ExpectedTarget(request));
+        return value;
+    }
+
+    private static void ValidateInvalidation(JsonElement payload, CacheInvalidationResult result, (string Scope, HashSet<string> Tags) target)
+    {
+        // Succeeded is computed by Core. Check the original field before trusting that projection.
+        foreach (JsonProperty property in payload.EnumerateObject())
+        {
+            if (property.Name.Equals("succeeded", StringComparison.OrdinalIgnoreCase)
+                && property.Value.ValueKind != JsonValueKind.True)
+            {
+                throw new JsonException("Invalidation was not confirmed.");
+            }
+            if (property.Name.Equals("scope", StringComparison.OrdinalIgnoreCase) && result.Scope != target.Scope)
+            {
+                throw new JsonException("Invalidation target does not match the request.");
+            }
+            // The description cannot distinguish two tags from one tag containing a comma.
+            if (property.Name.Equals("tags", StringComparison.OrdinalIgnoreCase)
+                && (property.Value.ValueKind != JsonValueKind.Array || !target.Tags.SetEquals(result.Tags)))
+            {
+                throw new JsonException("Invalidation tags do not match the request.");
+            }
+            if (!property.Name.Equals("parts", StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (property.Value.ValueKind != JsonValueKind.Array || property.Value.GetArrayLength() != result.Parts.Count)
+                throw new JsonException("Invalid invalidation parts.");
+
+            int index = 0;
+            foreach (JsonElement part in property.Value.EnumerateArray())
+            {
+                if (result.Parts[index++] is not { Succeeded: true } child)
+                    throw new JsonException("Incomplete invalidation part.");
+                ValidateInvalidation(part, child, target);
+            }
+        }
+    }
+
+    private static (string Scope, HashSet<string> Tags) ExpectedTarget(AdminInvalidateRequest request)
+    {
+        string domain = DomainName.Normalize(request.Domain);
+        string kind = DomainName.NormalizeEntityKind(request.EntityKind);
+        string id = DomainName.NormalizeResourceId(request.EntityId);
+        switch ((request.Scope ?? "domain").Trim().ToLowerInvariant())
+        {
+            case "domain" when domain.Length > 0:
+                return (domain, [CacheTags.Domain(domain)]);
+            case "entitykind" when domain.Length > 0 && kind.Length > 0:
+                return ($"{domain}/{kind}", [CacheTags.EntityKind(domain, kind)]);
+            case "entity" when domain.Length > 0 && kind.Length > 0 && id.Length > 0:
+                return ($"{domain}/{kind}/{id}", [CacheTags.Entity(domain, kind, id)]);
+            case "tags":
+                string[] tags = (request.Tags ?? []).Where(t => !string.IsNullOrWhiteSpace(t))
+                    .Select(t => t.Trim()).Distinct(StringComparer.Ordinal).ToArray();
+                return (string.Join(',', tags), new HashSet<string>(tags, StringComparer.Ordinal));
+            default:
+                throw new JsonException("Invalid invalidation target.");
+        }
+    }
+
+    private static HashSet<string> ReadEffectiveFields(string raw)
+    {
+        using JsonDocument document = JsonDocument.Parse(raw);
+        foreach (JsonProperty property in document.RootElement.EnumerateObject())
+        {
+            if (property.Name.Equals("effective", StringComparison.OrdinalIgnoreCase)
+                && property.Value.ValueKind == JsonValueKind.Object)
+                return property.Value.EnumerateObject().Select(p => p.Name).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        }
+        return [];
     }
 
     private static InstanceCallOutcome<T> Fail<T>(
@@ -307,6 +461,21 @@ public sealed class AdminApiClient : IAdminApiClient
         if (trimmed.Length > 280)
             trimmed = trimmed[..280] + "…";
         return trimmed;
+    }
+
+    private sealed record IncompleteMutation(bool LocalApplied, AdminDomainMutationResultDto? Result);
+
+    private static AdminDomainMutationResultDto? TryReadAppliedMutation(string raw)
+    {
+        try
+        {
+            var body = JsonSerializer.Deserialize<IncompleteMutation>(raw, JsonOptions);
+            return body is { LocalApplied: true, Result.LocalInvalidationErrors.Count: > 0 } ? body.Result : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     private static bool TryParseClusterPublishIncomplete(

@@ -41,6 +41,10 @@ dotnet add package CacheOrchestrator.EFCore.Invalidation
 ```
 
 ```csharp
+using CacheOrchestrator.DependencyInjection;
+using CacheOrchestrator.EFCore;
+using Microsoft.EntityFrameworkCore;
+
 builder.Services.AddCacheOrchestrator(builder.Configuration);
 builder.Services.AddCacheOrchestratorEfCoreInvalidation(builder.Configuration);
 
@@ -54,7 +58,7 @@ builder.Services.AddDbContext<AppDbContext>((sp, opt) =>
 modelBuilder.Entity<Product>().CacheInvalidate("catalog", "products");
 ```
 
-Tracked `SaveChanges` captures generated ids after a successful save. A save without an enclosing transaction invalidates immediately; explicit EF transactions defer and coalesce invalidation until `Commit` / `CommitAsync`, and ambient transactions defer until their completion notification. Rollbacks discard pending invalidation. `ExecuteUpdate` and `ExecuteDelete` bypass the change tracker and require explicit invalidation.
+Changes to tracked owned values invalidate their mapped aggregate owner. Tracked `SaveChanges` captures generated ids after a successful save. A save without an enclosing transaction invalidates immediately; explicit EF transactions defer and coalesce invalidation until `Commit` / `CommitAsync`, and ambient transactions defer until their completion notification. Rollbacks discard pending invalidation. `ExecuteUpdate` and `ExecuteDelete` bypass the change tracker and require explicit invalidation.
 
 ## Documentation
 

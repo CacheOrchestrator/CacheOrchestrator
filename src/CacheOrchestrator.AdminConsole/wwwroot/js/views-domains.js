@@ -32,7 +32,7 @@ import {
   sortSelectHtml,
 } from "./filters.js";
 import { hintBadges, recommendationsSectionHtml } from "./hints.js";
-import { navigate, setBreadcrumb } from "./router.js";
+import { currentNavigation, navigate, setBreadcrumb } from "./router.js";
 import {
   bindEmptyStateActions,
   bindEntityTableClicks,
@@ -47,9 +47,16 @@ import {
   layerDetailOc,
 } from "./tables.js";
 import { mountDetailMetrics } from "./views-metrics.js";
-import { fetchWindowStatsIfNeeded, metricsRequiredEmpty } from "./views-shared.js";
+import { domainVersions, fetchWindowStatsIfNeeded, metricsRequiredEmpty } from "./views-shared.js";
+
+function configWarning(fan) {
+  const failed = (fan.results || []).filter(r => !r.succeeded).map(r => r.instanceId);
+  const reason = fan.error || failed.join(", ");
+  return reason ? `<p class="banner warn">Domain configuration unavailable for ${esc(reason)}</p>` : "";
+}
 
 export async function renderDomainsList(params, opts = {}) {
+  const isCurrent = currentNavigation();
   const soft = !!opts.soft;
   setBreadcrumb([]);
   const search = params.get("search") || "";
@@ -60,7 +67,9 @@ export async function renderDomainsList(params, opts = {}) {
   let instanceList = [];
   try {
     instanceList = await api("/api/instances");
+    if (!isCurrent()) return;
   } catch (err) {
+    if (!isCurrent()) return;
     if (soft && mainHasContent()) return;
     paintPage(`<div class="card">${emptyStateHtml("error", { detail: err.message })}</div>`, soft);
     bindEmptyStateActions(main());
@@ -70,30 +79,35 @@ export async function renderDomainsList(params, opts = {}) {
   let domains = [];
   let loadError = null;
   let promOk = false;
+  let versionWarning = "";
   try {
     const w = await fetchWindowStatsIfNeeded();
+    if (!isCurrent()) return;
     if (w?.status === "Connected") {
       promOk = true;
       domains = w.domains || [];
       try {
         const cfgFan = await api("/api/domains");
-        const ver = Object.fromEntries((cfgFan.data || []).map((d) => [d.name, d]));
-        domains = domains.map((d) => {
-          const a = ver[d.name];
-          return a ? { ...d, version: a.version || d.version, versionIsRuntimeOverride: a.versionIsRuntimeOverride } : d;
-        });
-      } catch { /* optional version overlay */ }
+        if (!isCurrent()) return;
+        const versions = domainVersions(cfgFan);
+        domains = domains.map(d => ({ ...d, ...versions.get(d.name) }));
+        versionWarning = configWarning(cfgFan);
+      } catch (err) {
+        versionWarning = configWarning({ error: err.message });
+      }
+      if (!isCurrent()) return;
     } else {
       loadError = w?.error || "Metrics not connected.";
     }
   } catch (err) {
+    if (!isCurrent()) return;
     loadError = err.message;
   }
 
   domains = sortDomains(filterDomainsBySearch(domains, search), sort);
   const emptyKind = !promOk ? "metrics-config" : loadError ? "error" : "domains";
   const tableHtml = promOk
-    ? domainTableHtml(domains, {
+    ? versionWarning + domainTableHtml(domains, {
       kind: emptyKind,
       title: loadError ? "Failed to load domains" : undefined,
       detail: loadError,
@@ -141,34 +155,35 @@ export async function renderDomainsList(params, opts = {}) {
 }
 
 export async function renderDomainDetail(name, params = new URLSearchParams(), opts = {}) {
+  const isCurrent = currentNavigation();
   const soft = !!opts.soft;
   const epSort = params.get("epSort") || "requests";
   setBreadcrumb([]);
   beginPageLoad(soft, `<p class="muted">Loading domain ${esc(name)}…</p>`);
 
   const [cfgFan, windowStats] = await Promise.all([
-    api("/api/domains").catch(() => ({ data: [] })),
+    api("/api/domains").catch(err => ({ data: [], error: err.message })),
     fetchWindowStatsIfNeeded(),
   ]);
-  let d = windowStats?.status === "Connected"
+  if (!isCurrent()) return;
+  const d = windowStats?.status === "Connected"
     ? (windowStats.domains || []).find((x) => x.name === name)
     : null;
   const cfg = (cfgFan.data || []).find((x) => x.name === name);
-  if (d && cfg && (!d.version || d.version === "")) {
-    d = { ...d, version: cfg.version || "", versionIsRuntimeOverride: cfg.versionIsRuntimeOverride };
-  }
+  const version = domainVersions(cfgFan).get(name);
+  const warning = configWarning(cfgFan);
 
   if (!d && !cfg) {
-    if (!(soft && mainHasContent())) paintPage(`<div class="card"><p class="status-Down">Domain not found</p></div>`, soft);
+    paintPage(warning || `<div class="card"><p class="status-Down">Domain not found</p></div>`, soft);
     return;
   }
 
-  const domain = d || { name, requests: 0, outputCache: {}, dataCache: {}, pipeline: {}, endpoints: [], hints: [] };
+  const domain = { name, requests: 0, outputCache: {}, dataCache: {}, pipeline: {}, endpoints: [], hints: [], ...d, ...version };
   const endpointsSorted = sortEndpoints(domain.endpoints || [], epSort);
 
   if (soft && $("#domMetricsMount")?.dataset?.metricsReady === "1") {
     const head = $("#domDetailHead");
-    if (head) head.innerHTML = domainDetailHeadHtml(name, domain, cfg);
+    if (head) head.innerHTML = warning + domainDetailHeadHtml(name, domain, cfg);
     const epHost = $("#domEpTable");
     if (epHost) {
       epHost.innerHTML = endpointTableHtml(endpointsSorted);
@@ -182,7 +197,7 @@ export async function renderDomainDetail(name, params = new URLSearchParams(), o
   }
 
   paintPage(`
-    <div id="domDetailHead">${domainDetailHeadHtml(name, domain, cfg)}</div>
+    <div id="domDetailHead">${warning}${domainDetailHeadHtml(name, domain, cfg)}</div>
     <div class="card">
       <div class="card-head">
         <h2>Endpoints in domain</h2>
@@ -203,10 +218,10 @@ export async function renderDomainDetail(name, params = new URLSearchParams(), o
 }
 
 export function domainDetailHeadHtml(name, domain, cfg) {
-  const ver = domain.version || cfg?.version || "—";
+  const ver = domain.versionDrift || domain.version || cfg?.version || "—";
   const clientTtl = `${fmtUnit(cfg?.clientTtlSeconds, "s")} / ${fmtUnit(cfg?.clientTtlMinSeconds, "s")}`;
   const hasConfig = !!(cfg || (ver && ver !== "—"));
-  const verRt = !!(domain.versionIsRuntimeOverride || cfg?.versionIsRuntimeOverride);
+  const verRt = !domain.versionDrift && !!(domain.versionIsRuntimeOverride || cfg?.versionIsRuntimeOverride);
   return `
     <div class="card">
       <h2>Domain <code>${esc(name)}</code>

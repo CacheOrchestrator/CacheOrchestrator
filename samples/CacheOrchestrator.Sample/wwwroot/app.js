@@ -423,7 +423,7 @@ function appendLog({ isBrowserCache, edgeCache, edgeCacheApplicable, cacheOrches
                 : edgeTags + originTags;
         const displayedCacheOrchestratorHeader = isBrowserCache
             ? '— (browser cache; server was not contacted)'
-            : (cacheOrchestratorHeader || '—');
+            : (cacheOrchestratorHeader || 'Not emitted');
         const displayedServerMs = isBrowserCache ? '' : demoMs;
 
         entry.innerHTML = `

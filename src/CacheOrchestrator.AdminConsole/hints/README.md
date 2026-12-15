@@ -187,7 +187,7 @@ List rows show at most **two** chips; three or more hints collapse to the nav-st
 | **Warning** | Fault worth fixing soon |
 | **Info** | Expected temporary / operational note |
 
-**Factory share** = `factoryRuns / requests` (API: `factoryShare`). **Factory** is also known as **origin** in CDN terms. Prefer factory share and factory failure rate over raw data-cache hit rate. A 0% DC layer rate with low factory share is often normal when Output Cache serves most traffic.
+**Factory share** = `requests with factory work / requests` (API: `factoryShare`). **Factory** is also known as **origin** in CDN terms. Prefer factory share and factory failure rate over raw data-cache hit rate. A 0% DC layer rate with low factory share is often normal when Output Cache serves most traffic.
 
 ### Conditions
 
@@ -229,7 +229,7 @@ The compiler rejects unknown paths. Common ones:
 | Path | Meaning |
 |------|---------|
 | `domain.requests` | Aggregated request count |
-| `domain.dataCache.factoryShare` | Factory share (also known as origin) = factory runs ÷ requests (0–1) |
+| `domain.dataCache.factoryShare` | Factory share (also known as origin) = requests with factory work / requests (0–1) |
 | `domain.dataCache.staleShare` | Stale share 0–1 |
 | `domain.dataCache.factoryRuns` / `factoryFailures` / `factoryFailureRate` | Factory health |
 | `domain.invalidations` / `domain.invalidationShare` | Invalidation pressure |

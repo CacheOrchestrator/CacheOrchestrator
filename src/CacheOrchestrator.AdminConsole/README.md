@@ -44,6 +44,7 @@ For a direct host run, continue to [Run locally](#run-locally).
 - The **Admin API** on each configured instance provides health, effective domain settings, discovery, and operations such as invalidation and Version/TTL changes.
 - **Prometheus** provides time-window statistics, charts, domain and endpoint traffic tables, impact analysis, and recommendation inputs.
 - Without a Metrics store, health, configuration, and operations remain available, but traffic statistics and charts do not.
+- Open **Instances** and select a host to check **X-CacheOrchestrator**. **Enabled** and **Not emitted** reflect the host’s `Cache:EmitDiagnosticsHeaders` setting. **Unknown** means the health probe could not report the setting. The Console works with diagnostics disabled.
 
 ## Choose the next document
 

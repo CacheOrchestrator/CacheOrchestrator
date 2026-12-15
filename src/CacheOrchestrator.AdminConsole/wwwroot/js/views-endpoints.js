@@ -32,7 +32,7 @@ import {
   sortSelectHtml,
 } from "./filters.js";
 import { hintBadges, recommendationsSectionHtml } from "./hints.js";
-import { navigate, setBreadcrumb } from "./router.js";
+import { currentNavigation, navigate, setBreadcrumb } from "./router.js";
 import {
   bindEmptyStateActions,
   bindEntityTableClicks,
@@ -49,6 +49,7 @@ import { mountDetailMetrics } from "./views-metrics.js";
 import { fetchWindowStatsIfNeeded, metricsRequiredEmpty } from "./views-shared.js";
 
 export async function renderEndpointsList(params, opts = {}) {
+  const isCurrent = currentNavigation();
   const soft = !!opts.soft;
   setBreadcrumb([]);
   const search = params.get("search") || "";
@@ -62,7 +63,9 @@ export async function renderEndpointsList(params, opts = {}) {
   let instanceList = [];
   try {
     instanceList = await api("/api/instances");
+    if (!isCurrent()) return;
   } catch (err) {
+    if (!isCurrent()) return;
     if (soft && mainHasContent()) return;
     paintPage(`<div class="card">${emptyStateHtml("error", { detail: err.message })}</div>`, soft);
     bindEmptyStateActions(main());
@@ -77,6 +80,7 @@ export async function renderEndpointsList(params, opts = {}) {
     try {
       const domainsCsv = selDomains?.length ? selDomains.join(",") : undefined;
       const w = await fetchWindowStatsIfNeeded(domainsCsv);
+      if (!isCurrent()) return;
       if (w?.status === "Connected") {
         promOk = true;
         domainOpts = (w.domains || []).map((d) => ({ id: d.name, label: d.name }));
@@ -94,6 +98,7 @@ export async function renderEndpointsList(params, opts = {}) {
         loadError = w?.error || "Metrics not connected.";
       }
     } catch (err) {
+      if (!isCurrent()) return;
       loadError = err.message;
     }
   }
@@ -189,11 +194,13 @@ export async function renderEndpointsList(params, opts = {}) {
 }
 
 export async function renderEndpointDetail(routeName, opts = {}) {
+  const isCurrent = currentNavigation();
   const soft = !!opts.soft;
   setBreadcrumb([]);
   beginPageLoad(soft, `<p class="muted">Loading ${esc(routeName)}…</p>`);
 
   const w = await fetchWindowStatsIfNeeded();
+  if (!isCurrent()) return;
   let ep = (w?.status === "Connected" ? w.endpoints : [])?.find((e) => e.route === routeName);
   if (!ep) {
     if (!(soft && mainHasContent())) {

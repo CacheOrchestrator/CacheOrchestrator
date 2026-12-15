@@ -18,6 +18,22 @@ public class AdminConsoleHostTests : IClassFixture<AdminConsoleHostTests.Factory
         _factory = factory;
     }
 
+    [Theory]
+    [InlineData("app-1")]
+    [InlineData(" APP-1 ")]
+    public async Task DuplicateInstanceIds_FailAtStartup(string id)
+    {
+        await using var factory = _factory.WithWebHostBuilder(builder =>
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(
+                new Dictionary<string, string?>
+                {
+                    ["AdminConsole:Instances:1:Id"] = id,
+                    ["AdminConsole:Instances:1:Url"] = "http://127.0.0.1:10"
+                })));
+        var error = Assert.Throws<Microsoft.Extensions.Options.OptionsValidationException>(() => factory.CreateClient());
+        Assert.Contains("AdminConsole:Instances", error.Message);
+    }
+
     [Fact]
     public async Task Health_ReturnsOk()
     {
@@ -168,6 +184,26 @@ public class AdminConsoleHostTests : IClassFixture<AdminConsoleHostTests.Factory
                         "co-admin-host-tests-disabled-" + Guid.NewGuid().ToString("N") + ".json"),
                 });
             });
+        }
+    }
+
+    [Theory]
+    [InlineData("9223372036854775807")]
+    [InlineData("9223372036854775808")]
+    [InlineData("1767225600000000")]
+    [InlineData("-1")]
+    [InlineData("invalid")]
+    [InlineData("253402300800000")]
+    public async Task InvalidBounds_ReturnBadRequestOnEveryMetricsEndpoint(string invalid)
+    {
+        using var client = _factory.CreateClient();
+        foreach (string endpoint in new[] { "stats/window", "metrics/series", "metrics/summary" })
+        {
+            foreach (string bounds in new[] { $"from={invalid}&to=1767225600", $"from=1767225600&to={invalid}" })
+            {
+                using var response = await client.GetAsync($"/api/{endpoint}?{bounds}", TestContext.Current.CancellationToken);
+                Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
+            }
         }
     }
 }

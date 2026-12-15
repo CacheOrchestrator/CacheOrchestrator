@@ -90,7 +90,7 @@ public sealed class DefaultDomainKeyGenerator : IDomainKeyGenerator
                 lowercase: false);
 
             // 0. Entity identity (CRUD) — both kind and id are required; no id-only key shape.
-            // Lookup string is co3:…:e:{hash}; kind/id are hash material only (tags carry them for purge).
+            // Lookup string is co3.1:…:e:{hash}; kind/id are hash material only (tags carry them for purge).
             ICacheOrchestratorFeature? feature = http.Features.Get<ICacheOrchestratorFeature>();
             if (shape != DomainCacheKeyShape.Url
                 && feature?.EntityKind is { Length: > 0 } entityKind
@@ -113,6 +113,11 @@ public sealed class DefaultDomainKeyGenerator : IDomainKeyGenerator
                     stackalloc char[160],
                     $"{opts.CoreOptions.PhysicalKeyPrefix}e:{resourceHash:x16}");
             }
+
+            // A distinct prefix separates URL keys from the previous route/path-only generation.
+            AppendRaw(hasher, "url2:base:"u8);
+            AppendString(hasher, http.Request.PathBase.Value ?? string.Empty,
+                ref byteBuffer, ref rentedBytes, ref charBuffer, ref rentedChars, lowercase: false);
 
             // 1. Route / path
             if (http.GetEndpoint() is RouteEndpoint endpoint)

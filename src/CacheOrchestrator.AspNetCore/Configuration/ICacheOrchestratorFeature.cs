@@ -54,9 +54,19 @@ internal sealed class CacheOrchestratorFeature : ICacheOrchestratorFeature
     public EntityFootprint? PendingEntityFootprint { get; set; }
 }
 
+internal readonly record struct EntityRevisionScope(string Domain, string? EntityKind, string? ResourceId)
+{
+    public static EntityRevisionScope Capture(HttpContext http, DomainHttpCacheOptions options)
+    {
+        ICacheOrchestratorFeature? feature = http.Features.Get<ICacheOrchestratorFeature>();
+        return new(options.Domain, feature?.EntityKind, feature?.ResourceId);
+    }
+}
+
 /// <summary>Internal cache-identity state kept separate from the replaceable public request feature.</summary>
 internal sealed class CacheIdentityFeature
 {
+    public EntityRevisionScope? RevisionScope { get; set; }
     public Identity.CacheIdentityMaterial? Material { get; set; }
     public bool Resolved { get; set; }
     public bool Bypass { get; set; }
@@ -67,6 +77,28 @@ internal sealed class CacheFactoryExecutionFeature
 {
     public string? DirectFactoryDomain { get; set; }
     public bool DataCacheObserved { get; set; }
+    public bool DataOnlyCallbackRegistered { get; set; }
+
+    // One serving outcome per response. Factory work wins over hits in either read order.
+    public string ServedBy { get; private set; } = "direct";
+
+    public void Observe(string result)
+    {
+        if (result == "stale" || (result == "fail" && ServedBy != "stale")
+            || ServedBy == "direct" || (ServedBy == "dc" && result != "hit"))
+        {
+            ServedBy = result switch
+            {
+                "hit" => "dc",
+                "miss" => "factory",
+                "stale" => "stale",
+                "fail" => "fail",
+                "bypass" => "bypass",
+                _ => "off"
+            };
+        }
+    }
+
     public bool DirectFactoryRecorded { get; set; }
     public long DirectFactoryStartedTimestamp { get; set; }
 }

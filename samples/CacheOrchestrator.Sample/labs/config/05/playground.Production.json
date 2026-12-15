@@ -1,5 +1,6 @@
 {
   "Cache": {
+    "EmitDiagnosticsHeaders": true,
     "OutputCache": {
       "Provider": "Redis",
       "Redis": { "Configuration": "redis-oc:6379" }
@@ -14,7 +15,6 @@
       "Bus": {
         "Enabled": true,
         "Membership": "Static",
-        "ApiKey": "dev-admin-key",
         "Static": {
           "Instances": [
             { "Id": "playground-a", "Url": "http://playground-a:8080" },

@@ -10,6 +10,23 @@ import {
   setMetricsCapability,
 } from "./time-range.js";
 
+// Only show a single version when every responding instance agrees.
+export function domainVersions(fan) {
+  const snapshots = (fan.results || []).filter(r => r.succeeded && r.domainVersions);
+  const versions = new Map();
+  for (const domain of fan.data || []) {
+    const rows = snapshots.map(r => [r.instanceId, Object.hasOwn(r.domainVersions, domain.name)
+      ? r.domainVersions[domain.name] : null]);
+    const drift = new Set(rows.map(([, version]) => version)).size > 1;
+    versions.set(domain.name, drift ? {
+      version: "Version mismatch",
+      versionDrift: rows.map(([id, version]) => id + " = " + (version || "missing")).join(", "),
+      versionIsRuntimeOverride: false,
+    } : { version: domain.version, versionIsRuntimeOverride: domain.versionIsRuntimeOverride });
+  }
+  return versions;
+}
+
 export function bindGotoHints(root) {
   (root || document).querySelectorAll("[data-goto-hints]").forEach((el) => {
     if (el.dataset.boundHints === "1") return;
@@ -47,6 +64,49 @@ export async function fetchWindowStatsIfNeeded(domainsCsv) {
   }
 }
 
+// Assign each observed scrape label once. An exclusive label can disambiguate a
+// chain such as a -> b, b -> c, regardless of which naming scheme was scraped.
+function assignMetricsLabels(instances, totals) {
+  const owners = new Map();
+  for (const target of instances) {
+    for (const id of new Set([target.id, target.reportedInstanceId])) {
+      if (!id || !totals.has(id)) continue;
+      if (!owners.has(id)) owners.set(id, new Set());
+      owners.get(id).add(target);
+    }
+  }
+
+  const assigned = new Map();
+  while (owners.size) {
+    const exclusive = new Map();
+    for (const [id, candidates] of owners) {
+      if (candidates.size !== 1) continue;
+      const [target] = candidates;
+      exclusive.set(target, exclusive.has(target) ? null : id);
+    }
+    if (!exclusive.size) break;
+    for (const [target, id] of exclusive) {
+      assigned.set(target, id);
+      for (const [label, candidates] of owners) {
+        candidates.delete(target);
+        if (!candidates.size) owners.delete(label);
+      }
+    }
+  }
+  for (const candidates of owners.values()) {
+    for (const target of candidates) assigned.set(target, null);
+  }
+
+  const used = new Set(assigned.values());
+  return instances.map((target) => {
+    const metricsId = assigned.has(target) ? assigned.get(target) : target.id;
+    const metricsAmbiguous = metricsId === null || [target.id, target.reportedInstanceId]
+      .some(id => id && totals.has(id) && !used.has(id));
+    const requests = metricsId === null ? null : (totals.get(metricsId) ?? 0);
+    return { ...target, metricsId, metricsAmbiguous, requests };
+  });
+}
+
 /**
  * Attach Prometheus window request totals to instance health rows.
  * Matches Console instance id or reportedInstanceId to scrape label instance_id.
@@ -58,13 +118,16 @@ export function withWindowInstanceTraffic(instances, windowStats) {
   if (!promOk) {
     return list.map((i) => ({ ...i, requests: null }));
   }
-  /** @type {Record<string, number>} */
-  const map = {};
+  if (Array.isArray(windowStats.instanceTotals)) {
+    const totals = new Map(windowStats.instanceTotals.map((r) => [r.instanceId, r.requests]));
+    return assignMetricsLabels(list, totals);
+  }
+  const map = new Map();
   /** @type {Set<string>} */
   const fromDomain = new Set();
   const add = (id, n) => {
     if (!id) return;
-    map[id] = (map[id] || 0) + (n || 0);
+    map.set(id, (map.get(id) || 0) + (n || 0));
   };
   for (const d of windowStats.domains || []) {
     for (const bi of d.byInstance || []) {
@@ -85,11 +148,7 @@ export function withWindowInstanceTraffic(instances, windowStats) {
       }
     }
   }
-  return list.map((i) => {
-    let req = map[i.id];
-    if (req == null && i.reportedInstanceId) req = map[i.reportedInstanceId];
-    return { ...i, requests: req ?? 0 };
-  });
+  return assignMetricsLabels(list, map);
 }
 
 /**
@@ -97,7 +156,10 @@ export function withWindowInstanceTraffic(instances, windowStats) {
  * Matches Console id or reported scrape id against byInstance.instanceId.
  */
 export function sliceWindowStatsForInstance(windowStats, instanceId, reportedId) {
-  const ids = new Set([instanceId, reportedId].filter(Boolean));
+  const totals = windowStats?.instanceTotals;
+  const total = totals?.find((r) => r.instanceId === instanceId)
+    ?? (reportedId && totals?.find((r) => r.instanceId === reportedId));
+  const ids = new Set(total ? [total.instanceId] : [instanceId, reportedId].filter(Boolean));
   const match = (id) => id && ids.has(id);
   const domainsOnInst = [];
   const endpointsOnInst = [];
@@ -124,45 +186,27 @@ export function sliceWindowStatsForInstance(windowStats, instanceId, reportedId)
   return {
     domains: domainsOnInst,
     endpoints: endpointsOnInst,
-    pipeline: aggregatePipelineFromStatsRows(domainsOnInst),
+    requests: total?.requests,
+    pipeline: total?.pipeline ?? aggregatePipelineFromStatsRows(domainsOnInst),
   };
 }
 
 /**
- * Rebuild pipeline shares from per-row OC/DC counters (same formula as AdminStatsMath.BuildAll).
- * Used for instance detail: cluster window stats are not instance-scoped.
- * @param {Array<{ outputCache?: object, dataCache?: object }>|null|undefined} rows
- * @returns {object|null}
+ * Combine classified request shares, weighted by each row's request count.
+ * Operation totals can exceed the number of HTTP requests.
  */
 export function aggregatePipelineFromStatsRows(rows) {
-  let outputCacheHits = 0, outputCacheMisses = 0, outputCacheBypass = 0, outputCacheOff = 0;
-  let dataCacheHits = 0, dataCacheMisses = 0, dataCacheStale = 0, dataCacheBypass = 0;
-  let factoryRuns = 0;
-  for (const r of rows || []) {
-    const oc = r.outputCache || r.oc || {};
-    const fc = r.dataCache || r.dataCache || {};
-    outputCacheHits += Number(oc.hits) || 0;
-    outputCacheMisses += Number(oc.misses) || 0;
-    outputCacheBypass += Number(oc.bypass) || 0;
-    outputCacheOff += Number(oc.off) || 0;
-    dataCacheHits += Number(fc.hits) || 0;
-    dataCacheMisses += Number(fc.misses) || 0;
-    dataCacheStale += Number(fc.stale) || 0;
-    dataCacheBypass += Number(fc.bypass) || 0;
-    factoryRuns += Number(fc.factoryRuns) || 0;
+  const sums = { outputCacheHitShare: 0, dataCacheHitShare: 0, staleShare: 0, factoryShare: 0, otherShare: 0 };
+  let requests = 0;
+  for (const row of rows || []) {
+    const n = Number(row.requests) || 0;
+    if (!row.pipeline || n <= 0) continue;
+    requests += n;
+    for (const key of Object.keys(sums)) sums[key] += n * (row.pipeline[key] ?? 0);
   }
-  const ocTraffic = outputCacheHits + outputCacheMisses + outputCacheBypass + outputCacheOff;
-  const fcTraffic = dataCacheHits + dataCacheMisses + dataCacheStale + dataCacheBypass;
-  const requests = ocTraffic > 0 ? ocTraffic : (fcTraffic > 0 ? fcTraffic : factoryRuns);
-  if (requests <= 0) return null;
-  const share = (n) => n / requests;
-  return {
-    outputCacheHitShare: share(outputCacheHits),
-    dataCacheHitShare: share(dataCacheHits),
-    staleShare: share(dataCacheStale),
-    factoryShare: share(factoryRuns),
-    otherShare: share(Math.max(0, requests - outputCacheHits - dataCacheHits - factoryRuns)),
-  };
+  if (!requests) return null;
+  for (const key of Object.keys(sums)) sums[key] /= requests;
+  return sums;
 }
 
 export function metricsRequiredEmpty(detail) {

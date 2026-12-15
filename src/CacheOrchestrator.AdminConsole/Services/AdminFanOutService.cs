@@ -3,6 +3,7 @@ using CacheOrchestrator.AdminConsole.Models;
 using CacheOrchestrator.AdminConsole.Options;
 using CacheOrchestrator.Configuration;
 using CacheOrchestrator.Invalidation;
+using System.Text.Json;
 using Microsoft.Extensions.Options;
 
 namespace CacheOrchestrator.AdminConsole.Services;
@@ -77,6 +78,7 @@ public sealed class AdminFanOutService
                 Url = cfg.Url,
                 Status = status,
                 ReportedInstanceId = o.Value?.InstanceId,
+                EmitDiagnosticsHeaders = o.Succeeded ? o.Value?.EmitDiagnosticsHeaders : null,
                 Error = o.Error,
                 LatencyMs = o.LatencyMs,
                 StartedAtUtc = o.Value?.StartedAtUtc,
@@ -147,16 +149,16 @@ public sealed class AdminFanOutService
         IReadOnlyList<AdminDomainConfigDto>? data = outcomes
             .FirstOrDefault(o => o.Succeeded && o.Value is not null)?.Value;
 
-        // When multiple instances return domains, merge by name (last write wins for display; callers can drill per instance).
+        // Keep a representative configuration and expose each instance's version separately.
         if (outcomes.Count(o => o.Succeeded && o.Value is not null) > 1)
         {
             Dictionary<string, AdminDomainConfigDto> map = new(StringComparer.Ordinal);
             foreach (InstanceCallOutcome<IReadOnlyList<AdminDomainConfigDto>> o in outcomes)
             {
-                if (o.Value is null)
+                if (!o.Succeeded || o.Value is null)
                     continue;
                 foreach (AdminDomainConfigDto d in o.Value)
-                    map[d.Name] = d;
+                    map.TryAdd(d.Name, d);
             }
 
             data = map.Values.OrderBy(d => d.Name, StringComparer.Ordinal).ToArray();
@@ -172,10 +174,13 @@ public sealed class AdminFanOutService
     /// <summary>
     /// Probes <c>/cluster/info</c> on configured instances and recommends fan-out vs bus-distribute.
     /// </summary>
-    public async Task<ClusterDistributionCapabilityDto> GetDistributionCapabilityAsync(
-        CancellationToken cancellationToken)
+    public Task<ClusterDistributionCapabilityDto> GetDistributionCapabilityAsync(
+        CancellationToken cancellationToken) =>
+        ProbeDistributionAsync(GetConfiguredInstances(), cancellationToken);
+
+    private async Task<ClusterDistributionCapabilityDto> ProbeDistributionAsync(
+        IReadOnlyList<AdminInstanceOptions> all, CancellationToken cancellationToken)
     {
-        IReadOnlyList<AdminInstanceOptions> all = GetConfiguredInstances();
         List<InstanceCallOutcome<AdminApiClusterInfoDto>> outcomes =
             await FanOutAsync(
                     all,
@@ -193,31 +198,43 @@ public sealed class AdminFanOutService
 
         var probes = outcomes.Select(o =>
         {
-            bool busOn = o.Succeeded
-                && o.Value is { BusEnabled: true }
-                && !string.Equals(o.Value.Membership, "Null", StringComparison.OrdinalIgnoreCase);
+            // Null membership is valid for local writes, even with an enabled transport.
+            bool localOnly = string.Equals(o.Value?.Membership, "Null", StringComparison.OrdinalIgnoreCase);
+            bool valid = o.Succeeded && o.Value is { PeerCount: >= 0 } info
+                && !string.IsNullOrWhiteSpace(info.Membership)
+                && (info.Peers is null || (info.Peers.Count == info.PeerCount && info.Peers.All(p => p is not null)))
+                && (!localOnly || info.PeerCount == 0);
             return new InstanceClusterProbeDto
             {
                 Id = o.InstanceId,
-                Succeeded = o.Succeeded,
-                BusEnabled = busOn,
+                Succeeded = valid,
+                BusEnabled = o.Succeeded && o.Value?.BusEnabled == true,
                 Membership = o.Value?.Membership,
                 PeerCount = o.Succeeded ? o.Value?.PeerCount : null,
                 Error = o.Error
             };
         }).ToList();
 
-        InstanceClusterProbeDto? preferred = probes.FirstOrDefault(p => p.BusEnabled);
+        // Even static membership can reload between this probe and publication.
+        // Confirm every configured address directly when there is more than one.
+        InstanceClusterProbeDto? preferred = probes is [{ Succeeded: true, BusEnabled: true } origin]
+            && !string.Equals(origin.Membership, "Null", StringComparison.OrdinalIgnoreCase) ? origin : null;
         bool busAvailable = preferred is not null;
+        bool discoveryUnavailable = !busAvailable && outcomes.Any(o =>
+            o.StatusCode == StatusCodes.Status503ServiceUnavailable
+            || (probes.Count == 1 && !probes[0].Succeeded));
 
         return new ClusterDistributionCapabilityDto
         {
             BusAvailable = busAvailable,
+            DiscoveryUnavailable = discoveryUnavailable,
             PreferredBusOriginId = preferred?.Id,
             RecommendedMode = busAvailable ? DistributionModes.BusDistribute : DistributionModes.FanOut,
             Summary = busAvailable
                 ? $"Cluster bus available — prefer single origin ({preferred!.Id}) with distribute:true (peers apply via bus)."
-                : "No cluster bus detected — Admin Console App will HTTP fan-out to each target with distribute:false.",
+                : discoveryUnavailable
+                ? "Cluster discovery unavailable. Direct fan-out can only confirm configured instances."
+                : "The Console will contact each configured target directly.",
             Instances = probes
         };
     }
@@ -252,7 +269,7 @@ public sealed class AdminFanOutService
         return new FanOutResultDto<object?>
         {
             Data = null,
-            Results = ExpandWriteResults(outcomes),
+            Results = ExpandWriteResults(outcomes, plan.DiscoveryUnavailable, plan.Distribute),
             DistributionMode = plan.Mode,
             DistributionSummary = plan.Summary,
             BusOriginInstanceId = plan.BusOriginInstanceId,
@@ -272,7 +289,9 @@ public sealed class AdminFanOutService
 
         AdminVersionRequest body = new()
         {
-            Version = request.Version,
+            Version = string.IsNullOrWhiteSpace(request.Version)
+                ? $"rt-{Guid.NewGuid():N}"
+                : request.Version,
             Distribute = plan.Distribute
         };
 
@@ -283,12 +302,14 @@ public sealed class AdminFanOutService
                     cancellationToken,
                     skipKnownDown: true)
                 .ConfigureAwait(false);
+        ConfirmMutations(outcomes, domain, body.Version);
         RecordDataOutcomes(outcomes);
 
         return new FanOutResultDto<object?>
         {
-            Data = outcomes.FirstOrDefault(o => o.Succeeded)?.Value,
-            Results = ExpandWriteResults(outcomes),
+            Data = outcomes.FirstOrDefault(o => o.LocalApplied && o.Value is not null)?.Value
+                ?? outcomes.FirstOrDefault(o => o.Succeeded)?.Value,
+            Results = ExpandWriteResults(outcomes, plan.DiscoveryUnavailable, plan.Distribute),
             DistributionMode = plan.Mode,
             DistributionSummary = plan.Summary,
             BusOriginInstanceId = plan.BusOriginInstanceId,
@@ -340,12 +361,14 @@ public sealed class AdminFanOutService
                     cancellationToken,
                     skipKnownDown: true)
                 .ConfigureAwait(false);
+        ConfirmMutations(outcomes, domain, null, body.Settings);
         RecordDataOutcomes(outcomes);
 
         return new FanOutResultDto<object?>
         {
-            Data = outcomes.FirstOrDefault(o => o.Succeeded)?.Value,
-            Results = ExpandWriteResults(outcomes),
+            Data = outcomes.FirstOrDefault(o => o.LocalApplied && o.Value is not null)?.Value
+                ?? outcomes.FirstOrDefault(o => o.Succeeded)?.Value,
+            Results = ExpandWriteResults(outcomes, plan.DiscoveryUnavailable, plan.Distribute),
             DistributionMode = plan.Mode,
             DistributionSummary = plan.Summary,
             BusOriginInstanceId = plan.BusOriginInstanceId,
@@ -353,25 +376,119 @@ public sealed class AdminFanOutService
         }.WithWriteOutcome();
     }
 
-    /// <summary>
-    /// Maps Admin API outcomes to Console results. A 409 cluster-publish incomplete response
-    /// (origin applied, peers failed) expands into origin success + per-peer failure rows.
-    /// </summary>
+    private static void ConfirmMutations(List<InstanceCallOutcome<AdminDomainMutationResultDto>> outcomes,
+        string domain, string? version, IReadOnlyDictionary<string, JsonElement>? settings = null)
+    {
+        string expected = DomainName.Normalize(domain);
+        for (int i = 0; i < outcomes.Count; i++)
+        {
+            InstanceCallOutcome<AdminDomainMutationResultDto> outcome = outcomes[i];
+            if (!outcome.Succeeded)
+                continue;
+
+            if (outcome.Value is { Effective: { } effective } result
+                && result.Domain == expected && effective.Name == expected
+                && !string.IsNullOrWhiteSpace(effective.Version)
+                && (string.IsNullOrWhiteSpace(version) || effective.Version == version.Trim())
+                && (settings is null || settings.All(pair => Matches(effective, outcome.EffectiveFields, pair.Key, pair.Value))))
+            {
+                continue;
+            }
+
+            outcomes[i] = new InstanceCallOutcome<AdminDomainMutationResultDto>
+            {
+                InstanceId = outcome.InstanceId,
+                StatusCode = outcome.StatusCode,
+                Error = "Missing or inconsistent domain mutation confirmation.",
+                LatencyMs = outcome.LatencyMs
+            };
+        }
+    }
+
+    private static bool Matches(AdminDomainConfigDto effective, IReadOnlySet<string>? fields, string key, JsonElement requested)
+    {
+        bool Seconds(int value) => int.TryParse(requested.ToString(), out int seconds) && seconds == value;
+        bool Enabled(bool value) => bool.TryParse(requested.ToString(), out bool enabled) && enabled == value;
+
+        // Only fields represented by the management snapshot can be independently confirmed.
+        return key.ToLowerInvariant() switch
+        {
+            "outputcache.enabled" => fields?.Contains(nameof(effective.OutputCacheEnabled)) != false
+                && Enabled(effective.OutputCacheEnabled),
+            "datacache.enabled" => fields?.Contains(nameof(effective.DataCacheEnabled)) != false
+                && Enabled(effective.DataCacheEnabled),
+            "outputcache.ttlseconds" => fields?.Contains(nameof(effective.OutputCacheTtlSeconds)) != false
+                && Seconds(effective.OutputCacheTtlSeconds),
+            "datacache.ttlseconds" => fields?.Contains(nameof(effective.DataCacheTtlSeconds)) != false
+                && Seconds(effective.DataCacheTtlSeconds),
+            "clientcache.ttlseconds" => fields?.Contains(nameof(effective.ClientTtlSeconds)) != false
+                && Seconds(effective.ClientTtlSeconds),
+            "clientcache.ttlminseconds" => fields?.Contains(nameof(effective.ClientTtlMinSeconds)) != false
+                && Seconds(effective.ClientTtlMinSeconds),
+            "clientcache.scheduledupdateutc" => fields?.Contains(nameof(effective.ScheduledUpdateUtc)) != false
+                && requested.ValueKind == JsonValueKind.String
+                && requested.TryGetDateTimeOffset(out DateTimeOffset date) && date == effective.ScheduledUpdateUtc,
+            _ => true
+        };
+    }
+
+    private static string? InvalidationError(CacheInvalidationResult? result) => result switch
+    {
+        null => "Invalidation result missing.",
+        { IsSkipped: true } => "Invalidation skipped.",
+        { Succeeded: true } => null,
+        { DataCacheSucceeded: true } => "Output Cache invalidation failed.",
+        { OutputSucceeded: true } => "Data Cache invalidation failed.",
+        _ => "Data Cache and Output Cache invalidation failed."
+    };
+
     /// <summary>Expands Admin API outcomes (including bus peer failures) into Console result rows.</summary>
     public static IReadOnlyList<InstanceCallResultDto> ExpandWriteResults<T>(
-        IEnumerable<InstanceCallOutcome<T>> outcomes)
+        IEnumerable<InstanceCallOutcome<T>> outcomes) => ExpandWriteResults(outcomes, discoveryUnavailable: false);
+
+    private static IReadOnlyList<InstanceCallResultDto> ExpandWriteResults<T>(
+        IEnumerable<InstanceCallOutcome<T>> outcomes, bool discoveryUnavailable, bool distribute = false)
     {
         List<InstanceCallResultDto> results = [];
         foreach (InstanceCallOutcome<T> o in outcomes)
         {
-            if (o.LocalApplied && o.PeerFailures.Count > 0)
+            if (distribute && o.Succeeded && o.Value is not null)
+            {
+                bool confirmed = o.Value switch
+                {
+                    AdminDomainMutationResultDto mutation => mutation.ClusterPublish?.AllSucceeded == true,
+                    CacheInvalidationResult eviction => eviction.ClusterPublish?.AllSucceeded == true,
+                    _ => false
+                };
+                if (!confirmed)
+                {
+                    results.Add(new InstanceCallResultDto
+                    {
+                        InstanceId = "(distribution)",
+                        Succeeded = false,
+                        Error = "The origin did not confirm delivery to the cluster."
+                    });
+                }
+            }
+
+            // A reachable origin may have failed to evict one or both cache layers.
+            bool peerFailure = o.LocalApplied && o.PeerFailures.Count > 0;
+            string? localError = o.LocalApplied && o.StatusCode == StatusCodes.Status503ServiceUnavailable
+                ? o.Error
+                : (o.Succeeded || peerFailure) && typeof(T) == typeof(CacheInvalidationResult)
+                    ? InvalidationError(o.Value as CacheInvalidationResult)
+                    : null;
+            if (o.Value is AdminDomainMutationResultDto { LocalInvalidationErrors.Count: > 0 } mutationResult)
+                localError = string.Join(", ", mutationResult.LocalInvalidationErrors);
+            if (peerFailure || localError is not null)
             {
                 results.Add(new InstanceCallResultDto
                 {
                     InstanceId = o.InstanceId,
-                    Succeeded = true,
+                    Succeeded = localError is null,
+                    LocalApplied = o.LocalApplied || (o.Succeeded && o.Value is AdminDomainMutationResultDto),
                     StatusCode = o.StatusCode,
-                    Error = "Applied locally; peer publish incomplete.",
+                    Error = localError ?? "Applied locally; peer publish incomplete.",
                     LatencyMs = o.LatencyMs,
                 });
 
@@ -396,35 +513,37 @@ public sealed class AdminFanOutService
             results.Add(o.ToResultDto());
         }
 
+        if (discoveryUnavailable)
+        {
+            results.Add(new InstanceCallResultDto
+            {
+                InstanceId = "(discovery)",
+                Succeeded = false,
+                StatusCode = StatusCodes.Status503ServiceUnavailable,
+                Error = "Cluster discovery unavailable. Delivery beyond the configured instances is unconfirmed."
+            });
+        }
+
         return results;
     }
 
     /// <summary>
-    /// Cluster-wide write plan: bus-enabled preferred origin + distribute, else fan-out to all with distribute:false.
+    /// A single configured origin may distribute by bus. Multiple targets receive direct writes.
     /// </summary>
     private async Task<WriteDistributionPlan> PlanWriteDistributionAsync(CancellationToken cancellationToken)
     {
         IReadOnlyList<AdminInstanceOptions> all = GetConfiguredInstances();
         ClusterDistributionCapabilityDto capability =
-            await GetDistributionCapabilityAsync(cancellationToken).ConfigureAwait(false);
+            await ProbeDistributionAsync(all, cancellationToken).ConfigureAwait(false);
 
-        if (capability.BusAvailable
-            && !string.IsNullOrWhiteSpace(capability.PreferredBusOriginId))
+        if (capability.BusAvailable)
         {
-            AdminInstanceOptions? origin = all.FirstOrDefault(t =>
-                string.Equals(t.Id, capability.PreferredBusOriginId, StringComparison.OrdinalIgnoreCase));
-
-            // Preferred id can theoretically diverge from configured instances; never throw here (would 500 the Console).
-            if (origin is not null)
-            {
-                return new WriteDistributionPlan(
-                    Targets: [origin],
-                    Distribute: true,
-                    Mode: DistributionModes.BusDistribute,
-                    BusOriginInstanceId: origin.Id,
-                    Summary:
-                        $"bus-distribute via origin '{origin.Id}' (Admin Console App → 1 HTTP call with distribute:true; peers apply via cluster bus).");
-            }
+            return new WriteDistributionPlan(
+                Targets: all,
+                Distribute: true,
+                Mode: DistributionModes.BusDistribute,
+                BusOriginInstanceId: all[0].Id,
+                Summary: capability.Summary);
         }
 
         string ids = string.Join(", ", all.Select(t => t.Id));
@@ -433,8 +552,10 @@ public sealed class AdminFanOutService
             Distribute: false,
             Mode: DistributionModes.FanOut,
             BusOriginInstanceId: null,
-            Summary:
-                $"fan-out to {all.Count} instance(s) [{ids}] with distribute:false (each process applies locally).");
+            Summary: capability.DiscoveryUnavailable
+                ? capability.Summary
+                : $"fan-out to {all.Count} instance(s) [{ids}] with distribute:false (each process applies locally).",
+            DiscoveryUnavailable: capability.DiscoveryUnavailable);
     }
 
     private sealed record WriteDistributionPlan(
@@ -442,7 +563,8 @@ public sealed class AdminFanOutService
         bool Distribute,
         string Mode,
         string? BusOriginInstanceId,
-        string Summary);
+        string Summary,
+        bool DiscoveryUnavailable = false);
 
     /// <summary>
     /// Parallel fan-out. When <paramref name="skipKnownDown"/> is true, instances marked Down
@@ -508,14 +630,8 @@ public sealed class AdminFanOutService
         {
             if (IsSkippedDownError(o.Error))
                 continue;
-            // Origin applied locally but peer bus publish failed — origin is still healthy.
-            if (o.LocalApplied)
-            {
-                _reachability.RecordSuccess(o.InstanceId, latencyMs: o.LatencyMs);
-                continue;
-            }
-
-            if (o.Succeeded)
+            // A rejected write or inconsistent receipt still proves HTTP reachability.
+            if (o.Succeeded || o.LocalApplied || o.StatusCode is >= 100 and < 500)
                 _reachability.RecordSuccess(o.InstanceId, latencyMs: o.LatencyMs);
             else
                 _reachability.RecordFailure(o.InstanceId, o.Error, o.LatencyMs);

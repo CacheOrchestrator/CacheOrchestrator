@@ -32,7 +32,7 @@ In real-world applications, caching layers are often fragmented. You might have 
 - [Why domains](#why-domains)
 - [Playground topology labs](#playground-topology-labs)
 - [Packages and applications](#packages-and-applications)
-- [Upgrading to 3.0](#upgrading-to-30)
+- [Upgrading to 3.x](#upgrading-to-3x)
 - [Documentation](#documentation)
 
 ---
@@ -41,7 +41,7 @@ In real-world applications, caching layers are often fragmented. You might have 
 
 - **One domain, four cache layers** — Define caching policy once per domain and coordinate Client Cache, Edge Cache, Output Cache, and Data Cache with independent lifetimes.
 
-- **Synchronized invalidation** — Invalidate related cache layers together so stale data does not survive in one layer after another has been cleared.
+- **Coordinated invalidation** — Invalidate related cache layers together so stale data does not survive in one layer after another has been cleared.
 
 - **Entity-aware caching** — Associate cached resources with logical entities and invalidate only the affected entries instead of flushing an entire domain.
 
@@ -70,13 +70,13 @@ curl -i http://localhost:5290/hello
 curl -i http://localhost:5290/hello
 ```
 
-The first response is an Output Cache miss (the sample waits about 200 ms). The second is a hit. Look at the `X-CacheOrchestrator` header: `oc=miss`, then `oc=hit`.
+The first response is an Output Cache miss (the sample waits about 200 ms). The second is a hit. The sample enables `X-CacheOrchestrator` so you can see `oc=miss`, then `oc=hit`.
 
 Sample notes: [samples/CacheOrchestrator.Minimal](samples/CacheOrchestrator.Minimal/README.md)
 
 ### Add it to your app
 
-Install the `CacheOrchestrator` meta package (`CacheOrchestrator.AspNetCore` + `CacheOrchestrator.FusionCache`):
+Install the `CacheOrchestrator` meta package (`CacheOrchestrator.AspNetCore` + `CacheOrchestrator.FusionCache`). The example uses the defaults in 3.1 and later.
 
 ```bash
 dotnet add package CacheOrchestrator
@@ -87,6 +87,7 @@ Configure a domain in `appsettings.json`:
 ```json
 {
   "Cache": {
+    "EmitDiagnosticsHeaders": true,
     "Namespace": "my-app",
     "OutputCache": { "Provider": "InMemory" },
     "DataCacheInstances": { "default": { "Provider": "InMemory" } },
@@ -134,7 +135,7 @@ Next, apply the `catalog` domain to a product endpoint. Declare entity identity 
 app.MapGet("/api/products/{id:int}", async (HttpContext http, int id, IDomainDataCache cache) =>
 {
     // Caches the object and HTTP response, and applies Client Cache headers.
-    var product = await cache.GetOrSetEntityAsync(http, ct => LoadProductAsync(id, ct));
+    var product = await cache.GetOrSetEntityAsync(http, token => LoadProductAsync(id, token));
     return product is null ? Results.NotFound() : Results.Json(product);
 })
 .CacheOutputWithDomain("catalog", entityKind: "products", resourceRouteKey: "id");
@@ -146,8 +147,10 @@ When that product changes, invalidate only that entity across Output Cache and D
 app.MapPut("/api/products/{id:int}", async (int id, Product updatedProduct, ICacheOrchestratorInvalidator invalidator) =>
 {
     await UpdateProductAsync(id, updatedProduct);
-    // Invalidates matching Output Cache and Data Cache entries.
-    await invalidator.InvalidateEntityAsync("catalog", "products", id);
+    using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+    var result = await invalidator.InvalidateEntityAsync("catalog", "products", id, budget.Token);
+    if (!result.Succeeded || result.ClusterPublish?.AllSucceeded == false)
+        app.Logger.LogWarning("Product {Id} saved. Check cache invalidation for {Scope}", id, result.Scope);
     return Results.NoContent();
 });
 ```
@@ -173,6 +176,9 @@ dotnet add package CacheOrchestrator.Redis
 
 Register the library in your `Program.cs`:
 ```csharp
+using CacheOrchestrator.DependencyInjection;
+using CacheOrchestrator.Redis;
+
 builder.Services.AddCacheOrchestrator(builder.Configuration, o => o.AddRedisBackend());
 ```
 
@@ -216,6 +222,8 @@ Domains are the unit of configuration. Within a domain you can optionally use **
 
 To try **multi-layer layouts** (Admin Console App, Prometheus, Redis L2, multiple instances, cluster bus, and Varnish Edge) without wiring Docker yourself, use the playground **topology labs** — one Compose command per stage.
 
+The Admin Console has no operator login. Its API key authenticates calls to application instances. Follow the [deployment and access control guide](deploy/admin/README.md) before sharing the console.
+
 ```bash
 docker compose -f samples/CacheOrchestrator.Sample/labs/compose/01-observability.yml up --build
 ```
@@ -238,7 +246,7 @@ The library is **modular**. `CacheOrchestrator.Core` provides the foundational p
 | [CacheOrchestrator.FusionCache](https://www.nuget.org/packages/CacheOrchestrator.FusionCache) | FusionCache Data Cache provider. |
 | [CacheOrchestrator.HybridCache](https://www.nuget.org/packages/CacheOrchestrator.HybridCache) | HybridCache Data Cache provider. |
 | [CacheOrchestrator.Redis](https://www.nuget.org/packages/CacheOrchestrator.Redis) | Meta package combining the Redis Output Cache store and the Redis L2 cache and backplane for FusionCache. |
-| [CacheOrchestrator.AspNetCore.FusionCache](src/CacheOrchestrator.AspNetCore.FusionCache/README.md) | FusionCache Output Cache store for ASP.NET Core. [Available from source](docs/how-to/composition.md#fusioncache-output-store) pending its first NuGet release. |
+| [CacheOrchestrator.AspNetCore.FusionCache](https://www.nuget.org/packages/CacheOrchestrator.AspNetCore.FusionCache) | FusionCache Output Cache store for ASP.NET Core. |
 | [CacheOrchestrator.AspNetCore.Redis](https://www.nuget.org/packages/CacheOrchestrator.AspNetCore.Redis) | Redis Output Cache store for ASP.NET Core. |
 | [CacheOrchestrator.FusionCache.Redis](https://www.nuget.org/packages/CacheOrchestrator.FusionCache.Redis) | Redis L2 cache and backplane for the FusionCache Data Cache provider. |
 | [CacheOrchestrator.HttpBus](https://www.nuget.org/packages/CacheOrchestrator.HttpBus) | HTTP cluster bus for distributing invalidations and domain configuration changes across instances. |
@@ -254,12 +262,12 @@ The library is **modular**. `CacheOrchestrator.Core` provides the foundational p
 
 ---
 
-## Upgrading to 3.0
+## Upgrading to 3.x
 
 > [!IMPORTANT]
-> CacheOrchestrator v3 is a **full redesign**, not an incremental evolution of 1.x / 2.x. Previously published versions (v1.0.0 and v2.1.x) remain available for existing applications. v3 does not preserve API compatibility or offer a drop-in upgrade path; please treat it as a new architectural surface under the same name.
+> CacheOrchestrator 3.x is a **full redesign**, not an incremental evolution of 1.x / 2.x. Previously published versions (1.0.0 and 2.1.x) remain available for existing applications. 3.x does not preserve API compatibility or offer a drop-in upgrade path; please treat it as a new architectural surface under the same name.
 >
-> **Upgrading from 2.x or an earlier v3 beta** requires manual adaptation. Start with [Upgrading to 3.0](docs/guide/upgrading-to-3.md). It explains package composition, breaking API and configuration changes, cache namespaces, deployment, and rollback. Existing configurations and custom implementations will require review.
+> **Upgrading from 2.x or an earlier v3 beta** requires manual adaptation. Start with [Upgrading to 3.x](docs/guide/upgrading-to-3.md). It explains package composition, breaking API and configuration changes, cache namespaces, deployment, and rollback. Existing configurations and custom implementations will require review.
 
 ---
 

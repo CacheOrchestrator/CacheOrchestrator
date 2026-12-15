@@ -134,10 +134,17 @@ public static class AdminConsoleApiExtensions
             MetricsQueryService metrics,
             CancellationToken cancellationToken) =>
         {
-            MetricsSummaryDto summary = await metrics
-                .GetSummaryAsync(range, from, to, cancellationToken)
-                .ConfigureAwait(false);
-            return Results.Ok(summary);
+            try
+            {
+                MetricsSummaryDto summary = await metrics
+                    .GetSummaryAsync(range, from, to, cancellationToken)
+                    .ConfigureAwait(false);
+                return Results.Ok(summary);
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
         });
 
         api.MapGet("/stats/window", async (
@@ -148,10 +155,17 @@ public static class AdminConsoleApiExtensions
             MetricsWindowStatsService windowStats,
             CancellationToken cancellationToken) =>
         {
-            WindowStatsDto result = await windowStats
-                .GetAsync(range, from, to, domains, cancellationToken)
-                .ConfigureAwait(false);
-            return Results.Ok(result);
+            try
+            {
+                WindowStatsDto result = await windowStats
+                    .GetAsync(range, from, to, domains, cancellationToken)
+                    .ConfigureAwait(false);
+                return Results.Ok(result);
+            }
+            catch (ArgumentException ex)
+            {
+                return Results.BadRequest(new { error = ex.Message });
+            }
         });
 
         api.MapGet("/live", async (LiveStatsService live, CancellationToken cancellationToken) =>

@@ -1,5 +1,6 @@
 {
   "Cache": {
+    "EmitDiagnosticsHeaders": true,
     "OutputCache": { "Provider": "InMemory" },
     "DataCacheInstances": {
       "default": { "Provider": "Redis" }
@@ -7,6 +8,7 @@
     "Redis": {
       "Configuration": "redis:6379"
     },
+    "EdgeQueue": { "MaxParallelism": 4, "EnqueueTimeoutSeconds": 5 },
     "EdgeInstances": {
       "varnish": {
         "Provider": "Varnish",

@@ -76,6 +76,8 @@ public sealed class LiveClusterDto
 /// <summary>Domain or endpoint live rate row (internal projection before Admin stats DTOs).</summary>
 public sealed class LiveEntityRateDto
 {
+    internal Services.Metrics.LayerBucket? Counts { get; init; }
+
     /// <summary>Domain name or endpoint route key.</summary>
     public required string Name { get; set; }
 

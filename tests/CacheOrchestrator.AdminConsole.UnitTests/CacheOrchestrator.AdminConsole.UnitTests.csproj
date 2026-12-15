@@ -11,6 +11,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <EmbeddedResource Include="WindowCounters.yml" LogicalName="WindowCounters.yml" />
     <FrameworkReference Include="Microsoft.AspNetCore.App" />
   </ItemGroup>
 

@@ -11,10 +11,13 @@ internal static class AdminCounterMath
         long dataCacheStale,
         long dataCacheBypass,
         long outputCacheOff,
-        long factoryRuns) =>
-        Math.Max(
-            outputCacheHits + outputCacheMisses + outputCacheBypass + outputCacheOff,
-            Math.Max(
-                dataCacheHits + dataCacheMisses + dataCacheStale + dataCacheBypass,
-                factoryRuns));
+        long factoryRuns)
+    {
+        long output = outputCacheHits + outputCacheMisses + outputCacheBypass + outputCacheOff;
+        if (output > 0)
+            return output;
+
+        long reads = dataCacheHits + dataCacheMisses + dataCacheStale + dataCacheBypass;
+        return reads > 0 ? reads : factoryRuns;
+    }
 }

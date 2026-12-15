@@ -64,13 +64,31 @@ public sealed class CacheVaryMaterializer
         ArgumentNullException.ThrowIfNull(options);
 
         // Allocation optimization: the anonymous no-vary path can reuse immutable material and skip Builder.
-        if (_contributors.Length == 0 && HasNoVaryMaterial(http, options, surface))
+        if (!options.RequireAllAuthClaims && _contributors.Length == 0 && HasNoVaryMaterial(http, options, surface))
             return EmptyMaterial;
 
-        Builder builder = new(http);
+        Builder builder = new(http, strict: options.RequireAllAuthClaims);
 
         ApplyBuiltIn(http, options, surface, builder);
+        ApplyContributors(http, options, surface, builder);
+        if (options.RequireAllAuthClaims)
+        {
+            builder.SetValue("auth-user", DomainAuthEvaluator.RequiredVaryKey(http, options));
+        }
+        return builder.ToMaterial();
+    }
 
+    internal (IReadOnlyList<string> Names, bool HasSensitiveHeader) BuildResponseVary(HttpContext http, DomainHttpCacheOptions options)
+    {
+        // An OC bypass needs header names only. Skip key material, cookies, claims and query parsing.
+        Builder builder = new(http, responseOnly: true);
+        ApplyBuiltIn(http, options, CacheVarySurface.OutputCache, builder);
+        ApplyContributors(http, options, CacheVarySurface.OutputCache, builder);
+        return (builder.ResponseVaryHeaderNames, builder.HasSensitiveHeader);
+    }
+
+    private void ApplyContributors(HttpContext http, DomainHttpCacheOptions options, CacheVarySurface surface, Builder builder)
+    {
         if (_contributors.Length > 0)
         {
             CacheVaryContext context = new()
@@ -82,8 +100,6 @@ public sealed class CacheVaryMaterializer
             for (int i = 0; i < _contributors.Length; i++)
                 _contributors[i].Contribute(context, builder);
         }
-
-        return builder.ToMaterial();
     }
 
     private static bool HasNoVaryMaterial(
@@ -93,8 +109,11 @@ public sealed class CacheVaryMaterializer
     {
         // Configured header-vary dimensions always produce at least Response Vary names,
         // even when the request omits the header (intermediate caches need the advertisement).
-        if (surface == CacheVarySurface.OutputCache || options.DataCacheVaryOnEncoding)
+        if (surface == CacheVarySurface.OutputCache || options.DataCacheVaryOnEncoding
+            || http.GetEndpoint()?.Metadata.GetMetadata<DomainTemplateCompiler.HeaderSelection>() is not null)
+        {
             return false;
+        }
 
         if (options.VaryByAccept)
             return false;
@@ -143,7 +162,7 @@ public sealed class CacheVaryMaterializer
         StringValues ae = http.Request.Headers.AcceptEncoding;
         if (considerEncoding)
         {
-            if (ae.Count > 0)
+            if (!builder.ResponseOnly && ae.Count > 0)
             {
                 if (options.EncodingNormalizationListArray is { Length: > 0 } encodingNormalization)
                 {
@@ -166,7 +185,7 @@ public sealed class CacheVaryMaterializer
         if (options.VaryByAccept)
         {
             StringValues accept = http.Request.Headers.Accept;
-            if (accept.Count > 0)
+            if (!builder.ResponseOnly && accept.Count > 0)
             {
                 if (options.AcceptNormalizationListArray is { Length: > 0 } acceptNormalization)
                 {
@@ -189,7 +208,7 @@ public sealed class CacheVaryMaterializer
         if (options.VaryByAcceptLanguage)
         {
             StringValues al = http.Request.Headers.AcceptLanguage;
-            if (al.Count > 0)
+            if (!builder.ResponseOnly && al.Count > 0)
             {
                 if (options.AcceptLanguageNormalizationListArray is { Length: > 0 } languageNormalization)
                 {
@@ -209,6 +228,13 @@ public sealed class CacheVaryMaterializer
             }
         }
 
+        // Distinct raw selectors can resolve to the same normalized domain.
+        if (http.GetEndpoint()?.Metadata.GetMetadata<DomainTemplateCompiler.HeaderSelection>() is { } selection)
+        {
+            foreach (string name in selection.Names)
+                builder.AddHeader(name);
+        }
+
         string[]? extraHeaders = options.VaryByHeadersArray;
         if (extraHeaders is { Length: > 0 })
         {
@@ -218,7 +244,7 @@ public sealed class CacheVaryMaterializer
                 if (string.IsNullOrWhiteSpace(name))
                     continue;
                 name = name.Trim();
-                if (!http.Request.Headers.ContainsKey(name))
+                if (builder.ResponseOnly || !http.Request.Headers.ContainsKey(name))
                 {
                     // Non-sensitive configured headers must still appear in response Vary.
                     if (!IsSensitiveHeader(name))
@@ -229,6 +255,9 @@ public sealed class CacheVaryMaterializer
                 builder.AddHeader(name);
             }
         }
+
+        if (builder.ResponseOnly)
+            return;
 
         string[]? cookies = options.VaryByCookiesArray;
         if (cookies is { Length: > 0 })
@@ -242,15 +271,15 @@ public sealed class CacheVaryMaterializer
                 cookieName = cookieName.Trim();
                 if (!requestCookies.TryGetValue(cookieName, out string? value) || value is null)
                     continue;
-                builder.AddHashedValue("cookie:" + cookieName, value);
+                builder.AddBuiltInHash("cookie:" + cookieName, value);
             }
         }
 
         bool hasAuthSignal = DomainAuthEvaluator.HasAuthSignal(http, options);
-        if (hasAuthSignal && options.VaryOutputCacheByUser && ShouldIncludeAuthUserVary(options, surface))
+        if (!options.RequireAllAuthClaims && hasAuthSignal && options.VaryOutputCacheByUser && ShouldIncludeAuthUserVary(options, surface))
         {
             string userVary = DomainAuthEvaluator.ResolveAuthenticatedVaryKey(http, options);
-            builder.AddValue("auth-user", userVary);
+            builder.SetValue("auth-user", userVary);
         }
 
         builder.SetQueryKeys(ResolveQueryKeys(http.Request.Query, options));
@@ -258,9 +287,8 @@ public sealed class CacheVaryMaterializer
 
     /// <summary>
     /// Output Cache always applies auth-user when varying by user.
-    /// Data Cache only does so when auth caching is intentional (<see cref="AuthBypassMode.Never"/>)
-    /// or when <see cref="DomainHttpCacheOptions.VaryByAuthClaimsArray"/> is configured — preserving
-    /// Data Cache keys under the default auth-bypass modes.
+    /// Partial bypass modes can admit a cookie identity or an Authorization header.
+    /// Partition those reads too. Preserve shared data under the default full bypass.
     /// </summary>
     private static bool ShouldIncludeAuthUserVary(DomainHttpCacheOptions options, CacheVarySurface surface)
     {
@@ -270,7 +298,7 @@ public sealed class CacheVaryMaterializer
         if (options.VaryByAuthClaimsArray is { Length: > 0 })
             return true;
 
-        return DomainAuthEvaluator.GetEffectiveAuthBypassMode(options) == AuthBypassMode.Never;
+        return DomainAuthEvaluator.GetEffectiveAuthBypassMode(options) != AuthBypassMode.AuthenticatedOrAuthorization;
     }
 
     /// <summary>
@@ -331,8 +359,10 @@ public sealed class CacheVaryMaterializer
     /// Collects query keys as <see cref="StringValues"/> for Output Cache.
     /// </summary>
     public static StringValues CollectQueryKeysForOutputCache(IQueryCollection query, DomainHttpCacheOptions options)
+        => ToOutputQueryKeys(ResolveQueryKeys(query, options));
+
+    internal static StringValues ToOutputQueryKeys(IReadOnlyList<string> keys)
     {
-        IReadOnlyList<string> keys = ResolveQueryKeys(query, options);
         if (keys.Count == 0)
             return StringValues.Empty;
         if (keys.Count == 1)
@@ -401,16 +431,24 @@ public sealed class CacheVaryMaterializer
             new ReadOnlyDictionary<string, string>(new Dictionary<string, string>(StringComparer.Ordinal));
 
         private readonly HttpContext _http;
+        private readonly bool _strict;
         private List<string>? _headers;
         private HashSet<string>? _headerSet;
         private Dictionary<string, string>? _values;
         private List<string>? _responseVary;
         private IReadOnlyList<string> _queryKeys = Array.Empty<string>();
 
-        public Builder(HttpContext http)
+        public bool ResponseOnly { get; }
+        public IReadOnlyList<string> ResponseVaryHeaderNames => (IReadOnlyList<string>?)_responseVary ?? Array.Empty<string>();
+
+        public Builder(HttpContext http, bool responseOnly = false, bool strict = false)
         {
             _http = http;
+            _strict = strict;
+            ResponseOnly = responseOnly;
         }
+
+        public bool HasSensitiveHeader { get; private set; }
 
         public void AddHeader(string headerName)
         {
@@ -418,13 +456,26 @@ public sealed class CacheVaryMaterializer
                 return;
             headerName = headerName.Trim();
 
-            // Sensitive headers must never enter OC HeaderNames (framework would store raw values).
+            // Contributors can declare a sensitive dimension even on requests without a value.
             if (IsSensitiveHeader(headerName))
             {
+                HasSensitiveHeader = true;
+                if (ResponseOnly)
+                    return;
                 StringValues raw = _http.Request.Headers[headerName];
                 if (raw.Count == 0)
                     return;
-                AddHashedValue("hdr:" + headerName, raw.ToString());
+                // Separate both forms from legacy comma-joined hashes, even for one value.
+                // Repeated query parameters preserve ordering, empty values and delimiters.
+                string hash = raw.Count == 1
+                    ? "h:1:" + HashSegment(raw[0] ?? string.Empty)
+                    : "h:n:" + HashSegment(QueryString.Create([new KeyValuePair<string, StringValues>("v", raw)]).ToString());
+                SetValue("hdr:" + headerName, hash);
+                return;
+            }
+            if (ResponseOnly)
+            {
+                AddResponseVaryHeader(headerName);
                 return;
             }
 
@@ -451,22 +502,44 @@ public sealed class CacheVaryMaterializer
             }
 
             (_headers ??= []).Add(headerName);
-            (_responseVary ??= []).Add(headerName);
+            AddResponseVaryHeader(headerName);
         }
 
-        public void AddValue(string key, string value)
+        public void SetValue(string key, string value) =>
+            (_values ??= new Dictionary<string, string>(StringComparer.Ordinal))[key] = value;
+
+        public void AddBuiltInHash(string key, string raw) =>
+            SetValue(key, "h:" + HashSegment(raw));
+
+        void ICacheVaryBuilder.AddValue(string key, string value) => AddContribution(key, value, hash: false);
+
+        void ICacheVaryBuilder.AddHashedValue(string key, string raw) => AddContribution(key, raw, hash: true);
+
+        private void AddContribution(string key, string value, bool hash)
         {
-            if (string.IsNullOrWhiteSpace(key))
+            if (ResponseOnly || string.IsNullOrWhiteSpace(key))
                 return;
-            (_values ??= new Dictionary<string, string>(StringComparer.Ordinal))[key.Trim()] = value ?? string.Empty;
-        }
+            key = key.Trim();
+            value = hash ? "h:" + HashSegment(value) : value ?? string.Empty;
+            bool identity = key.Equals("auth-user", StringComparison.OrdinalIgnoreCase);
+            const string prefix = "co-app:";
+            // Reserve the names even on requests missing the corresponding cookie, header or user.
+            if (identity || key.StartsWith("cookie:", StringComparison.OrdinalIgnoreCase)
+                || key.StartsWith("hdr:", StringComparison.OrdinalIgnoreCase)
+                || key.StartsWith("normalized:", StringComparison.OrdinalIgnoreCase)
+                || key.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            {
+                key = string.Concat(prefix, Convert.ToHexString(Encoding.UTF8.GetBytes(key)));
+                if (_strict && identity)
+                    value = Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(Encoding.UTF8.GetBytes(value)));
+            }
 
-        public void AddHashedValue(string key, string raw) =>
-            AddValue(key, "h:" + HashSegment(raw));
+            SetValue(key, value);
+        }
 
         public void AddNormalizedHeader(string headerName, string key, string value)
         {
-            AddValue(key, value);
+            SetValue(key, value);
             AddResponseVaryHeader(headerName);
         }
 
@@ -502,7 +575,8 @@ public sealed class CacheVaryMaterializer
             HeaderNames = (IReadOnlyList<string>?)_headers ?? Array.Empty<string>(),
             Values = _values ?? EmptyValues,
             QueryKeys = _queryKeys,
-            ResponseVaryHeaderNames = (IReadOnlyList<string>?)_responseVary ?? Array.Empty<string>(),
+            HasSensitiveHeader = HasSensitiveHeader,
+            ResponseVaryHeaderNames = ResponseVaryHeaderNames,
         };
     }
 }

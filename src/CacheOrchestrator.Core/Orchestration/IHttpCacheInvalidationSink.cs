@@ -11,3 +11,6 @@ public interface IHttpCacheInvalidationSink
     /// <summary>Evicts Output Cache entries associated with <paramref name="tag"/>.</summary>
     ValueTask EvictByTagAsync(string tag, CancellationToken cancellationToken = default);
 }
+
+// Only the ASP.NET Core adapter opts into concurrent store access.
+internal interface IConcurrentHttpCacheInvalidationSink : IHttpCacheInvalidationSink { }

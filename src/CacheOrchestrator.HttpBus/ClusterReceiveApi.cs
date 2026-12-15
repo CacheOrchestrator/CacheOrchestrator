@@ -1,5 +1,6 @@
 using CacheOrchestrator.Cluster;
 using CacheOrchestrator.Configuration;
+using CacheOrchestrator.Invalidation;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.OutputCaching;
@@ -70,12 +71,38 @@ internal static class ClusterReceiveApi
             TimeProvider timeProvider,
             CancellationToken cancellationToken) =>
         {
+            const int maxBytes = 1024 * 1024;
+            if (request.ContentLength > maxBytes)
+                return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+
+            // Limit chunked requests too, including on hosts without a request-size feature.
+            using var body = new MemoryStream();
+            while (true)
+            {
+                System.IO.Pipelines.ReadResult read = await request.BodyReader.ReadAsync(cancellationToken).ConfigureAwait(false);
+                System.Buffers.ReadOnlySequence<byte> buffer = read.Buffer;
+                try
+                {
+                    if (read.IsCanceled)
+                        throw new OperationCanceledException(cancellationToken);
+                    if (body.Length + buffer.Length > maxBytes)
+                        return Results.StatusCode(StatusCodes.Status413PayloadTooLarge);
+                    foreach (ReadOnlyMemory<byte> segment in buffer)
+                        body.Write(segment.Span);
+                }
+                finally
+                {
+                    request.BodyReader.AdvanceTo(buffer.End);
+                }
+                if (read.IsCompleted)
+                    break;
+            }
+
             ClusterCommand command;
             try
             {
-                ClusterCommandEnvelopeV1? envelope = await JsonSerializer
-                    .DeserializeAsync<ClusterCommandEnvelopeV1>(request.Body, JsonOptions, cancellationToken)
-                    .ConfigureAwait(false);
+                ClusterCommandEnvelopeV1? envelope = JsonSerializer.Deserialize<ClusterCommandEnvelopeV1>(
+                    body.GetBuffer().AsSpan(0, (int)body.Length), JsonOptions);
                 if (envelope is null)
                     return Results.BadRequest(new { error = "Request body is required." });
                 command = envelope.ToCommand();
@@ -114,9 +141,18 @@ internal static class ClusterReceiveApi
             }
 
             if (string.Equals(command.OriginInstanceId, instanceId.InstanceId, StringComparison.Ordinal))
-                return Results.Ok(new { applied = false, reason = "origin-is-self" });
+                return Results.Json(new { applied = false, reason = "origin-is-self" }, JsonOptions);
 
             ClusterCommandResult result = await handler.ApplyLocalAsync(command, cancellationToken).ConfigureAwait(false);
+            CacheInvalidationResult? invalidation = result.Invalidation;
+            int? observerWarningCount = null;
+            if (command is InvalidateCommand && result.Succeeded
+                && invalidation?.BeforeObserverFailures is { Succeeded: true } eviction)
+            {
+                observerWarningCount = invalidation.Errors.Count - eviction.Errors.Count;
+                invalidation = eviction;
+            }
+
             int statusCode = result.Status switch
             {
                 ClusterCommandStatus.Rejected => StatusCodes.Status400BadRequest,
@@ -130,11 +166,12 @@ internal static class ClusterReceiveApi
                 status = result.Status.ToString(),
                 reason = result.Reason,
                 localMutationApplied = result.LocalMutationApplied,
-                invalidation = result.Invalidation,
+                invalidation,
+                observerWarningCount,
                 errors = result.Errors,
                 commandId = command.CommandId,
                 commandType = command.GetType().Name
-            }, statusCode: statusCode);
+            }, JsonOptions, statusCode: statusCode);
         });
 
         // When Admin API is enabled it already maps GET …/cluster/info (same prefix).
@@ -148,8 +185,16 @@ internal static class ClusterReceiveApi
                 IOptionsMonitor<CacheOrchestratorOptions> options,
                 CancellationToken cancellationToken) =>
             {
-                IReadOnlyList<ClusterPeer> peers =
-                    await membership.GetPeersAsync(cancellationToken).ConfigureAwait(false);
+                IReadOnlyList<ClusterPeer> peers;
+                try
+                {
+                    peers = await membership.GetPeersAsync(cancellationToken).ConfigureAwait(false);
+                }
+                catch (HttpRequestException)
+                {
+                    return Results.Json(new { error = "Cluster discovery unavailable." },
+                        statusCode: StatusCodes.Status503ServiceUnavailable);
+                }
 
                 return Results.Ok(new
                 {

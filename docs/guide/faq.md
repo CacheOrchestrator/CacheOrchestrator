@@ -39,7 +39,7 @@ See [Output Cache](../reference/output-cache.md#base-policy-and-endpoints-withou
 3. endpoint metadata from `.CacheOutputWithDomain(...)` or `[CacheDomain]`;
 4. otherwise, it runs the factory uncached.
 
-The unresolved path produces a Warning, `result=unresolved` metrics, and typically `dc=unresolved` in `X-CacheOrchestrator`.
+The unresolved path produces a Warning, `result=unresolved` metrics, and, when diagnostics are enabled, `dc=unresolved` in `X-CacheOrchestrator`.
 
 For the normal HTTP path, put the domain on the endpoint. For a route that uses only Data Cache, pass the domain explicitly or call `EnsureDomainOptions`.
 
@@ -70,13 +70,13 @@ First identify the layer:
 - a conditional request may receive `304 Not Modified` from a generation-bound ETag;
 - the write may have invalidated before the database transaction committed, allowing old data to refill the cache.
 
-Reproduce with Client Cache disabled, inspect `X-CacheOrchestrator`, and verify the topology and invalidation result. See [Operations](operations.md#use-a-short-incident-checklist) and [Invalidation](../reference/invalidation.md).
+Reproduce with Client Cache disabled, inspect `X-CacheOrchestrator` if enabled, and verify the topology and invalidation result. See [Operations](operations.md#use-a-short-incident-checklist) and [Invalidation](../reference/invalidation.md).
 
 ### Should I expose `X-CacheOrchestrator` in production?
 
-It is useful in development and staging, but it exposes domain names, hit/miss state, schedule phase, and timing to clients.
+The header is off by default. The samples and labs enable it for testing. It exposes domain names, hit/miss state, schedule phase, and timing to clients.
 
-Set `Cache:EmitDiagnosticsHeaders` to `false` for public production endpoints when that information should remain internal. Metrics, traces, logs, `Cache-Control`, and ETags continue to work.
+Set `Cache:EmitDiagnosticsHeaders` to `true` only in environments where clients should see these details. Metrics, traces, logs, `Cache-Control`, and ETags continue to work.
 
 See [Operations](operations.md#read-one-request-with-x-cacheorchestrator) and [Observability](../reference/observability.md).
 
@@ -124,7 +124,7 @@ Enable `VaryByAccept: true`, optionally with `AcceptNormalizationList`. Output C
 
 ### How do I vary by tenant claim?
 
-Set `AuthBypassMode: Never`, enable user variation, and add the claim name to `VaryByAuthClaims`, or register an `ICacheVaryContributor` for a custom identity rule. Remember that a tenant-only claim list shares one server cache entry across every user in that tenant — add a per-user claim when you need per-user separation.
+Set `AuthBypassMode: Never`, enable user variation and `RequireAllAuthClaims`, and add the claim name to `VaryByAuthClaims`, or register an `ICacheVaryContributor` for a custom identity rule. Remember that a tenant-only claim list shares one server cache entry across every user in that tenant — add a per-user claim when you need per-user separation.
 
 See [Vary](../reference/vary.md).
 
@@ -148,6 +148,7 @@ See [Domain profiles](domain-profiles.md).
 
 No. CacheOrchestrator-generated ETags are generation-bound, not body hashes.
 
+- `ETagMode: Auto` (default since 3.1) uses `Version` for domain-only endpoints and `None` for entity details and collections.
 - `ETagMode: Version` changes when the domain `Version` changes.
 - `ETagMode: Resource` is distinct per resource but is still derived from domain `Version`.
 - `ETagMode: None` emits no CacheOrchestrator ETag.
@@ -290,7 +291,7 @@ No. It configures and scopes those engines through domains. Engine-specific feat
 
 ### Does it guarantee consistency across instances?
 
-Only when the topology supplies the required shared store, backplane, or command bus. Several independent in-memory processes cannot invalidate each other by themselves.
+Shared stores, backplanes and the command bus distribute changes. Delivery can fail and an earlier read can finish after invalidation. Check per-store and per-peer results. When new reads must exclude earlier fills, use a shared domain generation or an [authoritative entity revision](../reference/invalidation.md#isolating-concurrent-entity-reads).
 
 ### Does it operate Redis for me?
 

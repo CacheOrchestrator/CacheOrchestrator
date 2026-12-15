@@ -48,6 +48,7 @@ The schedule belongs under the domain's `ClientCache` section:
 ```json
 {
   "Cache": {
+    "EmitDiagnosticsHeaders": true,
     "Domains": {
       "maps-satellite": {
         "Version": "2030-11",
@@ -86,7 +87,11 @@ The settings mean:
 | `ScheduledUpdateUtc` | Planned cutover in UTC; omit it for a constant client TTL |
 | `MustRevalidateNearUpdate` | Add `must-revalidate` at the floor and during Hold |
 
-Configuration durations are integer seconds. If the minimum exceeds the maximum, it is clamped to the maximum. Equal values produce no visible ramp.
+Configuration durations are integer seconds. When `TtlMinSeconds` is omitted at every level, the floor is `min(60, TtlSeconds)`. For example, a 30-second TTL defaults to a 30-second floor. Set `TtlMinSeconds` to `5` to let the schedule shorten that lifetime to five seconds near cutover.
+
+On an Output Cache hit the origin refreshes `Date` and removes the stored `Age` when issuing a new client lifetime. The remaining `max-age` starts at this response. The stored server entry keeps its original expiration.
+
+An explicit minimum, including one inherited from `DomainDefaults`, must fit within a positive client TTL. Equal values produce no visible ramp. Edge caps the effective floor at its own maximum.
 
 Set `TtlSeconds` to `0` when clients must revalidate every response: CacheOrchestrator emits `max-age=0` and the schedule is not applicable to either client or Edge. A positive `TtlSeconds` may use `TtlMinSeconds: 0` to ramp both client and enabled Edge fresh TTLs all the way down to zero at cutover.
 
@@ -156,7 +161,7 @@ Avoid scheduling highly dynamic CRUD data simply to compensate for missing inval
 
 ## Observe the phase
 
-On domain responses, `X-CacheOrchestrator` includes:
+The example enables `Cache:EmitDiagnosticsHeaders` to show the phase on domain responses. With the default setting of `false`, the schedule and metrics still run.
 
 ```http
 X-CacheOrchestrator: domain=maps-satellite; ...; phase=approaching; ...

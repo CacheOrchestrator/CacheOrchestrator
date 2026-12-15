@@ -105,13 +105,25 @@ Canonical IDs are never written directly. The stable `coe1-...` projection hashe
 
 Edge storage is limited to `GET` and `HEAD`. `CacheIdentity` can opt a read-only `POST` into ASP.NET Core Output Cache, but it does not make that response edge-cacheable; POST and all other methods receive provider-specific bypass metadata and no edge tags.
 
-Authenticated/private/no-store responses, responses with `Set-Cookie` or `Authorization`, and non-cacheable status codes also receive provider-specific edge bypass metadata and no tags. If the complete tag set would exceed the provider header limit, edge storage is disabled for that response. Partial or domain-only tagging would make later entity invalidation incomplete, so the implementation fails closed instead.
+Private and no-store responses, responses with `Set-Cookie` or `Authorization`, and non-cacheable status codes receive provider-specific bypass metadata and no tags. By default an authentication signal also prevents sharing, even with server caching enabled. [Endpoint restrictions](../reference/output-cache.md) cover immediate revalidation and unsupported `Vary` fields. If the complete tag set would exceed the provider header limit, edge storage is disabled for that response.
 
-CacheOrchestrator stores internal staged footprint metadata with an Output Cache entry. On a hit it removes that internal header before sending the response and regenerates the provider headers from the original complete tag set, rather than rebuilding a smaller footprint from endpoint metadata alone.
+CacheOrchestrator retains the original route identity and each entity read before the response starts. For example, a product response that reads a price and then stock keeps all three identities. A change to any of them can invalidate the response. On a hit it removes the internal staging header and regenerates the provider headers from the stored tag set. Response tags belong to the endpoint domain. If a dependency lives in a different domain, invalidate the dependent response in its own domain too.
+
+Collect all Edge dependencies before the first response write. Later entity reads still contribute to server-side invalidation, but cannot change headers already sent. If a streaming response depends on data discovered after the first write, set `Cache-Control: no-store` before writing or disable Edge storage for that domain.
+
+If `Response.Clear()` removes the tag snapshot before the response starts, CacheOrchestrator rebuilds the tags from the request and skips Output Cache storage for that response. On a cache hit without a stored tag snapshot, such as a conditional `304 Not Modified`, the provider receives bypass metadata and no partial tags. The client still receives the status and validator.
 
 ## Invalidation and delivery
 
 All existing invalidation entry points continue to be authoritative. After local invalidation, the edge observer projects the same canonical tags and enqueues them. A bounded background worker coalesces duplicates, respects the provider batch limit, and retries transient errors and rate limits with exponential backoff, jitter, and `Retry-After`.
+
+Set `EdgeQueue:MaxParallelism` above 1 to let other targets progress while a provider waits for a retry. The default is serial. Each captured target has at most one active delivery. A retry occupies one slot. The worker continues to read and coalesce up to one additional capacity of pending jobs even when all slots are busy. Custom providers must support concurrent calls across targets when enabled. Exponential backoff is capped at one day before jitter. Provider `Retry-After` delays are capped at 60 seconds before jitter.
+
+By default producers wait up to two seconds per target. Set `EdgeQueue:EnqueueTimeoutSeconds` to `0` to wait until cancellation or shutdown. A positive `EdgeQueue:EnqueueTimeoutSeconds` bounds each enqueue attempt. Expiry records a `queue-timeout` failure and raises `TimeoutException` in the queue. The startup and configuration monitor continues with other targets, then retries each timed-out target once using its original destination. A second timeout logs a warning identifying the domain and instance for reconciliation. Ordinary purges can be lost on the first timeout. A failed after-observer adds an entry to `CacheInvalidationResult.Errors`. `Succeeded` still measures local eviction. Later permanent failures and exhausted retries are counted and logged, then discarded. Use a durable queue when losing a purge is unacceptable.
+
+A runtime Version update takes effect before queue admission. If enqueueing fails, management returns `LocalInvalidationErrors` and the [Admin API](../reference/admin.md) returns HTTP 503 with the applied stamp. Restore queue capacity, then invalidate the domain or reapply the same current stamp. HTTP 200 confirms admission when a purge was required. Monitor worker logs and metrics for delivery.
+
+The channel and worker each use the startup value of `EdgeQueue:Capacity`. The worker counts pending jobs before tag deduplication and frees their slots when it dispatches the target. Restart the host after changing capacity.
 
 With `CacheOrchestrator.HttpBus`, only the process that initiated a runtime Version change or logical invalidation queues the external call. Peers still apply their local mutation, but remote application does not duplicate provider calls. Local-only Admin invalidation still invalidates the edge cache.
 
@@ -128,6 +140,8 @@ When configuration changes Edge from enabled to disabled, removes the domain, or
 The built-in queue is in-memory and best-effort. Graceful shutdown stops accepting jobs and attempts to drain pending jobs and unfinished batches. An active provider call continues until the host's shutdown deadline; expiry cancels delivery and reports undelivered tag counts in logs and failure metrics. A process crash can lose queued work. Invalidations are idempotent. Applications requiring crash-safe delivery can register their own `IEdgeInvalidationQueue` before `AddCacheOrchestratorEdge` and persist `EdgeInvalidationJob` records in an outbox. Because the replacement contract is enqueue-only, that application also owns the durable outbox dispatcher; the built-in worker drains only its built-in channel.
 
 Each job owns an immutable `EdgeInvalidationTarget`: provider, logical instance, routing key, format version and copied provider parameters. Queued work retains its original destination and credentials after configuration reload or instance removal. Jobs only coalesce when their complete targets match. Keep the old provider implementation and credentials usable until outstanding jobs have drained. Target parameters can contain secrets: durable dispatchers must protect their stored records and must not log those parameters. `RoutingKey` identifies the cache location independently of credentials, so credential rotation alone does not purge a placement.
+
+Varnish uses [8 KiB per header line by default](https://www.varnish.org/docs/reference/varnishd/). A purge carries at most 94 projected tags. Responses exceeding the `xkey` budget disable Edge caching instead of dropping individual tags.
 
 Cloudflare currently documents a 16 KB aggregate `Cache-Tag` header limit and up to 100 tag operations per purge request. The provider encodes those limits and the worker splits batches accordingly. See [Cloudflare cache-tag limits](https://developers.cloudflare.com/cache/how-to/purge-cache/purge-by-tags/), [purge availability and rate limits](https://developers.cloudflare.com/cache/how-to/purge-cache/), and [CDN cache-control precedence](https://developers.cloudflare.com/cache/concepts/cdn-cache-control/).
 
@@ -387,8 +401,21 @@ For an interactive version of the same flow, run [Playground Lab 06](../../sampl
 
 ## Operational signals
 
-The `CacheOrchestrator.Edge` meter emits:
+The `CacheOrchestrator.Edge` meter exposes five live gauges for the built-in queue and worker. Collectors can attach during a stall and see pending work without waiting for another enqueue.
 
+| Gauge | Meaning |
+|---|---|
+| `cache_orchestrator.edge.queue.pending` | Jobs waiting in the channel plus jobs grouped by the worker, before tag deduplication. Excludes active deliveries. |
+| `cache_orchestrator.edge.queue.pending.oldest` | Seconds since creation of the older of the channel head and the oldest job grouped by the worker. Zero when empty. |
+| `cache_orchestrator.edge.worker.pending.jobs` | Jobs already read from the channel and awaiting dispatch, including the coalescing interval. |
+| `cache_orchestrator.edge.worker.pending.targets` | Distinct captured destinations for those grouped jobs. |
+| `cache_orchestrator.edge.worker.active.targets` | Current deliveries, including targets waiting for a retry. |
+
+For example, two jobs for a busy destination can wait in one worker group while a third job remains in the channel. The total pending count is three, the worker reports two pending jobs and one pending target, and the original delivery remains active. Values are sampled independently and can briefly differ during handoff. Check the failure counter as well, since an empty queue alone cannot confirm successful delivery.
+
+The same meter also emits these histograms and counters.
+
+- `cache_orchestrator.edge.queue.wait`, `.depth` and `.oldest` sample enqueue duration (seconds), channel depth and age of the channel head (seconds since creation) at enqueue completion. They exclude worker groups and active deliveries.
 - `cache_orchestrator.edge.invalidation.queued`;
 - `cache_orchestrator.edge.invalidation.keys`;
 - `cache_orchestrator.edge.invalidation.failures`;

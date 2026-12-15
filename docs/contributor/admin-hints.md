@@ -103,7 +103,7 @@ Full disable options and pack examples: [hints/README.md](../../src/CacheOrchest
 | **Warning** | Fault worth fixing (high factory share, stale covering failures, drift, hard &lt; soft TTL, lingering hold) |
 | **Info** | Operational note (approaching cutover, recent hold, runtime overlay, frequent invalidations) |
 
-**Factory share** in Admin is `factoryRuns / requests` (API: `factoryShare`). **Factory** is also known as **origin** in CDN terms. Prefer factory share / factory failure rate over raw Data Cache hit rate. A 0% Data Cache layer rate with low factory share is often normal when Output Cache absorbs traffic.
+**Factory share** in Admin is `requests with factory work / requests` (API: `factoryShare`). **Factory** is also known as **origin** in CDN terms. Prefer factory share / factory failure rate over raw Data Cache hit rate. A 0% Data Cache layer rate with low factory share is often normal when Output Cache absorbs traffic.
 
 ---
 

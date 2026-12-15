@@ -34,6 +34,11 @@ dotnet add package CacheOrchestrator
 ## Usage
 
 ```csharp
+using CacheOrchestrator.DataCache;
+using CacheOrchestrator.DependencyInjection;
+using CacheOrchestrator.OutputCache;
+
+var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddCacheOrchestrator(builder.Configuration);
 
 var app = builder.Build();
@@ -41,11 +46,15 @@ app.UseCacheOrchestrator();
 
 app.MapGet("/api/products/{id:int}", async (HttpContext http, int id, IDomainDataCache cache) =>
 {
-    var data = await cache.GetOrSetAsync(http, ct => LoadProductAsync(id, ct));
+    var data = await cache.GetOrSetEntityAsync(http, token => LoadProductAsync(id, token));
     return Results.Json(data);
 })
-.CacheOutputWithDomain("catalog");
+.CacheOutputWithDomain("catalog", entityKind: "products", resourceRouteKey: "id");
+
+app.Run();
 ```
+
+Supply your own `LoadProductAsync` method. See the [complete product read and update example](https://github.com/CacheOrchestrator/CacheOrchestrator/blob/main/docs/guide/getting-started.md) for a runnable application and post-write invalidation.
 
 More layouts (Redis, Hybrid, libraries, EF): [packages.md](https://github.com/CacheOrchestrator/CacheOrchestrator/blob/main/docs/guide/packages.md) · [composition how-to](https://github.com/CacheOrchestrator/CacheOrchestrator/blob/main/docs/how-to/composition.md).
 

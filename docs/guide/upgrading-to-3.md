@@ -1,13 +1,38 @@
-# Upgrading to 3.0
+# Upgrading to 3.x
 
 > [!IMPORTANT]
-> CacheOrchestrator v3 is a **full redesign**, not an incremental evolution of 1.x / 2.x. Previously published versions (v1.0.0 and v2.1.x) remain available for existing applications. v3 does not preserve API compatibility or offer a drop-in upgrade path; please treat it as a new architectural surface under the same name.
->
-> **Upgrading from 2.x or an earlier v3 beta** requires manual adaptation. This document explains package composition, breaking API and configuration changes, cache namespaces, deployment, and rollback. Existing configurations and custom implementations will require review.
+> **Upgrading from 1.x or 2.x to 3.x requires manual migration.** CacheOrchestrator 3.0 redesigned the public API, package structure and configuration. Review your code, settings and custom implementations before deploying. Applications on a v3 beta also need to review the [migration steps](#migrating-from-1x-2x-or-a-v3-beta).
 
-3.0 establishes a new package and extension contract. Upgrade the application and all CacheOrchestrator satellite packages together. This guide applies both to 2.x applications and to applications running an earlier 3.0 beta; beta cache entries and custom implementations are not a compatibility baseline for the final contract.
+## Moving from 3.0 to 3.1
 
-## Choose the application composition
+**Most 3.0 applications can keep their existing code and configuration.** Update all CacheOrchestrator packages together, run your usual tests and deploy.
+
+3.1 retains the public types and member signatures from 3.0.0. Output Cache and Data Cache refill automatically under new [cache keys](../reference/cache-keys.md#data-cache-keys). The Data Cache prefix changes from `co3:` to `co3.1:`. You can keep your domain versions. Expect a temporary increase in origin traffic while the caches warm up.
+
+### When to take an extra step
+
+- **Diagnostic response header.** In 3.1 the default for `Cache:EmitDiagnosticsHeaders` changes from `true` to `false` in every environment. If tests, tools or clients rely on `X-CacheOrchestrator`, [enable it explicitly](../reference/observability.md#controlling-emission) on those hosts. Metrics, traces, Admin Console and caching policies keep working without the header.
+- **Admin API.** An enabled API requires a nonblank `Cache:Admin:ApiKey` at startup. Only isolated development hosts should set `Cache:Admin:AllowUnauthenticated`. Console and HttpBus clients require direct URLs and no longer follow redirects. Keep HttpBus apply bodies within 1 MiB.
+- **Authenticated caching.** Check [per-user variation](../reference/vary.md#authorization). An authentication signal with no usable user key now bypasses per-user caching. Partial bypass modes partition authenticated Data Cache reads by user. Use `RequireAllAuthClaims` for personalized data.
+- **FusionCache.** Eager refresh now defaults to off. Set `FusionCache:EagerRefreshRatio` to `0.9` to restore the previous threshold only for factories that can run outside the request.
+- **HybridCache across processes.** A peer can retain a [footprint marker in L1](../reference/data-cache.md#hybridcache-provider) until the local TTL expires even with shared L2. Deliver invalidations to every peer through HttpBus or use FusionCache with a backplane when that delay is unacceptable.
+- **Edge.** The default queue admission timeout is two seconds per target. Check `CacheInvalidationResult.Errors` for observer failures and monitor delivery failures separately. See [delivery limits](edge.md#invalidation-and-delivery).
+
+- **Rolling deployments or Edge caching.** Drain or isolate older hosts and purge affected Edge copies. Before rollback, invalidate the old pool or give it a fresh namespace.
+- **Codes with leading zeroes.** If `004` and `4` are [different IDs](../reference/cache-keys.md#entity-keys-getorsetentityasync), bind a string and remove `:int` or `:long` from the ID parameter.
+- **Entity ETags.** [`Auto`](domain-profiles.md#choose-an-etag-policy-deliberately) omits generated ETags for entity details and collections. For immutable snapshots that need the old behavior, set `OutputCache.ETagMode` to `Version`.
+- **Content-hash bindings.** Domain endpoints now send client `no-store`, suppress generated ETags and bypass Edge for body-bound methods. Expect cold Output Cache entries after the policy generation change. Purge older Edge copies when deploying and account for previously issued browser lifetimes.
+- **MVC cache identity attributes.** Check inherited bindings for duplicates and register named contracts before startup.
+- **Custom cache policies.** Review [vary names](../reference/vary.md#reserved-vary-names), [typed IDs](../reference/entity-footprint.md#typed-ids) and [response privacy](../reference/output-cache.md). URL-based Data Cache keys now include `PathBase` and preserve the order of repeated query values.
+- **Administration.** Send scheduled updates with a UTC designator or offset. Check [Admin API](../reference/admin.md) settings and [metrics](../reference/observability.md) if you maintain custom clients or dashboards.
+
+---
+
+## Migrating from 1.x, 2.x or a v3 beta
+
+CacheOrchestrator 3.0 introduced a new package and extension model. These earlier versions require manual migration. Review your application code, configuration and custom implementations using the sections below. Upgrade the application and satellite packages together and isolate older cache entries.
+
+### Choose the application composition
 
 Libraries target .NET 8 and .NET 10. Use a serviced .NET 10 runtime for production. The net8.0 asset remains available for compatibility with existing applications. Microsoft ended .NET 8 servicing on November 10, 2026. See the [.NET support policy](https://dotnet.microsoft.com/en-us/platform/support/policy/dotnet-core). Admin Console is a separate .NET 10 application. The [composition recipes](../how-to/composition.md) show complete registrations for web applications, HTTP-free workers, FusionCache, HybridCache, Redis and EF invalidation.
 
@@ -17,7 +42,7 @@ For .NET 8 application builds using the packaged identity analyzer, use .NET SDK
 
 Configure engines under `DataCacheInstances` and select them with `DataCache.Instance`. Keep provider-specific Fusion settings under `FusionCache`. Cache durations in JSON use integer `*Seconds` properties. Redis leaf extension methods are in the `CacheOrchestrator.Redis` namespace even when only the corresponding leaf package is installed.
 
-## Changes visible to application code
+### Changes visible to application code
 
 | Area | 3.0 behavior and migration |
 |------|---------------------------|
@@ -35,7 +60,7 @@ Configure engines under `DataCacheInstances` and select them with `DataCache.Ins
 
 Fusion `HardTtlSeconds` caps base freshness, not the complete stale lifetime. Jitter and the fail-safe horizon are separate. A long `DataCache.TtlSeconds` requires a matching cap, and an enabled fail-safe horizon must cover the effective base duration. The [domain profiles](domain-profiles.md) include validated snapshot and CRUD configurations.
 
-## Changes for custom implementations
+### Changes for custom implementations
 
 Application consumers usually obtain interfaces through DI. Implementing an interface takes responsibility for the complete behavior below; recompiling a custom provider alone is not sufficient validation.
 
@@ -51,26 +76,24 @@ Application consumers usually obtain interfaces through DI. Implementing an inte
 
 Low-level store `Update` is an advanced primitive: direct callers own effective-value validation and any resulting invalidation. Management and HttpBus perform coordinated validation and retain unfinished purge plans for retries. EF applications that commit through raw ADO.NET APIs outside EF's observable wrapper must explicitly invalidate after the actual commit. Crash-safe database-to-cache delivery requires an application outbox; see [EF transaction boundaries](../reference/ef-core-invalidation.md).
 
-## Cache, wire and diagnostic compatibility
+### Cache, wire and diagnostic compatibility
 
-Cache keys, serialized provider envelopes, cluster messages and public CLR interfaces are separate contracts. The `co3:` provider-key prefix, `coe1-` Edge tags, HttpBus protocol version 1 and Edge target format version 1 describe different formats. A matching prefix or wire version does not establish compatibility with older beta behavior.
+Cache keys, serialized provider envelopes, cluster messages and public CLR interfaces are separate contracts. The provider-key prefix (`co3:` in 3.0 and `co3.1:` in 3.1), `coe1-` Edge tags, HttpBus protocol version 1 and Edge target format version 1 describe different formats. A matching prefix or wire version does not establish compatibility with older beta behavior.
 
 Fusion footprint materializations assign tags before native publication. Hybrid footprint envelopes also contain a tagged validity-marker reference; readers must honor that marker. Do not share a data-cache namespace between older beta envelope readers and 3.0 readers. Ordinary and footprint APIs can share entries within the compatible 3.0 deployment.
 
 HttpBus returns 400 for rejected commands and 503 for incomplete execution. Successful duplicate delivery is explicitly already applied. In-flight duplicates share completion, and failed commands can retry unfinished local invalidation without replaying an old settings mutation over newer state. This state is process-local and bounded by the deduplication window; the bus makes one attempt per peer and provides no durable exactly-once guarantee. See [cluster delivery](../reference/cluster-bus.md).
 
-Admin settings can return 503 with `localApplied=true` and `LocalInvalidationErrors`: settings were published but a local purge failed. Inspect the result and repair/retry the invalidation; blindly sending a new settings mutation is a different operation. Update custom clients that previously treated every non-200 response as proof that nothing changed.
+Admin Version and settings writes can return 503 with `localApplied=true` and `result.localInvalidationErrors` after a local observer or purge failure. Check `result.clusterPublish` for peer failures. Repair the failing layer and invalidate the domain explicitly. To retry a Version update, verify that `result.effective.version` is still current and reuse it. Omitting it generates a new stamp. Update custom clients that previously treated every non-200 response as proof that nothing changed.
 
 Redis health probe names are now `redis:output-cache` and `redis:data-cache:{instance}`. Update dashboards that match the previous names. The removed size-limit health field must not be treated as an active capability. Existing schedule/header and metric semantics are documented in [observability](../reference/observability.md); schedule freshness also applies to enabled Edge caching.
 
-## From beta.5
+### Deployment and rollback
 
-Beta.5 already includes the 3.0 provider contracts and cache-key changes described above. The 3.0.0 local Admin Console examples bind to loopback.
+The local Admin Console examples bind to loopback.
 
 > [!IMPORTANT]
 > For a shared Admin Console, provision the OIDC client, operator group and TLS certificate. Expose only the authenticated gateway. Verify that an operator can read and write and that a signed-in nonmember is denied. [Production deployment](../../deploy/admin/README.md#production-with-oidc)
-
-## Deployment and rollback
 
 1. Build and test the complete application against one 3.0 package set. Check custom implementations, formatter/compression behavior, authentication claims, entity footprints, transaction boundaries and Admin clients.
 2. Allocate fresh origin cache namespaces. Changing `Cache:Namespace` changes derived defaults, but explicit `OutputCache.Namespace` and `DataCacheInstances:{name}:Namespace` must also be changed. Keep old and new HttpBus memberships/namespace scopes separate.
@@ -81,7 +104,7 @@ Beta.5 already includes the 3.0 provider contracts and cache-key changes describ
 
 Do not use a shared live namespace as the rollback mechanism. Keep old cache data only for bounded cleanup after the rollback window, and keep control-plane credentials out of logs and release artifacts.
 
-## Release acceptance
+### Release acceptance
 
 The repository's release gates cover both library TFMs, unit and Docker integration tests, all packaged libraries, and external package consumers including analyzer-positive and analyzer-negative cases. Passing those gates establishes the shipped contracts; it does not replace the application's load test, its own database transaction models, or verification against a live Edge account.
 

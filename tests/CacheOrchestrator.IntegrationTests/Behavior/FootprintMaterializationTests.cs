@@ -3,6 +3,7 @@ using CacheOrchestrator.DataCache;
 using CacheOrchestrator.DependencyInjection;
 using CacheOrchestrator.Entity;
 using CacheOrchestrator.IntegrationTests.Infrastructure;
+using CacheOrchestrator.Invalidation;
 using CacheOrchestrator.Orchestration;
 using CacheOrchestrator.Redis;
 using Microsoft.AspNetCore.Http;
@@ -36,7 +37,7 @@ public sealed class FootprintMaterializationTests(RedisFixture redis)
         if (hybrid && distributed)
         {
             DomainCacheOptions options = first.GetRequiredService<IDomainCacheOptionsProvider>().GetOrCreateDomainOptions("catalog");
-            string key = Uri.EscapeDataString(options.DataCacheNamespace) + ":co3:catalog:" + options.VersionHex + ":set";
+            string key = Uri.EscapeDataString(options.DataCacheNamespace) + ":co3.1:catalog:" + options.VersionHex + ":set";
             IDistributedCache backend = first.GetRequiredService<IDistributedCache>();
             byte[]? stored = null;
             for (int attempt = 0; attempt < 100 && stored is null; attempt++)
@@ -251,4 +252,69 @@ public sealed class FootprintMaterializationTests(RedisFixture redis)
             .WithDependsOn([new EntityRef("items", "dependency")])
             .WithAliases([new EntityRef("items", "alias")])
     };
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task ExtraTags_TrimBeforeStoringAndInvalidating(bool hybrid, bool single)
+    {
+        await using var services = Build(hybrid, Guid.NewGuid().ToString("N"), false);
+        var token = TestContext.Current.CancellationToken;
+        var cache = services.GetRequiredService<ICacheOrchestrator>();
+        var invalidator = services.GetRequiredService<ICacheOrchestratorInvalidator>();
+        int calls = 0;
+        async Task<string?> Fetch(string key) => await cache.GetOrCreateAsync<string>(
+            new CacheEntryRequest
+            {
+                Domain = "catalog",
+                Key = key,
+                Footprint = single ? null : new EntityFootprint(new EntityRef("items", "42")),
+                AdditionalTags = key == "keep" ? ["Sales"] : single ? [" sales "] : [" sales ", " sales", "  ", "region"]
+            }, _ => ValueTask.FromResult<string?>("v" + ++calls), token);
+
+        Assert.Equal("v1", await Fetch("change"));
+        Assert.Equal("v2", await Fetch("keep"));
+        Assert.Equal("v1", await Fetch("change"));
+        var result = await invalidator.InvalidateTagsAsync([" sales ", "sales"], token);
+        Assert.True(result.Succeeded);
+        Assert.Equal("v3", await Fetch("change"));
+        Assert.Equal("v2", await Fetch("keep"));
+        Assert.Single(result.Tags);
+    }
+
+    [Theory]
+    [InlineData("DomainDefaults")]
+    [InlineData("Domains:catalog")]
+    public async Task InstanceCase_ResolvesRegisteredNameThroughEviction(string section)
+    {
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Cache:DataCacheInstances:default:Provider"] = "InMemory",
+            ["Cache:DataCacheInstances:sales:Provider"] = "InMemory",
+            ["Cache:Domains:catalog:Version"] = "1",
+            ["Cache:Domains:other:DataCache:Instance"] = "default",
+            ["Cache:" + section + ":DataCache:Instance"] = "SALES"
+        }).Build();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddCacheOrchestratorAspNetCore(config);
+        services.AddCacheOrchestratorFusionCache(config);
+        await using var provider = services.BuildServiceProvider();
+        var token = TestContext.Current.CancellationToken;
+        var cache = provider.GetRequiredService<ICacheOrchestrator>();
+        int calls = 0;
+        async Task<string?> Fetch(string domain) => await cache.GetOrCreateAsync<string>(
+            new CacheEntryRequest { Domain = domain, Key = "item" },
+            _ => ValueTask.FromResult<string?>("v" + ++calls), token);
+
+        Assert.Equal("v1", await Fetch("catalog"));
+        Assert.Equal("v1", await Fetch("catalog"));
+        Assert.Equal("v2", await Fetch("other"));
+        var invalidator = provider.GetRequiredService<ICacheOrchestratorInvalidator>();
+        Assert.True((await invalidator.InvalidateDomainAsync("catalog", token)).Succeeded);
+        Assert.Equal("v3", await Fetch("catalog"));
+        Assert.Equal("v2", await Fetch("other"));
+    }
 }

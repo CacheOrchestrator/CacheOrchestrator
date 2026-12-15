@@ -13,6 +13,27 @@ internal static class CacheIdentityBodyHasher
 {
     private const string BodyHashValueKey = "body-hash";
 
+    internal static void PrepareForDataCache(HttpContext http)
+    {
+        CacheIdentityEndpointMetadata? identity = http.GetEndpoint()?.Metadata.GetMetadata<CacheIdentityEndpointMetadata>();
+        if (identity is null || !identity.TryGetBinding(http.Request.Method, out CacheIdentityBinding? binding)
+            || !binding.RequiresRequestBody)
+        {
+            return;
+        }
+
+        HttpRequest request = http.Request;
+        if (request.ContentLength.GetValueOrDefault() <= binding.MaxBodyBytes)
+            EnsureBuffered(request, binding.MaxBodyBytes);
+    }
+
+    private static void EnsureBuffered(HttpRequest request, int maxBodyBytes)
+    {
+        // The size limit bounds hashing. The endpoint must still be able to read an oversized body.
+        if (!request.Body.CanSeek)
+            request.EnableBuffering(bufferThreshold: Math.Min(30_720, maxBodyBytes));
+    }
+
     /// <summary>
     /// Hashes up to <paramref name="maxBodyBytes"/> of the request body.
     /// Returns <see langword="null"/> when the body exceeds the limit (no silent truncation).
@@ -36,12 +57,7 @@ internal static class CacheIdentityBodyHasher
             return null;
         }
 
-        // Enable buffering so the endpoint can re-read the body after hashing.
-        // Do not set bufferLimit to maxBodyBytes: that limit is only for cache identity.
-        // Oversized bodies still bypass identity, but the request body must remain readable
-        // (host MaxRequestBodySize remains the absolute request size guard).
-        if (!request.Body.CanSeek)
-            request.EnableBuffering(bufferThreshold: Math.Min(30_720, maxBodyBytes));
+        EnsureBuffered(request, maxBodyBytes);
 
         Stream body = request.Body;
         long originalPosition = 0;
@@ -76,6 +92,10 @@ internal static class CacheIdentityBodyHasher
 
                 hasher.Append(buffer.AsSpan(0, read));
             }
+
+            // A late first lookup may see only the unread suffix of a forward-only stream.
+            if (request.ContentLength is long expected && total != expected)
+                return null;
 
             ulong hash = hasher.GetCurrentHashAsUInt64();
             string hex = hash.ToString("x16", CultureInfo.InvariantCulture);

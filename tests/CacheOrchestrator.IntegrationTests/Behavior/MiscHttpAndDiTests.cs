@@ -40,6 +40,75 @@ public class MiscHttpAndDiTests
         [$"Cache:Domains:{domain}:FusionCache:JitterSeconds"] = "0",
     };
 
+    [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, false)]
+    [InlineData(true, true)]
+    public async Task MultipleReads_EmitOneServingOutcomeAndKeepOperationCounts(bool policy, bool separateDomain)
+    {
+        string domain = "multi-" + Guid.NewGuid().ToString("N");
+        string outputDomain = separateDomain ? domain + "-page" : domain;
+        List<string?> outcomes = [];
+        int reads = 0;
+        using var listener = new MeterListener();
+        listener.InstrumentPublished = (instrument, meter) =>
+        {
+            if (instrument.Name is "cache_orchestrator.oc.requests" or "cache_orchestrator.dc.requests")
+                meter.EnableMeasurementEvents(instrument);
+        };
+        listener.SetMeasurementEventCallback<long>((instrument, _, tags, _) =>
+        {
+            var labels = tags.ToArray().ToDictionary(t => t.Key, t => t.Value?.ToString());
+            if (labels.GetValueOrDefault("domain") != domain && labels.GetValueOrDefault("domain") != outputDomain)
+                return;
+            if (instrument.Name == "cache_orchestrator.oc.requests")
+                outcomes.Add(labels.GetValueOrDefault("served_by"));
+            else
+                reads++;
+        });
+        listener.Start();
+        var builder = WebApplication.CreateBuilder();
+        builder.WebHost.UseTestServer();
+        builder.Logging.ClearProviders();
+        var config = Base(domain);
+        if (separateDomain)
+            foreach (var setting in Base(outputDomain))
+                config[setting.Key] = setting.Value;
+        config[$"Cache:Domains:{outputDomain}:OutputCache:Enabled"] = "false";
+        config["Cache:Admin:Enabled"] = "true";
+        config["Cache:Admin:ApiKey"] = "test";
+        builder.Configuration.AddInMemoryCollection(config);
+        builder.Services.AddCacheOrchestrator(builder.Configuration);
+        await using var app = builder.Build();
+        app.UseCacheOrchestrator();
+        var endpoint = app.MapGet("/read/{pair}", async (HttpContext http, IDomainDataCache cache, string pair) =>
+        {
+            http.RequestServices.GetRequiredService<IRequestDomainCacheOptions>().EnsureDomainOptions(http, domain);
+            foreach (char id in pair)
+            {
+                cache.SetEntityIdentity(http, "items", id.ToString());
+                await cache.GetOrSetEntityAsync<string>(http, _ => Task.FromResult<string?>("item"), http.RequestAborted);
+            }
+            return "ok";
+        });
+        if (policy)
+            endpoint.CacheOutputWithDomain(outputDomain);
+        var token = TestContext.Current.CancellationToken;
+        await app.StartAsync(token);
+        using var client = app.GetTestClient();
+        foreach (var pair in new[] { "ab", "ab", "ac", "da" })
+            await client.GetStringAsync("/read/" + pair, token);
+        Assert.Equal(8, reads);
+        var admin = app.Services.GetRequiredService<CacheOrchestrator.Admin.ICacheOrchestratorManagement>();
+        var domains = admin.GetStats().Domains;
+        var row = Assert.Single(domains, d => d.Name == domain);
+        Assert.Equal(4, Assert.Single(domains, d => d.Name == outputDomain).OutputCacheOff);
+        Assert.Equal(4, row.DataCacheHits);
+        Assert.Equal(4, row.FactoryRuns);
+        Assert.Equal(4, (await admin.GetHealthAsync(token)).Requests);
+        Assert.Equal(["factory", "dc", "factory", "factory"], outcomes);
+    }
+
     // -------------------------------------------------------------------------
     // G35 — metrics emit when listener subscribed
     // -------------------------------------------------------------------------

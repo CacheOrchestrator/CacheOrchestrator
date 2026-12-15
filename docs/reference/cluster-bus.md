@@ -28,6 +28,7 @@ Package README: [src/CacheOrchestrator.HttpBus/README.md](../../src/CacheOrchest
 | Situation | Prefer |
 |-----------|--------|
 | Multi-instance **InMemory** Output Cache and Data Cache, with immediate purge required everywhere | **HttpBus** |
+| **HybridCache** with a shared L2 and a local L1 on each instance | **HttpBus** for prompt local invalidation, including footprint markers. [HybridCache setup](data-cache.md#hybridcache-provider) |
 | Runtime **Version / TTL** overlays on all InMemory nodes | **HttpBus** + Admin `distribute` (or Admin Console App auto mode) |
 | Shared Redis L2 + backplane | **`CacheOrchestrator.Redis`** (or Fusion Redis leaf) — `CacheOrchestrator.HttpBus` optional / redundant for tag invalidate |
 | Sticky sessions + TTL-only expiry | Local invalidation may be enough |
@@ -39,12 +40,12 @@ Package README: [src/CacheOrchestrator.HttpBus/README.md](../../src/CacheOrchest
 Origin: Invalidate* / Admin distribute
    → local apply
    → IClusterCommandBus.PublishAsync → ClusterPublishResult (per-peer)
-        → membership peers (except self)
+        → membership peers (skip known self, ignore self-delivery on receive)
         → POST {peer}{prefix}/cluster/apply
              → ApplyLocal only (no re-publish)
 ```
 
-Peer HTTP/timeout failures are reported in `ClusterPublishResult` (not swallowed). Admin mutations with `distribute: true` return **409** when any peer failed; local apply may already have succeeded (`localApplied: true`).
+Peer HTTP/timeout failures are reported in `ClusterPublishResult` (not swallowed). Admin mutations with `distribute: true` return **409** for peer-only failures; local apply may already have succeeded (`localApplied: true`).
 
 ---
 
@@ -134,15 +135,17 @@ Root identity and bus options live under **`Cache`**:
 | `Membership` | `Null` | `Null` · `Static` · `ServiceDiscovery` |
 | `PeerTimeoutMs` | `2000` | Per-peer HTTP timeout |
 | `MaxParallelism` | `32` | Max concurrent peer deliveries |
-| `DedupeWindowSeconds` | `330` | Receive-side `CommandId` window; must be at least `CommandMaxAgeSeconds + ClockSkewSeconds` |
+| `DedupeWindowSeconds` | `330` | Receive-side `CommandId` window. Larger values retain more completed results in memory. Must cover at least `CommandMaxAgeSeconds + ClockSkewSeconds` |
 | `ApiKey` | empty | Auth for receive endpoints; falls back to `Cache:Admin:ApiKey`; required when the bus is enabled unless `AllowUnauthenticated` is true |
 | `AllowUnauthenticated` | `false` | Explicitly allow open receive endpoints; isolated development networks only |
 | `CommandMaxAgeSeconds` | `300` | Reject commands older than this; valid range 1–86400 |
 | `ClockSkewSeconds` | `30` | Accept commands this many seconds into the future; valid range 0–3600 |
 | `Static.Instances` | `[]` | `{ Id, Url }` peers (Static membership) |
-| `ServiceDiscovery.ServiceName` | empty | Logical service name for SD |
+| `ServiceDiscovery.ServiceName` | empty | Required for discovery when the bus uses ServiceDiscovery |
 | `ServiceDiscovery.DefaultScheme` | `http` | Scheme when building peer URLs / query |
 | `ServiceDiscovery.CacheSeconds` | `15` | In-process peer list cache |
+
+After a configuration reload, a change to the discovery query, default scheme or cache duration takes effect on the next membership lookup. A pending lookup can still finish for its original caller, but its result cannot replace a newer list. Set `CacheSeconds` to `0` to disable the local peer list cache.
 
 ### `Cache:InstanceId`
 
@@ -193,7 +196,9 @@ Host configuration should expose endpoints, for example:
 ```
 
 Bare names are normalized to `http://{ServiceName}` so the configuration endpoint provider matches (scheme-required query).  
-Peer `Id` values are synthetic (`app1-0`, …); anti-echo still uses `OriginInstanceId` on receive.
+Discovery assigns positional labels such as `app1-0` to addresses. These labels can change when endpoints are reordered. The bus sends to every discovered address, including any address labeled like the current instance. A receiver compares `OriginInstanceId` with its own instance ID and ignores its own commands. Static membership still skips self before sending.
+
+An exception during discovery or a missing service name with the bus enabled produces a failed `(discovery)` outcome in `ClusterPublishResult`. The cluster info probe returns HTTP 503. Distributed Admin writes report HTTP 409 after the local change, with `localApplied: true` and the discovery error in `peerFailures`. Once discovery is available again, retry using the same version or explicitly invalidate the affected domain. A successful lookup with no peers remains an empty success.
 
 ---
 
@@ -258,15 +263,19 @@ Header **`X-CacheOrchestrator-Admin-Key`** (same as Admin API):
 2. Else `Cache:Admin:ApiKey`  
 3. Else startup validation fails, unless `AllowUnauthenticated: true` explicitly opens the endpoints
 
+Use direct peer URLs. The built-in client does not follow redirects. The receive endpoint rejects apply bodies above 1 MiB with HTTP 413, including chunked requests. Split large invalidation lists before publishing.
+
 Authentication uses a constant-time key comparison. Receive handling also rejects commands older than `CommandMaxAgeSeconds` or further in the future than `ClockSkewSeconds`; `CommandId` deduplication then blocks repeated delivery inside its window. Prefer TLS plus a private network or mTLS in front of instances for production.
 
 ### Partial failure
 
 The receiver returns **400** for rejected commands and **503** for incomplete local invalidation; neither is reported as applied. Successful execution returns **200** with `status: "Applied"`. A completed duplicate returns **200** with `applied: false`, `succeeded: true` and `status: "AlreadyApplied"`. The response includes invalidation details or settings purge errors. A settings command may return `localMutationApplied: true` with a failure: its overlay was published, but required purging is unfinished.
 
+When local Data Cache and Output Cache eviction succeeds but an after-observer fails, the v1 receiver includes an optional positive `observerWarningCount` on the receipt. The sender logs the count and accepts a matching successful eviction. Explicit errors, failed layers and mismatched targets still fail delivery. Duplicates retain the warning without rerunning observers. An older receiver may still put observer failures in `invalidation.errors`, which the sender treats as an incomplete acknowledgement. Upgrade receivers first and provide independent recovery for required observer work.
+
 Concurrent deliveries of the same command share the in-flight execution. Running work does not expire while it is executing. Failed or canceled work can be retried with the same immutable command and ID; successful outcomes are retained for the deduplication window measured from completion. A canceled duplicate waiter does not cancel the owner. For settings, the receiver retains the original purge plan and resumes only unfinished layers, preserving any newer runtime mutation. This state is process-local and bounded by the window; it is not a durable delivery log, a distributed transaction or an ordering guarantee across restarts.
 
-The bus performs one delivery attempt per peer and reports peer errors in `ClusterPublishResult` and `publish_failures`. It does not automatically retry failures. Callers that retry must retain the original command ID and payload and remain within the timestamp freshness window. Caller cancellation propagates; a peer timeout is a failed peer outcome. Admin distribution returns **409** for incomplete peer delivery after local mutation. A local post-settings purge failure returns **503** with the published result and local errors; repair the failed backend and explicitly invalidate the affected domain if retrying through a new Admin request.
+The bus performs one delivery attempt per peer and reports peer errors in `ClusterPublishResult` and `publish_failures`. It does not automatically retry failures. Callers that retry must retain the original command ID and payload and remain within the timestamp freshness window. Caller cancellation propagates; a peer timeout is a failed peer outcome. Admin distribution returns **409** for incomplete peer delivery after local mutation. A local Version observer or settings purge failure takes precedence and returns **503** with the published result, local errors and any peer outcomes. Repair the failed backend and explicitly invalidate the affected domain if retrying through a new Admin request.
 
 Settings publication and capture of its invalidation plan are serialized with other management/cluster settings mutations for the same domain. Network invalidation runs after releasing that control-plane lock. Cache-hit paths are unaffected.
 
@@ -279,7 +288,8 @@ The Admin Console App probes `GET …/cluster/info` on configured instances (`GE
 | Capability | Write mode |
 |------------|------------|
 | No bus | **fan-out** — HTTP to each target, `distribute: false` |
-| Bus enabled | **bus-distribute** — one healthy origin, `distribute: true` |
+| Single configured target with a bus | **bus-distribute** through one origin |
+| Multiple configured targets | **fan-out** to configured targets. List every required address. Even static membership can change between the probe and the write. |
 
 Never combine full Admin Console App fan-out **and** `distribute: true` for the same action — the Admin Console App chooses one path.  
 Operations UI shows mode banner + last-run summary.

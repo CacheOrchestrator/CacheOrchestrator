@@ -68,14 +68,25 @@ internal sealed class EdgeInvalidationObserver : ICacheInvalidationObserver
             tags.Add(_projector.Project(instance.TagNamespace, canonicalTag));
         }
 
+        TimeoutException? timeout = null;
         foreach ((EdgeInvalidationTarget target, HashSet<string> tags) in groups)
         {
             string[] values = [.. tags];
-            await _queue.EnqueueAsync(
-                new EdgeInvalidationJob(target, values),
-                cancellationToken).ConfigureAwait(false);
+            try
+            {
+                await _queue.EnqueueAsync(
+                    new EdgeInvalidationJob(target, values),
+                    cancellationToken).ConfigureAwait(false);
+            }
+            catch (TimeoutException ex)
+            {
+                timeout ??= ex;
+                continue;
+            }
             EdgeMetrics.RecordQueued(target.InstanceName, target.ProviderName, values.Length);
         }
+        if (timeout is not null)
+            throw timeout;
     }
 
     private static string? TryGetDomain(string tag)

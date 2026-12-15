@@ -12,6 +12,8 @@ namespace CacheOrchestrator.AdminConsole.Services.Metrics;
 /// </summary>
 public static class MetricsPanelCatalog
 {
+    private const string FactoryRequestFilter = "served_by=~\"direct|factory|off|bypass|stale|fail\"";
+
     /// <summary>Default OTel/Prometheus counter names (dots → underscores, <c>_total</c>).</summary>
     public const string OcRequests = "cache_orchestrator_oc_requests_total";
     public const string DcRequests = "cache_orchestrator_dc_requests_total";
@@ -129,7 +131,7 @@ public static class MetricsPanelCatalog
             Id = "dc_stale_share",
             Title = "DC stale share",
             Description =
-                "Fail-safe stale serves as a share of Output Cache-accounted requests in this window (DC stale / OC request rate). Rising values mean fail-safe is covering factory or timeout issues.",
+                "Share of requests that served at least one stale value. Rising values mean fail-safe is covering factory or timeout issues.",
             Unit = "percent",
         },
         new()
@@ -222,7 +224,8 @@ public static class MetricsPanelCatalog
 
         string selector = BuildLabelSelector(domains, instanceIds, routes);
         string selectorHit = BuildLabelSelector(domains, instanceIds, routes, extra: "result=\"hit\"");
-        string selectorStale = BuildLabelSelector(domains, instanceIds, routes, extra: "result=\"stale\"");
+        string selectorStale = BuildLabelSelector(domains, instanceIds, routes, extra: "served_by=\"stale\"");
+        string selectorFactory = BuildLabelSelector(domains, instanceIds, routes, extra: FactoryRequestFilter);
         string rw = SanitizeDuration(rateWindow);
         string by = ChooseByClause(panel.Id, domains, routes);
         string leBy = routes is { Count: > 0 }
@@ -245,7 +248,7 @@ public static class MetricsPanelCatalog
                 $" / clamp_min({by} (rate({DcRequests}{selector}[{rw}])), 1e-9)",
 
             "dc_stale_share" =>
-                $"{by} (rate({DcRequests}{selectorStale}[{rw}]))" +
+                $"{by} (rate({OcRequests}{selectorStale}[{rw}]))" +
                 $" / clamp_min({by} (rate({OcRequests}{selector}[{rw}])), 1e-9)",
 
             "invalidation_rate" =>
@@ -272,7 +275,7 @@ public static class MetricsPanelCatalog
                 $"{by} (rate({FactoryRuns}{selector}[{rw}]))",
 
             "factory_share" =>
-                $"{by} (rate({FactoryRuns}{selector}[{rw}]))" +
+                $"{by} (rate({OcRequests}{selectorFactory}[{rw}]))" +
                 $" / clamp_min({by} (rate({OcRequests}{selector}[{rw}])), 1e-9)",
 
             "factory_size_p95" =>
@@ -300,7 +303,7 @@ public static class MetricsPanelCatalog
             "invalidation_rate" => $"sum(rate({Invalidations}[{rw}]))",
             "factory_run_rate" => $"sum(rate({FactoryRuns}[{rw}]))",
             "factory_share" =>
-                $"sum(rate({FactoryRuns}[{rw}]))" +
+                $"sum(rate({OcRequests}{{{FactoryRequestFilter}}}[{rw}]))" +
                 $" / clamp_min(sum(rate({OcRequests}[{rw}])), 1e-9)",
             _ => throw new ArgumentException($"No summary query for panel '{panelId}'.", nameof(panelId)),
         };
@@ -321,7 +324,7 @@ public static class MetricsPanelCatalog
         return "sum by (domain)";
     }
 
-    private static string BuildLabelSelector(
+    internal static string BuildLabelSelector(
         IReadOnlyList<string>? domains,
         IReadOnlyList<string>? instanceIds,
         IReadOnlyList<string>? routes,
@@ -360,12 +363,12 @@ public static class MetricsPanelCatalog
         foreach (string raw in values)
         {
             string v = allowSpace ? SanitizeRouteLabelValue(raw) : SanitizeLabelValue(raw);
-            if (v.Length == 0)
-                continue;
+            if (v.Length == 0 || !string.Equals(v, raw.Trim(), StringComparison.Ordinal))
+                throw new ArgumentException($"Unsupported {label} filter value.", nameof(values));
             if (!first)
                 sb.Append('|');
-            // Escape regex metacharacters for exact-ish match of fixed keys.
-            sb.Append(RegexEscape(v));
+            // Escape for RE2 first and then for the enclosing PromQL string literal.
+            sb.Append(RegexEscape(v).Replace("\\", "\\\\", StringComparison.Ordinal));
             first = false;
         }
 
@@ -376,8 +379,7 @@ public static class MetricsPanelCatalog
     }
 
     /// <summary>
-    /// Window event count for Console tables: <c>last_over_time − offset</c>, with new-series fallback.
-    /// Do not use bare <c>increase()</c> here — see <c>MetricsWindowStatsService</c>.
+    /// Estimate each source counter before summing, retaining first and last observations.
     /// </summary>
     /// <param name="byLabels">Prometheus <c>sum by (...)</c> label list.</param>
     /// <param name="metricSelector">Metric name plus optional <c>{…}</c> selector (no trailing space).</param>
@@ -390,13 +392,28 @@ public static class MetricsPanelCatalog
         string m = metricSelector.Trim();
         string by = byLabels.Trim();
         string rw = rangeDuration.Trim();
-        return
-            "clamp_min((" +
-            $"sum by ({by}) (last_over_time({m}[{rw}]))" +
-            $" - sum by ({by}) ({m} offset {rw})" +
-            $") or sum by ({by}) (" +
-            $"last_over_time({m}[{rw}]) unless on ({by}) {m} offset {rw}" +
-            "), 0)";
+        // PromQL ranges exclude their left boundary. Include the baseline scrape when
+        // detecting resets, but keep the original range for new or disappearing series.
+        string inclusive = rw.EndsWith("ms", StringComparison.Ordinal) ? rw : rw + "1ms";
+        string increase = $"increase({m}[{inclusive}])";
+        if (!m.StartsWith(FactoryDurationSum, StringComparison.Ordinal))
+            increase = $"round({increase})";
+
+        string last = $"last_over_time({m}[{rw}])";
+        string baseline = $"{m} offset {rw}";
+        string resets = $"resets({m}[{inclusive}])";
+
+        // A chart step can skip the last scrape before a reset. Sample counter
+        // drops independently at 5s for short windows. Bound subquery work for
+        // long ranges to about 1,440 comparisons per series.
+        long seconds = MetricsRange.ParseStepSeconds(rw);
+        string step = $"{Math.Max(5, (seconds + 1439) / 1440)}s";
+        string peak = $"((max_over_time({m}[{rw}]) > {last}) and ({resets} == 1))";
+        string drops = $"sum_over_time(({m} offset {step} > {m})[{rw}:{step}])";
+        string newSeries = $"(({last} + ({peak} or {drops})) unless {baseline})";
+
+        return $"sum by ({by}) ({newSeries} or ({increase} and ({resets} > 0)) " +
+            $"or (({last} - {baseline}) >= 0) or {last})";
     }
 
     /// <summary>Only allow safe label fragments (alnum, underscore, hyphen, dot).</summary>
@@ -407,7 +424,7 @@ public static class MetricsPanelCatalog
         StringBuilder sb = new();
         foreach (char c in value.Trim())
         {
-            if (char.IsAsciiLetterOrDigit(c) || c is '_' or '-' or '.')
+            if (char.IsAsciiLetterOrDigit(c) || c is '_' or '-' or '.' or '@' or ':')
                 sb.Append(c);
         }
 
@@ -422,7 +439,7 @@ public static class MetricsPanelCatalog
         StringBuilder sb = new();
         foreach (char c in value.Trim())
         {
-            if (char.IsAsciiLetterOrDigit(c) || c is '_' or '-' or '.' or '/' or ' ' or '{' or '}' or ':')
+            if (char.IsAsciiLetterOrDigit(c) || c is '_' or '-' or '.' or '/' or ' ' or '{' or '}' or ':' or '?' or '@' or '*' or '(' or ')' or '=' or '+' or ',')
                 sb.Append(c);
         }
 

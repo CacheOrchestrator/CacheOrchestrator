@@ -2,8 +2,10 @@ using CacheOrchestrator.Cluster;
 using CacheOrchestrator.Configuration;
 using CacheOrchestrator.Invalidation;
 using CacheOrchestrator.Orchestration;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
+using System.Diagnostics;
 
 namespace CacheOrchestrator.Core.UnitTests.Invalidation;
 
@@ -74,6 +76,56 @@ public class CacheOrchestratorInvalidatorTests
     // =========================
     // Normal path + result
     // =========================
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task InvalidationTelemetry_ReportsCountWithoutRawIdentifiers(bool rawTags)
+    {
+        using var parent = new Activity("test-invalidation").Start();
+        Activity? captured = null;
+        using var listener = new ActivityListener
+        {
+            ShouldListenTo = source => source.Name == "CacheOrchestrator",
+            Sample = (ref ActivityCreationOptions<ActivityContext> _) => ActivitySamplingResult.AllData,
+            ActivityStopped = activity =>
+            {
+                if (activity.Parent == parent && activity.OperationName == "cache.invalidate")
+                    captured = activity;
+            }
+        };
+        ActivitySource.AddActivityListener(listener);
+        var logger = Substitute.For<ILogger>();
+        var factory = Substitute.For<ILoggerFactory>();
+        factory.CreateLogger(Arg.Any<string>()).Returns(logger);
+        logger.IsEnabled(Arg.Any<LogLevel>()).Returns(true);
+        var invalidator = new CacheOrchestratorInvalidator(
+            _dataCache, _domainOptionsProvider, _httpCache, _options, _observers,
+            new Logger<CacheOrchestratorInvalidator>(factory));
+        const string id = "opaque-743";
+        if (rawTags)
+        {
+            _dataCache.When(x => x.InvalidateAsync(Arg.Any<DataCacheInvalidationRequest>(), Arg.Any<CancellationToken>()))
+                .Do(_ => throw new InvalidOperationException(id));
+            _httpCache.When(x => x.EvictByTagAsync(id, Arg.Any<CancellationToken>()))
+                .Do(_ => throw new InvalidOperationException(id));
+        }
+        var token = TestContext.Current.CancellationToken;
+        var result = rawTags
+            ? await invalidator.InvalidateTagsAsync([id, "other"], token)
+            : await invalidator.InvalidateEntityAsync("store", "products", id, token);
+
+        result.Tags.Should().Contain(tag => tag.Contains(id));
+        result.Succeeded.Should().Be(!rawTags);
+        if (rawTags)
+            result.Errors.Should().Contain(error => error.Contains(id));
+        captured.Should().NotBeNull();
+        captured!.GetTagItem("cache.tag_count").Should().Be(result.Tags.Count);
+        captured.TagObjects.Should().NotContain(tag => tag.Value != null && tag.Value.ToString()!.Contains(id));
+        string[] logs = logger.ReceivedCalls().Where(call => call.GetMethodInfo().Name == "Log")
+            .Select(call => $"{call.GetArguments()[2]} {call.GetArguments()[3]}").ToArray();
+        logs.Should().NotBeEmpty().And.NotContain(message => message.Contains(id));
+    }
 
     [Fact]
     public async Task InvalidateDomainAsync_CallsFusionAndOutput_AndReturnsSuccess()
@@ -404,12 +456,16 @@ public class CacheOrchestratorInvalidatorTests
         observer
             .When(o => o.OnBeforeInvalidateAsync(Arg.Any<CacheInvalidationContext>(), Arg.Any<CancellationToken>()))
             .Do(_ => throw new InvalidOperationException("observer boom"));
+        observer.When(o => o.OnAfterInvalidateAsync(Arg.Any<CacheInvalidationContext>(),
+                Arg.Any<CacheInvalidationResult>(), Arg.Any<CancellationToken>()))
+            .Do(_ => throw new TimeoutException("private details"));
         _observers.Add(observer);
 
         CacheInvalidationResult result =
             await _sut.InvalidateDomainAsync("products", TestContext.Current.CancellationToken);
 
         result.Succeeded.Should().BeTrue();
+        result.Errors.Should().ContainSingle().Which.Should().Contain("TimeoutException").And.NotContain("private details");
         await AssertDataInvalidated("default", "domain:products");
     }
 
@@ -444,6 +500,85 @@ public class CacheOrchestratorInvalidatorTests
             Arg.Is<CacheInvalidationContext>(c => c.Kind == CacheInvalidationKind.Domain),
             Arg.Any<CacheInvalidationResult>(),
             Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task Bulk_output_eviction_bounds_calls_and_reports_all_errors_in_tag_order()
+    {
+        var sink = new ConcurrentSink();
+        var sut = new CacheOrchestratorInvalidator(_dataCache, _domainOptionsProvider, sink, _options,
+            _observers, NullLogger<CacheOrchestratorInvalidator>.Instance);
+        string[] tags = Enumerable.Range(1, 100).Select(i => $"item-{i}").ToArray();
+        var token = TestContext.Current.CancellationToken;
+        var pending = sut.InvalidateTagsAsync(tags, token);
+        await sink.Full.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
+        sink.Attempts.Should().Be(8);
+        sink.Release.SetResult();
+
+        var result = await pending;
+        result.OutputSucceeded.Should().BeFalse();
+        result.DataCacheSucceeded.Should().BeTrue();
+        result.Errors.Should().Equal("OutputCache tag 'item-2': failed", "OutputCache tag 'item-90': failed");
+        sink.Attempts.Should().Be(100);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Bulk_output_cancellation_stops_new_work_and_summarizes_outstanding_tags(bool before)
+    {
+        var sink = new ConcurrentSink();
+        var sut = new CacheOrchestratorInvalidator(_dataCache, _domainOptionsProvider, sink, _options,
+            _observers, NullLogger<CacheOrchestratorInvalidator>.Instance);
+        var token = TestContext.Current.CancellationToken;
+        using var source = CancellationTokenSource.CreateLinkedTokenSource(token);
+        if (before)
+            source.Cancel();
+        var pending = sut.InvalidateTagsAsync(Enumerable.Range(1, 1000).Select(i => $"item-{i}").ToArray(), source.Token);
+        if (!before)
+        {
+            await sink.Full.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
+            source.Cancel();
+        }
+
+        var result = await pending;
+        int started = before ? 0 : 8;
+        sink.Attempts.Should().Be(started);
+        result.OutputSucceeded.Should().BeFalse();
+        result.Errors.Should().Equal($"OutputCache eviction canceled: {started} interrupted, {1000 - started} not started.");
+    }
+
+    [Fact]
+    public async Task Serial_output_cancellation_preserves_earlier_errors_and_skips_remaining_tags()
+    {
+        using var source = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        _httpCache.EvictByTagAsync("one", source.Token).Returns(ValueTask.FromException(new InvalidOperationException("failed")));
+        _httpCache.EvictByTagAsync("two", source.Token).Returns(_ =>
+        {
+            source.Cancel();
+            return ValueTask.CompletedTask;
+        });
+
+        var result = await _sut.InvalidateTagsAsync(["one", "two", "three"], source.Token);
+        result.OutputSucceeded.Should().BeFalse();
+        result.Errors.Should().Equal("OutputCache tag 'one': failed", "OutputCache eviction canceled: 0 interrupted, 1 not started.");
+        await _httpCache.DidNotReceive().EvictByTagAsync("three", Arg.Any<CancellationToken>());
+    }
+
+    private sealed class ConcurrentSink : IConcurrentHttpCacheInvalidationSink
+    {
+        public readonly TaskCompletionSource Full = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public int Attempts;
+
+        public async ValueTask EvictByTagAsync(string tag, CancellationToken cancellationToken = default)
+        {
+            if (Interlocked.Increment(ref Attempts) == 8)
+                Full.SetResult();
+            await Release.Task.WaitAsync(cancellationToken);
+            if (tag is "item-2" or "item-90")
+                throw new InvalidOperationException("failed");
+        }
     }
 
     private async Task AssertDataInvalidated(string instanceName, params string[] tags)

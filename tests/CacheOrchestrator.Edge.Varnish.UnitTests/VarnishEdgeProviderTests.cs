@@ -13,6 +13,16 @@ namespace CacheOrchestrator.Edge.Varnish.UnitTests;
 public class VarnishEdgeProviderTests
 {
     [Fact]
+    public void Full_tag_batches_fit_default_varnish_header_limits()
+    {
+        var limits = CreateProvider(new RecordingHandler()).Capabilities;
+        int valueBytes = limits.MaxInvalidationBatchSize * 87 - 1;
+        (valueBytes + "xkey-purge: \r\n".Length).Should().BeLessThanOrEqualTo(8192);
+        (limits.MaxResponseTagBytes + "xkey: \r\n".Length).Should().BeLessThanOrEqualTo(8192);
+        limits.MaxInvalidationBatchSize.Should().Be(94);
+    }
+
+    [Fact]
     public async Task Registration_WithValidConfiguration_StartsHost()
     {
         HostApplicationBuilder builder = Host.CreateApplicationBuilder();

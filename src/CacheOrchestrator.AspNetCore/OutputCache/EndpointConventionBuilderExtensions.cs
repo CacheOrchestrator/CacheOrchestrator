@@ -119,6 +119,9 @@ public static class EndpointConventionBuilderExtensions
     {
         ArgumentNullException.ThrowIfNull(builder);
         Func<HttpContext, string> compiled = DomainTemplateCompiler.GetOrAdd(template, customProviders);
+        string[] names = DomainTemplateCompiler.GetHeaders(template);
+        if (names.Length > 0)
+            builder.WithMetadata(new DomainTemplateCompiler.HeaderSelection(names));
         return builder.CacheOutputWithDomain(compiled);
     }
 

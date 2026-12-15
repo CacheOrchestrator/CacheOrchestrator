@@ -134,12 +134,40 @@ public class HttpPipelineContractTests
     }
 
     [Fact]
+    public async Task Late_cookie_identity_does_not_publish_a_personalized_response_under_an_anonymous_key()
+    {
+        (HttpClient client, WebApplication app) = await StartAsync(BaseConfig("profile"), endpoints =>
+        {
+            endpoints.Use(async (http, next) =>
+            {
+                if (http.Request.Cookies.ContainsKey("session"))
+                {
+                    http.User = new System.Security.Claims.ClaimsPrincipal(new System.Security.Claims.ClaimsIdentity(
+                        [new System.Security.Claims.Claim(System.Security.Claims.ClaimTypes.Name, "alice")], "cookie"));
+                }
+                await next();
+            });
+            endpoints.MapGet("/profile", (HttpContext http) => Results.Text(http.User.Identity?.Name ?? "guest"))
+                .CacheOutputWithDomain("profile");
+        });
+
+        await using var lifetime = app;
+        var personal = await GetAsync(client, "/profile", new() { ["Cookie"] = "session=test" });
+        personal.Body.Should().Be("alice");
+        personal.Res.Headers.CacheControl!.NoStore.Should().BeTrue();
+        var anonymous = await GetAsync(client, "/profile");
+        anonymous.Body.Should().Be("guest");
+        anonymous.CacheOrchestratorHeader.Should().NotContain("oc=hit");
+    }
+
+    [Fact]
     public async Task DirectEndpoint_ReportsNotApplicableDataCache_AndOneFactoryRun()
     {
         string domain = "direct-" + Guid.NewGuid().ToString("N");
         Dictionary<string, string?> config = BaseConfig(domain, values =>
         {
             values["Cache:Admin:Enabled"] = "true";
+            values["Cache:Admin:AllowUnauthenticated"] = "true";
             values["Cache:Admin:TrackEndpoints"] = "true";
             values["Cache:Admin:TrackLatency"] = "true";
         });
@@ -184,6 +212,7 @@ public class HttpPipelineContractTests
         Dictionary<string, string?> config = BaseConfig(domain, values =>
         {
             values["Cache:Admin:Enabled"] = "true";
+            values["Cache:Admin:AllowUnauthenticated"] = "true";
             values["Cache:Admin:TrackEndpoints"] = "true";
         });
 
@@ -466,7 +495,7 @@ public class HttpPipelineContractTests
             res.Content.Headers.Contains("Last-Modified").Should().BeFalse();
             (res.Headers.ETag?.Tag ?? (res.Headers.TryGetValues("ETag", out IEnumerable<string>? v)
                 ? v.FirstOrDefault()
-                : null)).Should().NotBeNullOrWhiteSpace("default ETagMode.Version still writes ETag");
+                : null)).Should().NotBeNullOrWhiteSpace("Auto uses the version ETag for a domain-only endpoint");
         }
         finally
         {

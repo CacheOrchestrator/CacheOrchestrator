@@ -160,6 +160,83 @@ public sealed class DuplicateCacheIdentityHttpMethodAnalyzerTests
                 .WithLocation(0).WithArguments("GET", "C.M"));
     }
 
+    [Fact]
+    public async Task InheritedAction_ReportsConflictAtDerivedBinding()
+    {
+        await RunAsync("""
+            using CacheOrchestrator.Identity;
+            abstract class Parent
+            {
+                [CacheIdentity(new[] { "GET" }, "url")]
+                public string Item(int id) => "ok";
+            }
+            class Middle : Parent { }
+            [{|#0:ContentHashCacheIdentity(new[] { "get" })|}]
+            sealed class ChildController : Middle
+            {
+                public string Item(string name) => name;
+            }
+            """, DiagnosticResult.CompilerError(DuplicateCacheIdentityHttpMethodAnalyzer.DiagnosticId)
+                .WithLocation(0).WithArguments("GET", "ChildController.Item"));
+    }
+
+    [Fact]
+    public async Task Override_IsReportedOnce()
+    {
+        await RunAsync("""
+            using CacheOrchestrator.Identity;
+            abstract class Parent
+            {
+                [{|#0:CacheIdentity(new[] { "GET" }, "url")|}]
+                public virtual string Item() => "ok";
+            }
+            [CacheIdentity(new[] { "GET" }, "url")]
+            sealed class ChildController : Parent
+            {
+                public override string Item() => "ok";
+            }
+            """, DiagnosticResult.CompilerError(DuplicateCacheIdentityHttpMethodAnalyzer.DiagnosticId)
+                .WithLocation(0).WithArguments("GET", "ChildController.Item"));
+    }
+
+    [Fact]
+    public async Task InheritedActions_IgnoreHiddenNonActionsAndDistinctMethods()
+    {
+        await RunAsync("""
+            using CacheOrchestrator.Identity;
+            namespace Microsoft.AspNetCore.Mvc { public sealed class NonActionAttribute : System.Attribute { } }
+            abstract class Parent
+            {
+                [CacheIdentity(new[] { "GET" }, "url")]
+                public string Item() => "ok";
+                [Microsoft.AspNetCore.Mvc.NonAction, CacheIdentity(new[] { "GET" }, "url")]
+                public void Helper() { }
+                [ContentHashCacheIdentity(new[] { "POST" })]
+                public void Save() { }
+            }
+            [CacheIdentity(new[] { "GET" }, "url")]
+            sealed class ChildController : Parent
+            {
+                public new string Item() => "new";
+            }
+            """);
+    }
+
+    [Fact]
+    public async Task NullAndEmptyMethodArrays_DoNotCrashAnalyzer()
+    {
+        await RunAsync("""
+            using CacheOrchestrator.Identity;
+            [CacheIdentity(null, "url")]
+            class C
+            {
+                [ContentHashCacheIdentity(null)]
+                [CacheIdentity(new string[] { }, "url")]
+                public void Item() { }
+            }
+            """);
+    }
+
     private static async Task RunAsync(string source, params DiagnosticResult[] expected)
     {
         var test = new CSharpAnalyzerTest<DuplicateCacheIdentityHttpMethodAnalyzer, DefaultVerifier>

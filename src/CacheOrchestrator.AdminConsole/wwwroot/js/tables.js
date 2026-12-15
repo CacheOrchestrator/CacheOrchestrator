@@ -94,7 +94,9 @@ export function domainRowHtml(d) {
     ? fmtRequestRate(d.peakRequestRate)
     : "—";
   return `<tr class="clickable entity-row" data-entity="domain" data-name="${esc(d.name)}">
-    <td class="col-name"><code>${esc(d.name)}</code>${d.versionIsRuntimeOverride ? ' <span class="badge">rt</span>' : ""}</td>
+    <td class="col-name"><code>${esc(d.name)}</code>${d.versionIsRuntimeOverride ? ' <span class="badge">rt</span>' : ""}
+      ${d.versionDrift ? `<div class="status-Down">Version mismatch · ${esc(d.versionDrift)}</div>`
+        : d.version ? `<div class="small muted">${esc(d.version)}</div>` : ""}</td>
     <td class="col-num">${num(d.requests)}</td>
     <td class="col-num col-rate">${rate}</td>
     <td class="col-num">${num(d.invalidations)}</td>
@@ -152,8 +154,10 @@ export function instanceRowHtml(i) {
   const up = formatUptime(i.uptimeSeconds);
   const st = instanceStatus(i.status);
   const reqCell = i.requests == null
-    ? noDataHtml("Connect metrics to see request counts")
-    : num(i.requests);
+    ? noDataHtml(i.metricsAmbiguous ? "Ambiguous metrics label" : "Connect metrics to see request counts")
+    : i.metricsAmbiguous
+      ? `<span title="Additional traffic has an ambiguous metrics label">${num(i.requests)} (partial)</span>`
+      : num(i.requests);
   // URL / error keep ellipsis overflow tips (full value), not metric definitions.
   return `<tr class="clickable entity-row" data-entity="instance" data-id="${esc(i.id)}" data-started="${esc(started)}">
     <td class="col-name"><code>${esc(i.id)}</code></td>

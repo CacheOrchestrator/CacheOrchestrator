@@ -40,13 +40,14 @@ with tempfile.TemporaryDirectory(prefix="co-oidc-") as directory:
     for file in ("compose.test.yml", "browser.py"):
         shutil.copy(HERE / file, work / file)
     (work / "realm.json").write_text(json.dumps(realm))
+    api_key = secrets.token_hex(32)
     (work / "admin-appsettings.json").write_text(json.dumps({"AdminConsole": {
-        "ApiKey": "dev-admin-key", "Instances": [{"Id": "minimal", "Url": "http://origin:8080"}]}}))
+        "ApiKey": api_key, "Instances": [{"Id": "minimal", "Url": "http://origin:8080"}]}}))
     keys = work / "secrets"
     keys.mkdir()
     (keys / "oidc.conf").write_text(f'OIDCClientSecret "{client_secret}"\nOIDCCryptoPassphrase "{secrets.token_hex(32)}"\n')
     project = "co-oidc-" + uuid.uuid4().hex[:8]
-    env = dict(os.environ, CONSOLE_HOST="gateway:8443", OIDC_METADATA_URL="https://issuer:8443/realms/smoke/.well-known/openid-configuration",
+    env = dict(os.environ, SMOKE_API_KEY=api_key, CONSOLE_HOST="gateway:8443", OIDC_METADATA_URL="https://issuer:8443/realms/smoke/.well-known/openid-configuration",
                OIDC_CLIENT_ID="console", OPERATOR_GROUP="operators", MINIMAL_OUTPUT=OUTPUT.as_posix(),
                ADMIN_IMAGE="cacheorchestrator-admin-console:verify")
     compose = ["docker", "compose", "-p", project, "-f", "compose.yml", "-f", "compose.test.yml"]
@@ -67,7 +68,7 @@ with tempfile.TemporaryDirectory(prefix="co-oidc-") as directory:
         logs = run(*compose, "logs", "gateway", capture_output=True, text=True).stdout
         assert "method=POST target=/api/domains/hello/version result=200" in logs
         assert "user=- method=POST target=/api/domains/hello/version result=200" not in logs
-        assert client_secret not in logs
+        assert client_secret not in logs and api_key not in logs
     except subprocess.CalledProcessError:
         # Log only error identifiers. OIDC diagnostics may include tokens or callback parameters.
         import re

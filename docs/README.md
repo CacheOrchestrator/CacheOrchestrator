@@ -26,7 +26,8 @@ Start with the [root README](../README.md) for the product overview and quick st
 
 ## How-to
 
-- [Upgrade to 3.0](guide/upgrading-to-3.md) — application and implementer changes, cache isolation, rollout and rollback
+- [Upgrade from 3.0 to 3.1](guide/upgrading-to-3.md#moving-from-30-to-31) — cold reads, rollout precautions and opt-in features
+- [Upgrade to 3.x](guide/upgrading-to-3.md) — application and implementer changes, cache isolation, rollout and rollback
 
 - [Package composition](how-to/composition.md) — web and library scenarios for FusionCache, HybridCache, Redis, EF and edge caching
 

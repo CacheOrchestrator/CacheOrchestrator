@@ -33,6 +33,7 @@ For “which package do I need?”, start with [packages](../guide/packages.md),
 {
   "Cache": {
     "Namespace": "app-cache",
+    "EmitDiagnosticsHeaders": false,
     "InstanceId": "",
     "Distributed": { },
     "OutputCache": { "Provider": "InMemory" },
@@ -62,7 +63,7 @@ For “which package do I need?”, start with [packages](../guide/packages.md),
 |----------|-------|------|---------|-------------|
 | `Namespace` | `CacheOrchestrator.Core` + consuming adapters | string | `app-cache` | Global key prefix; isolates multi-app shared stores **and** cluster command isolation |
 | `InstanceId` | `CacheOrchestrator.Core` | string | machine name | Stable process id (management, cluster anti-echo, diagnostics) |
-| `EmitDiagnosticsHeaders` | `CacheOrchestrator.AspNetCore` | bool | `true` | When `true`, emit client-visible diagnostic headers (`X-CacheOrchestrator`). Set `false` in production if you do not want hit/miss/domain details exposed to clients. Does **not** affect metrics, tracing, or logs. |
+| `EmitDiagnosticsHeaders` | `CacheOrchestrator.AspNetCore` | bool | `false` | Enable the client-visible [`X-CacheOrchestrator` header](observability.md#controlling-emission) on domain responses. Metrics, tracing and logs are independent. |
 | `Metrics` | `CacheOrchestrator.AspNetCore` | object | see below | HTTP meter label options (OpenTelemetry / Prometheus) |
 | `Distributed` | `CacheOrchestrator.Core` / Data Cache provider | object | soft 1s / hard 2s / circuit 5s | L2 resilience for **non-InMemory** Data Cache providers (Fusion Redis, …) |
 | `OutputCache` | `CacheOrchestrator.AspNetCore` | object | Provider `InMemory` | Output Cache provider + optional namespace |
@@ -124,7 +125,9 @@ services.AddCacheOrchestratorEdge(configuration, edge =>
 | `EdgeInstances:{name}:Varnish:PurgeUrl` | absolute URL | — | Protected Varnish xkey invalidation endpoint |
 | `EdgeInstances:{name}:Varnish:ApiKey` | string? | null | Optional secret sent to the invalidation endpoint |
 | `EdgeInstances:{name}:Varnish:ApiKeyHeaderName` | string | `X-CacheOrchestrator-Key` | Header carrying the optional API key |
-| `EdgeQueue:Capacity` | int | `1024` | Pending in-memory jobs before producers apply backpressure |
+| `EdgeQueue:Capacity` | int | `1024` | Channel capacity at startup. The worker buffers up to this many additional pending jobs. Restart to resize both. |
+| `EdgeQueue:MaxParallelism` | int | `1` | Concurrent targets (1–64). Providers must support concurrent calls across targets above 1. |
+| `EdgeQueue:EnqueueTimeoutSeconds` | int | `2` | Maximum wait per enqueue attempt (0–86400). Zero waits until cancellation or shutdown. Startup and configuration changes retry each timed-out target once. |
 | `EdgeQueue:MaxAttempts` | int | `3` | Total attempts for a transient provider failure |
 | `EdgeQueue:FlushIntervalSeconds` | int | `1` | Coalescing window |
 | `EdgeQueue:RetryBaseDelaySeconds` | int | `1` | Exponential retry base when no `Retry-After` is supplied |
@@ -202,9 +205,10 @@ The Admin settings PATCH accepts `applyImmediately: true` for the optional actio
 
 | Domain setting(s) | Default behavior after change | With Admin `applyImmediately: true` |
 |-------------------|-------------------------------|------------------------------------|
+| `RequireAllAuthClaims` | New OC/DC generation and Edge domain purge on configuration reload | Configuration only |
 | `Version` | New OC/DC generation; enabled Edge domain purged | Same; the flag is not needed |
 | `AuthBypassMode`, `VaryOutputCacheByUser`, `TreatAuthorizationAsAuthSignal`, `AuthVaryIncludeAuthorizationHash`, `VaryByAuthClaims` | New OC/DC key-policy generation; stricter bypass also takes effect on new requests | Same; Edge is additionally purged where the change is an Edge safety rule |
-| `VaryByAccept`, `AcceptNormalizationList`, `VaryByAcceptLanguage`, `AcceptLanguageNormalizationList`, `VaryByHeaders`, `VaryByQueryKeys`, `IgnoreQueryKeys`, `VaryByCookies` | New OC/DC key-policy generation. Edge is automatically purged for changed native header-vary dimensions (`VaryByAccept`, `VaryByAcceptLanguage`, `VaryByHeaders`) | Same |
+| `VaryByAccept`, `AcceptNormalizationList`, `VaryByAcceptLanguage`, `AcceptLanguageNormalizationList`, `VaryByHeaders`, `VaryByQueryKeys`, `IgnoreQueryKeys`, `VaryByCookies` | New OC/DC key-policy generation. Edge is automatically purged for changed header or cookie dimensions (`VaryByAccept`, `VaryByAcceptLanguage`, `VaryByHeaders`, `VaryByCookies`) | Same |
 | `EmitResponseVary` | `false → true` automatically purges enabled Edge; other changes affect new responses | Same |
 | `DataCache.RespectAuthBypass`, `DataCache.VaryOnPublicAddress`, `DataCache.VaryOnEncoding` | Relevant DC bypass/key-policy changes apply immediately; old key generation expires naturally | Same |
 | `OutputCache.VaryByHost`, `OutputCache.EncodingNormalizationList` | New OC key-policy generation; old generation expires naturally | Same |
@@ -218,7 +222,7 @@ The Admin settings PATCH accepts `applyImmediately: true` for the optional actio
 | `ClientCache.Cacheability` | `Public → Private/NoStore` automatically purges enabled Edge; other changes affect new responses | Same |
 | `ClientCache.ForcePrivateWhenAuthenticated` | `false → true` automatically purges enabled Edge; other changes affect new responses | Same |
 | `ClientCache.TtlMinSeconds` | Existing Edge objects retain their assigned TTL | A decrease purges enabled Edge; an increase does not |
-| `ClientCache.TtlSeconds` | New responses use the new CCS calculation; existing Edge objects retain their assigned TTL | `0 → positive` purges enabled Edge because it enables CCS and may shorten Edge freshness; other changes do not |
+| `ClientCache.TtlSeconds` | New responses use the new CCS calculation; existing Edge objects retain their assigned TTL | Purges enabled Edge when going from zero to a positive TTL or when a positive TTL lowers the implicit schedule floor |
 | `ClientCache.ScheduledUpdateUtc` | Recalculates CCS for new responses; does **not** purge by default | Moving the schedule earlier (or setting the first schedule) purges enabled Edge; moving it later does not |
 | `ClientCache.MustRevalidateNearUpdate` | Affects new client responses; existing responses expire naturally | No additional invalidation |
 | `Edge.Enabled` | Reload purges the old placement when disabled and the new placement when enabled | Not runtime-patchable |
@@ -241,11 +245,12 @@ If an operator needs stronger semantics than the automatic or optional rules pro
 
 | Property | Default* | Description |
 |----------|----------|-------------|
-| `AuthBypassMode` | `AuthenticatedOrAuthorization` | `Never` / `AuthenticatedIdentityOnly` / `AuthorizationHeaderOnly` / `AuthenticatedOrAuthorization` |
+| `AuthBypassMode` | `AuthenticatedOrAuthorization` | `Never` / `AuthenticatedIdentityOnly` / `AuthorizationHeaderOnly` / `AuthenticatedOrAuthorization`. See [authentication warnings at startup](vary.md#authentication-warnings-at-startup). |
 | `VaryOutputCacheByUser` | true | When authentication is not bypassed, vary Output Cache (and Data Cache when intentional) by user, claims, or API-key hash |
 | `TreatAuthorizationAsAuthSignal` | true | `Authorization` counts as auth signal for OR-mode |
 | `AuthVaryIncludeAuthorizationHash` | true | Hash `Authorization` into auth-user when no identity |
 | `VaryByAuthClaims` | null | Claim types for auth-user material |
+| `RequireAllAuthClaims` | false | Require an authenticated primary identity with one nonblank value per selected claim. Enforces server bypass on incomplete identities, client no-store and no generated ETag. See [auth variation](vary.md). |
 | `DataCacheRespectAuthBypass` | **true** | Data Cache skips when the Output Cache authentication bypass would fire. Set `false` only for caller-independent shared data. |
 | `VaryByAccept` / `VaryByAcceptLanguage` | true / false | Content negotiation / locale vary |
 | `AcceptNormalizationList` / `AcceptLanguageNormalizationList` | null (raw header) | Canonical single-token spellings; composite negotiation, quality, wildcards, and parameters remain intact — [vary.md](vary.md) |
@@ -289,7 +294,7 @@ Same JSON object as portable `DataCache`; bound by `CacheOrchestrator.AspNetCore
 | `VaryByHost` | **true** | Output Cache `VaryByHost` (host + port) |
 | `CacheableStatusCodes` | `[200]` | Status codes allowed to store |
 | `EncodingNormalizationList` | `br`, `gzip` | Prefer these Accept-Encoding values |
-| `ETagMode` | `Version` | `Version`, `None`, or `Resource`. How Output Cache policy sets the HTTP `ETag` header. See [domain-profiles.md](../guide/domain-profiles.md). |
+| `ETagMode` | `Auto` | `Auto` selects `Version` for domain-only endpoints and `None` for entity details and collections. Explicit modes are `Version`, `None` and `Resource`. See [domain-profiles.md](../guide/domain-profiles.md). |
 
 ### `ClientCache` — [Client Cache Schedule](../guide/client-cache-schedule.md)
 
@@ -297,10 +302,10 @@ Same JSON object as portable `DataCache`; bound by `CacheOrchestrator.AspNetCore
 |----------|----------|-------------|
 | `Cacheability` | `Public` | `Public`, `Private`, `NoStore` |
 | `TtlSeconds` | `3600` | Target max-age far from schedule; `0` emits `max-age=0` and disables the schedule ramp |
-| `TtlMinSeconds` | `60` | Floor max-age near/at update and during hold; also the enabled Edge fresh-TTL floor, clamped to the Edge maximum; `0` is valid and the value is ignored when `TtlSeconds` is `0` |
+| `TtlMinSeconds` | `min(60, TtlSeconds)` | Floor for client `max-age` near cutover and during Hold. Edge caps this floor at its own maximum. Zero is valid. |
 | `ScheduledUpdateUtc` | null | Planned cutover; linear ramp of client and enabled Edge fresh TTLs toward min; changes normally apply to subsequent responses; moving the schedule earlier with `ApplyImmediately` also purges Edge |
 | `MustRevalidateNearUpdate` | false | Append `must-revalidate` at min floor |
-| `ForcePrivateWhenAuthenticated` | true | Force client Private for signed-in Identity + Public |
+| `ForcePrivateWhenAuthenticated` | true | Force a public response private for a signed-in identity or an `Authorization` header when `TreatAuthorizationAsAuthSignal` is enabled. |
 
 See **[Client Cache Schedule](../guide/client-cache-schedule.md)** for phases, formula, and operational playbook.
 
@@ -312,7 +317,7 @@ Bound from `Cache:DomainDefaults:FusionCache` / `Cache:Domains:{name}:FusionCach
 |----------|----------|-------------|
 | `HardTtlSeconds` | `43200` | Caps base `DataCache.TtlSeconds`; 0 disables this cap. It does not cap jitter or fail-safe retention |
 | `FailSafeSeconds` | `86400` | Total fail-safe retention horizon from materialization, not an additional stale duration; 0 disables fail-safe. When enabled, must be at least the capped base Data Cache duration |
-| `EagerRefreshRatio` | 0.9 | Eager refresh threshold. **`0` = disabled**; values in `(0, 1)` allowed; `>= 1` fails validation |
+| `EagerRefreshRatio` | 0 | Eager refresh threshold. **`0` = disabled**; values in `(0, 1)` allowed; `>= 1` fails validation |
 | `JitterSeconds` | `60` | Max jitter on duration (seconds) |
 | `FactorySoftTimeoutSeconds` | `1` | Factory soft timeout (seconds) |
 | `FactoryHardTimeoutSeconds` | `5` | Factory hard timeout (seconds) |
@@ -333,7 +338,8 @@ Details: [admin.md](admin.md). Map with `MapCacheOrchestratorAdmin()`.
 | Property | Default | Description |
 |----------|---------|-------------|
 | `Enabled` | `false` | When false, Null stats collector and no admin routes |
-| `ApiKey` | empty | `X-CacheOrchestrator-Admin-Key`; empty + Enabled = open (dev only) |
+| `ApiKey` | empty | `X-CacheOrchestrator-Admin-Key`. Required when enabled unless explicitly opened. [Admin reload rules](admin.md) prevent key removal from opening protected routes. |
+| `AllowUnauthenticated` | `false` | Explicitly allow keyless Admin on an isolated development host. Independent of the HttpBus flag. |
 | `RoutePrefix` | `/cache-admin/local` | Base path for Admin API (and cluster receive path prefix) |
 | `TrackEndpoints` | `true` | Per-route counters when Enabled |
 | `TrackLatency` | `false` | Sum/count factory latency on Admin `/stats` (extra cost) |
@@ -387,7 +393,8 @@ Package-owned validators run on start (`ValidateOnStart`). Core validates portab
 - Redis provider requires a connection string (`Cache:Redis:Configuration` or the scoped `OutputCache:Redis` / `DataCacheInstances:{name}:Redis` override)
 - Negative TTLs and Fusion durations fail; `FusionCache.EagerRefreshRatio` must be in `[0, 1)` when present
 - Effective Fusion factory timeouts must be positive with soft &lt; hard; fail-safe must be disabled (`0`) or cover the effective Data Cache duration
-- Effective `ClientCache.TtlMinSeconds` must not exceed a positive `TtlSeconds`, including inherited default/domain combinations; it is ignored when `TtlSeconds` is `0`
+- When no runtime override, domain setting or `DomainDefaults` value supplies `ClientCache.TtlMinSeconds`, the minimum follows the effective `TtlSeconds` up to 60 seconds. A TTL-only Admin PATCH recalculates this default.
+- An explicit `ClientCache.TtlMinSeconds` must not exceed a positive `TtlSeconds`, including inherited values. A zero TTL disables the schedule and ignores the minimum.
 - An enabled HttpBus requires an API key unless unauthenticated mode is explicitly allowed; command freshness and clock-skew windows must be valid
 - edge-enabled domains must reference a registered tag-native instance; Cloudflare requires a zone ID/token and Varnish requires an absolute protected purge URL
 - Allowlists have max lengths (headers, cookies, query, claims, Accept lists)

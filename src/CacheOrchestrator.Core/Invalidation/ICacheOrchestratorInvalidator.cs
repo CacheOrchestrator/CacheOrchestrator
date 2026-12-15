@@ -7,12 +7,16 @@ namespace CacheOrchestrator.Invalidation;
 /// All methods are <strong>best-effort</strong>: they do not throw when the data cache or Output Cache
 /// fails; inspect <see cref="CacheInvalidationResult"/> instead. Register
 /// <see cref="ICacheInvalidationObserver"/> for audit/webhook hooks.
+/// <para>Eviction does not cancel reads in progress. An earlier read can cache an older value
+/// after successful eviction. To isolate new reads, change the domain <c>Version</c> across
+/// hosts or bind an authoritative entity revision to the HTTP endpoint.</para>
 /// </remarks>
 public interface ICacheOrchestratorInvalidator
 {
     /// <summary>
     /// Invalidates all cache entries (Output Cache and data cache) tagged for the domain
     /// (<c>domain:{name}</c>).
+    /// Reads in progress can repopulate the same domain version after eviction.
     /// </summary>
     /// <param name="domain">The domain name (will be normalized).</param>
     /// <param name="cancellationToken">Cancellation token.</param>
@@ -23,6 +27,7 @@ public interface ICacheOrchestratorInvalidator
 
     /// <summary>
     /// Invalidates multiple domains sequentially (each domain on its owning data-cache instance).
+    /// Reads in progress can repopulate the same domain versions after eviction.
     /// Observers receive one <see cref="CacheInvalidationKind.Domains"/> before/after pair for the
     /// public batch operation. Individual domain outcomes are available in
     /// <see cref="CacheInvalidationResult.Parts"/>.
@@ -37,6 +42,7 @@ public interface ICacheOrchestratorInvalidator
     /// <summary>
     /// Invalidates a single entity (tag <c>entity:{domain}:{entityKind}:{resourceId}</c>)
     /// on the data-cache instance that owns the domain and on Output Cache.
+    /// A read in progress can cache an older value after eviction.
     /// </summary>
     /// <remarks>
     /// Entries must have been stored with that entity tag (via <c>GetOrSetEntityAsync</c>
@@ -56,6 +62,7 @@ public interface ICacheOrchestratorInvalidator
 
     /// <summary>
     /// Invalidates many entities of the same kind in one call (one Bus publish).
+    /// Reads in progress can cache older values after eviction.
     /// </summary>
     /// <param name="domain">Cache domain name.</param>
     /// <param name="entityKind">Resource type within the domain.</param>
@@ -70,6 +77,7 @@ public interface ICacheOrchestratorInvalidator
 
     /// <summary>
     /// Invalidates every entry tagged for an entity kind (<c>entitykind:{domain}:{entityKind}</c>).
+    /// Reads in progress can cache older values after eviction.
     /// </summary>
     /// <remarks>
     /// Does not purge other kinds in the same domain. List/index entries are evicted only if they
@@ -86,6 +94,7 @@ public interface ICacheOrchestratorInvalidator
 
     /// <summary>
     /// Evicts the given tags from every registered data-cache instance and from Output Cache.
+    /// Reads in progress can cache older values after eviction.
     /// </summary>
     /// <remarks>
     /// Prefer <see cref="InvalidateDomainAsync"/> / <see cref="InvalidateEntityAsync"/> when possible.

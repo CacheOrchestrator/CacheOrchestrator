@@ -214,28 +214,19 @@ public sealed class PrometheusMetricsQueryClient : IMetricsQueryClient
     private static IReadOnlyList<PrometheusMatrixSeries> ParseMatrix(string json)
     {
         using var doc = JsonDocument.Parse(json);
-        JsonElement root = doc.RootElement;
-        EnsurePrometheusSuccess(root);
-
-        if (!root.TryGetProperty("data", out JsonElement data)
-            || !data.TryGetProperty("result", out JsonElement result)
-            || result.ValueKind != JsonValueKind.Array)
-        {
-            return [];
-        }
+        JsonElement result = ReadResult(doc.RootElement, "matrix");
 
         List<PrometheusMatrixSeries> list = [];
         foreach (JsonElement series in result.EnumerateArray())
         {
             Dictionary<string, string> metric = ReadMetric(series);
             List<MetricsPointDto> points = [];
-            if (series.TryGetProperty("values", out JsonElement values) && values.ValueKind == JsonValueKind.Array)
+            if (!series.TryGetProperty("values", out JsonElement values) || values.ValueKind != JsonValueKind.Array)
+                throw new InvalidOperationException("Prometheus matrix is missing values.");
+            foreach (JsonElement pair in values.EnumerateArray())
             {
-                foreach (JsonElement pair in values.EnumerateArray())
-                {
-                    if (TryReadSamplePair(pair, out long ts, out double val))
-                        points.Add(new MetricsPointDto { T = ts, V = val });
-                }
+                if (TryReadSamplePair(pair, out long ts, out double val))
+                    points.Add(new MetricsPointDto { T = ts, V = val });
             }
 
             list.Add(new PrometheusMatrixSeries { Metric = metric, Points = points });
@@ -247,15 +238,7 @@ public sealed class PrometheusMetricsQueryClient : IMetricsQueryClient
     private static IReadOnlyList<PrometheusInstantSample> ParseVector(string json)
     {
         using var doc = JsonDocument.Parse(json);
-        JsonElement root = doc.RootElement;
-        EnsurePrometheusSuccess(root);
-
-        if (!root.TryGetProperty("data", out JsonElement data)
-            || !data.TryGetProperty("result", out JsonElement result)
-            || result.ValueKind != JsonValueKind.Array)
-        {
-            return [];
-        }
+        JsonElement result = ReadResult(doc.RootElement, "vector");
 
         List<PrometheusInstantSample> list = [];
         foreach (JsonElement sample in result.EnumerateArray())
@@ -263,7 +246,9 @@ public sealed class PrometheusMetricsQueryClient : IMetricsQueryClient
             Dictionary<string, string> metric = ReadMetric(sample);
             double? value = null;
             long? ts = null;
-            if (sample.TryGetProperty("value", out JsonElement pair) && TryReadSamplePair(pair, out long t, out double v))
+            if (!sample.TryGetProperty("value", out JsonElement pair))
+                throw new InvalidOperationException("Prometheus vector is missing a value.");
+            if (TryReadSamplePair(pair, out long t, out double v))
             {
                 ts = t;
                 value = v;
@@ -275,66 +260,61 @@ public sealed class PrometheusMetricsQueryClient : IMetricsQueryClient
         return list;
     }
 
-    private static void EnsurePrometheusSuccess(JsonElement root)
+    private static JsonElement ReadResult(JsonElement root, string expected)
     {
-        if (root.TryGetProperty("status", out JsonElement status)
-            && status.ValueKind == JsonValueKind.String
-            && !string.Equals(status.GetString(), "success", StringComparison.OrdinalIgnoreCase))
+        if (!root.TryGetProperty("status", out JsonElement status) || status.GetString() != "success")
         {
-            string err = root.TryGetProperty("error", out JsonElement e) ? e.GetString() ?? "error" : "error";
-            throw new InvalidOperationException("Prometheus API error: " + err);
+            string? error = root.TryGetProperty("error", out JsonElement e) ? e.GetString() : null;
+            throw new InvalidOperationException("Prometheus API error: " + (error ?? "missing success status"));
         }
+        // Some compatible stores report incomplete results with HTTP 200.
+        // A partial response cannot establish that an HTTP counter is absent.
+        if (root.TryGetProperty("isPartial", out JsonElement partial) && partial.ValueKind != JsonValueKind.False)
+            throw new InvalidOperationException("Prometheus returned incomplete metrics.");
+        if (root.TryGetProperty("warnings", out JsonElement warnings))
+        {
+            foreach (JsonElement warning in warnings.EnumerateArray())
+            {
+                string? text = warning.GetString();
+                if (text?.Contains("partial response", StringComparison.OrdinalIgnoreCase) == true)
+                    throw new InvalidOperationException("Prometheus returned incomplete metrics. " + Truncate(text, 300));
+            }
+        }
+        if (!root.TryGetProperty("data", out JsonElement data)
+            || !data.TryGetProperty("resultType", out JsonElement type) || type.GetString() != expected
+            || !data.TryGetProperty("result", out JsonElement result) || result.ValueKind != JsonValueKind.Array)
+        {
+            throw new InvalidOperationException($"Expected a Prometheus {expected} result.");
+        }
+        return result;
     }
 
     private static Dictionary<string, string> ReadMetric(JsonElement series)
     {
         Dictionary<string, string> metric = new(StringComparer.Ordinal);
         if (!series.TryGetProperty("metric", out JsonElement m) || m.ValueKind != JsonValueKind.Object)
-            return metric;
+            throw new InvalidOperationException("Prometheus series is missing its labels.");
         foreach (JsonProperty p in m.EnumerateObject())
-            metric[p.Name] = p.Value.GetString() ?? "";
+            metric[p.Name] = p.Value.GetString() ?? throw new InvalidOperationException("Null Prometheus label.");
         return metric;
     }
 
     private static bool TryReadSamplePair(JsonElement pair, out long unixSeconds, out double value)
     {
-        unixSeconds = 0;
-        value = 0;
-        if (pair.ValueKind != JsonValueKind.Array)
-            return false;
-        int i = 0;
-        JsonElement? tsEl = null;
-        JsonElement? valEl = null;
-        foreach (JsonElement el in pair.EnumerateArray())
+        if (pair.ValueKind != JsonValueKind.Array || pair.GetArrayLength() != 2
+            || !double.TryParse(pair[0].ToString(), NumberStyles.Float, CultureInfo.InvariantCulture, out double ts)
+            || !double.IsFinite(ts) || ts < -62135596800d || ts >= 253402300800d)
         {
-            if (i == 0)
-                tsEl = el;
-            else if (i == 1)
-                valEl = el;
-            i++;
+            throw new InvalidOperationException("Invalid Prometheus sample or timestamp.");
         }
 
-        if (tsEl is null || valEl is null)
+        unixSeconds = (long)ts;
+        string raw = pair[1].ToString();
+        value = 0;
+        if (raw is "NaN" or "+Inf" or "-Inf")
             return false;
-
-        unixSeconds = tsEl.Value.ValueKind switch
-        {
-            JsonValueKind.Number => (long)tsEl.Value.GetDouble(),
-            JsonValueKind.String when double.TryParse(
-                tsEl.Value.GetString(), NumberStyles.Float, CultureInfo.InvariantCulture, out double ts) =>
-                (long)ts,
-            _ => 0,
-        };
-
-        string? raw = valEl.Value.ValueKind == JsonValueKind.String
-            ? valEl.Value.GetString()
-            : valEl.Value.GetRawText();
-        if (string.IsNullOrEmpty(raw) || raw is "NaN" or "+Inf" or "-Inf")
-            return false;
-        if (!double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out value))
-            return false;
-        if (double.IsNaN(value) || double.IsInfinity(value))
-            return false;
+        if (!double.TryParse(raw, NumberStyles.Float, CultureInfo.InvariantCulture, out value) || !double.IsFinite(value))
+            throw new InvalidOperationException("Invalid Prometheus sample value.");
         return true;
     }
 

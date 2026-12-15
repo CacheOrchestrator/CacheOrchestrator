@@ -41,6 +41,22 @@ public class ClusterReceiveApiTests
         response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Apply_rejects_oversized_commands(bool chunked)
+    {
+        using IHost host = await CreateHostAsync(busEnabled: true, adminEnabled: false, apiKey: "k");
+        using var request = new HttpRequestMessage(HttpMethod.Post, "/cache-admin/local/cluster/apply")
+        {
+            Content = new StringContent(new string(' ', 1024 * 1024 + 1))
+        };
+        request.Headers.Add(ClusterEndpointAuth.HeaderName, "k");
+        request.Headers.TransferEncodingChunked = chunked;
+        using var response = await host.GetTestClient().SendAsync(request, Ct);
+        response.StatusCode.Should().Be(HttpStatusCode.RequestEntityTooLarge);
+    }
+
     [Fact]
     public async Task Apply_WhenJsonInvalid_ReturnsBadRequest()
     {
@@ -226,6 +242,8 @@ public class ClusterReceiveApiTests
                 web.UseTestServer();
                 web.ConfigureServices(services =>
                 {
+                    services.ConfigureHttpJsonOptions(options => options.SerializerOptions.DefaultIgnoreCondition =
+                        System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault);
                     services.AddSingleton(config);
                     services.AddLogging();
                     services.AddRouting();

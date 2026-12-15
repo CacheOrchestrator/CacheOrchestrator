@@ -18,6 +18,10 @@ public enum InstanceHealthStatus
 /// <summary>Instance row for Admin Console App listings.</summary>
 public sealed class InstanceStatusDto
 {
+    [System.Text.Json.Serialization.JsonInclude]
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingDefault)]
+    internal bool MetricsAmbiguous { get; init; }
+
     /// <summary>Configured instance id.</summary>
     public required string Id { get; init; }
 
@@ -29,6 +33,9 @@ public sealed class InstanceStatusDto
 
     /// <summary>Instance id reported by the Local API, if reachable.</summary>
     public string? ReportedInstanceId { get; init; }
+
+    /// <summary>HTTP diagnostics setting reported by the origin, when available.</summary>
+    public bool? EmitDiagnosticsHeaders { get; init; }
 
     /// <summary>Error message when status is not Healthy.</summary>
     public string? Error { get; init; }

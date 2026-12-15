@@ -10,5 +10,8 @@ public enum ETagMode
     None = 1,
 
     /// <summary>Build the ETag from the domain version and resource identity.</summary>
-    Resource = 2
+    Resource = 2,
+
+    /// <summary>Use Version for domain-only endpoints and None for entity details and collections.</summary>
+    Auto = 3
 }

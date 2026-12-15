@@ -31,6 +31,13 @@ internal static class CacheIdentityApplicator
                 return CacheIdentityMaterial.Empty;
 
             case CacheIdentityKind.ContentHash:
+                // Without early buffering or a known length, a late read cannot prove completeness.
+                if (surface == CacheVarySurface.DataCache && !http.Request.Body.CanSeek
+                    && http.Request.ContentLength is null)
+                {
+                    return null;
+                }
+
                 return await CacheIdentityBodyHasher
                     .HashAsync(http.Request, binding.MaxBodyBytes, logger, cancellationToken)
                     .ConfigureAwait(false);

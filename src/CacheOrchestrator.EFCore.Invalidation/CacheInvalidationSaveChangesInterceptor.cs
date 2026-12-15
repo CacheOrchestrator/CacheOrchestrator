@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.ChangeTracking;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Microsoft.EntityFrameworkCore.Metadata;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using System.Runtime.CompilerServices;
@@ -117,13 +118,40 @@ internal sealed class CacheInvalidationSaveChangesInterceptor : SaveChangesInter
             return;
 
         List<PendingChange>? pending = null;
-        foreach (EntityEntry entry in context.ChangeTracker.Entries())
+        IEnumerable<EntityEntry> entries = context.ChangeTracker.Entries();
+        Dictionary<IKey, Dictionary<object?[], EntityEntry>>? owners = null;
+        HashSet<object>? captured = null;
+        foreach (EntityEntry changed in entries)
         {
-            if (entry.State is not (EntityState.Added or EntityState.Modified or EntityState.Deleted))
+            if (changed.State is not (EntityState.Added or EntityState.Modified or EntityState.Deleted))
                 continue;
 
-            if (entry.Metadata.IsOwned() || entry.Metadata.FindPrimaryKey() is null)
+            // Owned values belong to the aggregate. Its state can remain Unchanged.
+            // Resolve through tracked keys only, including shadow FKs and nested ownership.
+            EntityEntry? entry = changed;
+            while (entry?.Metadata.FindOwnership() is { } ownership)
+            {
+                owners ??= [];
+                IKey key = ownership.PrincipalKey;
+                if (!owners.TryGetValue(key, out Dictionary<object?[], EntityEntry>? index))
+                {
+                    index = new(new OwnerKeyComparer(key));
+                    foreach (EntityEntry candidate in entries)
+                    {
+                        if (ownership.PrincipalEntityType.IsAssignableFrom(candidate.Metadata))
+                            index[Values(candidate, key.Properties)] = candidate;
+                    }
+                    owners.Add(key, index);
+                }
+                index.TryGetValue(Values(entry, ownership.Properties), out entry);
+            }
+            if (entry is null || entry.Metadata.FindPrimaryKey() is null)
                 continue;
+            if (entry != changed && (entry.State != EntityState.Unchanged
+                || !(captured ??= new(ReferenceEqualityComparer.Instance)).Add(entry.Entity)))
+            {
+                continue;
+            }
 
             if (!_resolver.TryResolve(entry.Metadata, out EntityCacheMapping mapping))
                 continue;
@@ -138,6 +166,34 @@ internal sealed class CacheInvalidationSaveChangesInterceptor : SaveChangesInter
 
         if (pending is { Count: > 0 })
             Pending.Add(context, pending);
+    }
+
+    private static object?[] Values(EntityEntry entry, IReadOnlyList<IProperty> properties) =>
+        properties.Select(property => entry.Property(property).CurrentValue).ToArray();
+
+    private sealed class OwnerKeyComparer(IKey key) : IEqualityComparer<object?[]>
+    {
+        private readonly ValueComparer[] _comparers = key.Properties.Select(p => p.GetKeyValueComparer()).ToArray();
+
+        public bool Equals(object?[]? x, object?[]? y)
+        {
+            if (x is null || y is null)
+                return x == y;
+            for (int i = 0; i < _comparers.Length; i++)
+            {
+                if (!_comparers[i].Equals(x[i], y[i]))
+                    return false;
+            }
+            return true;
+        }
+
+        public int GetHashCode(object?[] values)
+        {
+            HashCode hash = new();
+            for (int i = 0; i < _comparers.Length; i++)
+                hash.Add(values[i] is { } value ? _comparers[i].GetHashCode(value) : 0);
+            return hash.ToHashCode();
+        }
     }
 
     private async ValueTask ProcessSavedChangesAsync(DbContext? context)

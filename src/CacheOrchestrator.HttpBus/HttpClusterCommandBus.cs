@@ -1,5 +1,6 @@
 using CacheOrchestrator.Cluster;
 using CacheOrchestrator.Diagnostics;
+using CacheOrchestrator.Invalidation;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using System.Net.Http.Json;
@@ -19,6 +20,7 @@ internal sealed class HttpClusterCommandBus : IClusterCommandBus
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
         PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        PropertyNameCaseInsensitive = true,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
         Converters = { new JsonStringEnumConverter(JsonNamingPolicy.CamelCase) }
     };
@@ -60,20 +62,40 @@ internal sealed class HttpClusterCommandBus : IClusterCommandBus
     {
         ArgumentNullException.ThrowIfNull(command);
 
-        if (!IsEnabled)
-            return ClusterPublishResult.Empty;
+        cancellationToken.ThrowIfCancellationRequested();
+        HttpBusOptions options = _options.CurrentValue;
+        HttpBusTransportOptions bus = options.Cluster.Bus;
+        // The caller can already have applied the command when configuration reloads.
+        if (!bus.Enabled)
+        {
+            return new ClusterPublishResult(
+                [new ClusterPeerPublishOutcome { PeerId = "(bus)", Error = "Cluster bus disabled before publication." }]);
+        }
 
-        HttpBusTransportOptions bus = _options.CurrentValue.Cluster.Bus;
         int timeoutMs = Math.Clamp(bus.PeerTimeoutMs, 100, 120_000);
         int parallelism = Math.Clamp(bus.MaxParallelism, 1, 64);
 
-        IReadOnlyList<ClusterPeer> peers = await _membership.GetPeersAsync(cancellationToken).ConfigureAwait(false);
+        IReadOnlyList<ClusterPeer> peers;
+        try
+        {
+            peers = await _membership.GetPeersAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (HttpRequestException ex)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            return new ClusterPublishResult(
+                [new ClusterPeerPublishOutcome { PeerId = "(discovery)", Succeeded = false, Error = ex.Message }]);
+        }
+
+        // Discovery labels are positional. Only the receiver can identify a self-delivery
+        // by comparing the command's origin with its actual instance ID.
+        bool syntheticIds = _membership is ServiceDiscoveryClusterMembership;
         string selfId = _instanceId.InstanceId;
 
         List<ClusterPeer> targets = [];
         foreach (ClusterPeer peer in peers)
         {
-            if (string.Equals(peer.Id, selfId, StringComparison.OrdinalIgnoreCase))
+            if (!syntheticIds && string.Equals(peer.Id, selfId, StringComparison.Ordinal))
                 continue;
             targets.Add(peer);
         }
@@ -87,8 +109,8 @@ internal sealed class HttpClusterCommandBus : IClusterCommandBus
             return ClusterPublishResult.Empty;
         }
 
-        string routePrefix = ResolveRoutePrefix(_options.CurrentValue);
-        string? apiKey = ResolveApiKey(_options.CurrentValue);
+        string routePrefix = ResolveRoutePrefix(options);
+        string? apiKey = ResolveApiKey(options);
         HttpClient client = _httpClientFactory.CreateClient(HttpClientName);
 
         using SemaphoreSlim gate = new(parallelism, parallelism);
@@ -132,6 +154,20 @@ internal sealed class HttpClusterCommandBus : IClusterCommandBus
 
             if (response.IsSuccessStatusCode)
             {
+                JsonElement payload = await response.Content.ReadFromJsonAsync<JsonElement>(JsonOptions, linked.Token)
+                    .ConfigureAwait(false);
+                Receipt? receipt = HasUniqueProperties(payload) ? payload.Deserialize<Receipt>(JsonOptions) : null;
+                if (receipt is null || !receipt.Confirms(command))
+                {
+                    CacheOrchestratorMetrics.RecordClusterPublishFailure("invalid_receipt");
+                    return new ClusterPeerPublishOutcome { PeerId = peer.Id, Succeeded = false, Error = "Invalid cluster acknowledgement." };
+                }
+                if (receipt.ObserverWarningCount is > 0)
+                {
+                    _logger.LogWarning(
+                        "Peer {PeerId} confirmed invalidation {CommandId} with {ObserverWarningCount} observer warnings",
+                        peer.Id, command.CommandId, receipt.ObserverWarningCount);
+                }
                 return new ClusterPeerPublishOutcome { PeerId = peer.Id, Succeeded = true };
             }
 
@@ -175,6 +211,106 @@ internal sealed class HttpClusterCommandBus : IClusterCommandBus
         }
     }
 
+    // Check before case-insensitive binding can overwrite a negative acknowledgement.
+    private static bool HasUniqueProperties(JsonElement element)
+    {
+        if (element.ValueKind == JsonValueKind.Array)
+            return element.EnumerateArray().All(HasUniqueProperties);
+        if (element.ValueKind != JsonValueKind.Object)
+            return true;
+
+        HashSet<string> names = new(StringComparer.OrdinalIgnoreCase);
+        foreach (JsonProperty property in element.EnumerateObject())
+        {
+            if (!names.Add(property.Name) || !HasUniqueProperties(property.Value))
+                return false;
+        }
+        return true;
+    }
+
+    private sealed record InvalidationReceipt(
+        bool? Succeeded, bool? DataCacheSucceeded, bool? OutputSucceeded, bool? IsSkipped,
+        string[]? Errors, InvalidationReceipt?[]? Parts, JsonElement Scope, JsonElement Tags)
+    {
+        public bool Confirms(ClusterCommand command)
+        {
+            if (Succeeded == false || DataCacheSucceeded == false || OutputSucceeded == false
+                || IsSkipped == true || Errors is { Length: > 0 })
+            {
+                return false;
+            }
+
+            if (command is InvalidateCommand target)
+            {
+                // Older acknowledgements can omit the target. An explicit one must agree.
+                if (Scope.ValueKind != JsonValueKind.Undefined
+                    && (Scope.ValueKind != JsonValueKind.String || !MatchesScope(target, Scope.GetString())))
+                {
+                    return false;
+                }
+                if (Tags.ValueKind != JsonValueKind.Undefined
+                    && (Tags.ValueKind != JsonValueKind.Array
+                        || Tags.EnumerateArray().Any(tag => tag.ValueKind != JsonValueKind.String)
+                        || !target.Tags.ToHashSet(StringComparer.Ordinal)
+                            .SetEquals(Tags.EnumerateArray().Select(tag => tag.GetString()!))))
+                {
+                    return false;
+                }
+            }
+
+            return Parts is null || Parts.All(part => part is not null && part.Confirms(command));
+        }
+
+        private static bool MatchesScope(InvalidateCommand target, string? scope)
+        {
+            if (target.Scope == scope)
+                return true;
+
+            // DefaultClusterCommandHandler replays a one-element batch as a single entity.
+            return target.Kind == CacheInvalidationKind.Entity && target.ResourceIds is [var id]
+                && (string.IsNullOrWhiteSpace(target.EntityId) || target.EntityId == id)
+                && scope == $"{target.Domain}/{target.EntityKind}/{id}";
+        }
+    }
+
+    private sealed record Receipt(
+        string? Status, bool? Applied, bool? Succeeded, string? Reason, Guid? CommandId, string? CommandType,
+        bool? LocalMutationApplied, string[]? Errors, InvalidationReceipt? Invalidation, int? ObserverWarningCount)
+    {
+        public bool Confirms(ClusterCommand command)
+        {
+            if ((CommandId.HasValue && CommandId != command.CommandId)
+                || (CommandType is not null && CommandType != command.GetType().Name)
+                || Errors is { Length: > 0 } || Invalidation?.Confirms(command) == false)
+            {
+                return false;
+            }
+
+            if (ObserverWarningCount.HasValue
+                && (ObserverWarningCount <= 0 || command is not InvalidateCommand
+                    || CommandId is null || CommandType is null
+                    || Invalidation is not { Succeeded: true, DataCacheSucceeded: true, OutputSucceeded: true }
+                    || Invalidation.Scope.ValueKind != JsonValueKind.String || Invalidation.Tags.ValueKind != JsonValueKind.Array))
+            {
+                return false;
+            }
+
+            // Older hosts could omit applied=false when suppressing default values.
+            if (Status is null && Applied != true && Succeeded is null)
+                return Reason == "origin-is-self" && LocalMutationApplied != true && Invalidation is null;
+
+            if (command is not InvalidateCommand && LocalMutationApplied == false)
+                return false;
+
+            return (Status, Applied, Succeeded) switch
+            {
+                ("Applied", true, true) => string.IsNullOrEmpty(Reason),
+                ("AlreadyApplied", false or null, true) => Reason is null or "already-applied",
+                _ => false
+            };
+        }
+    }
+
     internal static Uri BuildApplyUri(Uri baseUrl, string routePrefix)
     {
         string baseStr = baseUrl.ToString().TrimEnd('/');
@@ -192,9 +328,9 @@ internal sealed class HttpClusterCommandBus : IClusterCommandBus
 
     internal static string? ResolveApiKey(HttpBusOptions options)
     {
-        if (!string.IsNullOrEmpty(options.Cluster.Bus.ApiKey))
+        if (!string.IsNullOrWhiteSpace(options.Cluster.Bus.ApiKey))
             return options.Cluster.Bus.ApiKey;
-        if (!string.IsNullOrEmpty(options.Admin.ApiKey))
+        if (!string.IsNullOrWhiteSpace(options.Admin.ApiKey))
             return options.Admin.ApiKey;
         return null;
     }

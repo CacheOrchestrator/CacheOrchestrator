@@ -68,6 +68,19 @@ public class ProductsController : ControllerBase
 }
 ```
 
+### Reads spanning two domains
+
+An endpoint bound to `catalog` can switch its data snapshot to `prices` with `EnsureDomainOptions(http, "prices")`. A subsequent entity read for product 1 uses the `prices` Data Cache. The HTTP response and its Edge tags still belong to `catalog`, including when the data read hits a warm entry. Invalidating only `prices` leaves the old response available in Output Cache or at the edge.
+
+Prefer a single domain when the data and response change together. For separate domains, invalidate the source first and then every affected response domain after committing the write. For the same product identity on both sides, use the following calls.
+
+```csharp
+var data = await invalidator.InvalidateEntityAsync("prices", "product", 1, cancellationToken);
+var response = await invalidator.InvalidateEntityAsync("catalog", "product", 1, cancellationToken);
+```
+
+Check both results, including `Errors` and any peer failures. Each domain routes its own Edge purge. If you cannot enumerate affected responses, disable Output Cache and Edge on that endpoint and choose an appropriate client policy. Browser copies retain their original freshness lifetime. See [in-flight reads](invalidation.md#isolating-concurrent-entity-reads) for concurrent writes.
+
 ### Data Cache only (no Output Cache domain)
 
 When the endpoint has no Output Cache domain, pass the name:
@@ -145,13 +158,13 @@ await cache.GetOrSetEntityAsync(http, factory, cancellationToken);
 With entity identity (`GetOrSetEntityAsync`):
 
 ```text
-co3:{escapedDomain}:{versionHex}:e:{hash}
+co3.1:{escapedDomain}:{versionHex}:e:{hash}
 ```
 
 URL-shaped (`GetOrSetAsync` / collections):
 
 ```text
-co3:{escapedDomain}:{versionHex}:u:{hash}
+co3.1:{escapedDomain}:{versionHex}:u:{hash}
 ```
 
 Hash material for URL-shaped keys includes:
@@ -206,6 +219,8 @@ Keys must be deterministic, must not contain secrets (they land in Redis and in 
 
 ## Results (`X-CacheOrchestrator` `dc=` and `DataCacheResult`)
 
+Enable [diagnostic headers](observability.md#controlling-emission) to see `dc=` on eligible responses. The Data Cache and its metrics work with the default setting of `false`.
+
 | Result | Meaning |
 |--------|---------|
 | `Hit` | Served from cache |
@@ -234,7 +249,7 @@ Admin Console App's exclusive pipeline mix is **Output Cache hit + fresh Data Ca
 | `DataCache.TtlSeconds` → `DataCacheTtl` | `Duration` (capped by `FusionCache.HardTtlSeconds` if soft is larger) |
 | `FusionCache.FailSafeSeconds` | `FailSafeMaxDuration` (+ fail-safe enabled when &gt; 0) |
 | `FusionCache.JitterSeconds` | `JitterMaxDuration` |
-| `FusionCache.EagerRefreshRatio` | `EagerRefreshThreshold` (`0` = disabled) |
+| `FusionCache.EagerRefreshRatio` | `EagerRefreshThreshold` (default `0`, disabled). Enable only for factories that can safely run outside the request. |
 | `FusionCache.FactorySoftTimeoutSeconds` / `FactoryHardTimeoutSeconds` | `FactorySoftTimeout` / `FactoryHardTimeout` |
 | `FusionCache.AllowBackground*` | distributed and backplane background work |
 
@@ -265,7 +280,31 @@ builder.Services.AddCacheOrchestratorHybridCache();
 - Optional L2: configure HybridCache / `IDistributedCache` as usual (outside this package) — not Fusion `AddRedisBackend`.
 - Prefer **Fusion** when you need fail-safe, eager refresh, or the full Fusion surface.
 
-Footprint-aware entries use a unique validity marker stored with their complete tags before the payload is published. A footprint hit checks that marker through HybridCache; a missing or invalidated marker causes a refresh. The marker and payload both use the domain TTL and native L1/L2 storage. This costs one extra native lookup for footprint hits and one marker write for each materialization; ordinary `GetOrSetAsync` hits keep the direct path. After three consecutive invalidated generations, the current call runs its factory uncached to bound retry work. Native HybridCache tag propagation and expiration guarantees still apply.
+Footprint-aware entries use a unique validity marker stored with their complete tags before the payload is published. A footprint hit refreshes the entry when the local HybridCache instance reports the marker as missing or invalid. The marker and payload both use the domain TTL and native L1/L2 storage. Each footprint hit costs one extra native lookup and each materialization writes one marker. Ordinary entries keep the direct path. After three consecutive invalidated generations, the current call runs its factory uncached to bound retry work.
+
+> [!IMPORTANT]
+> **A shared L2 does not invalidate another process's L1.** Suppose process B has cached a product and its marker. Process A invalidates a supplier tag attached only to the marker. B can still serve the old product until its local entry expires (up to `DataCache.TtlSeconds`) or B receives the invalidation. For prompt refresh, deliver the tag to every instance through [HttpBus](cluster-bus.md) and check peer results, or use [FusionCache with a backplane](invalidation.md#approach-2--redis-backplane-library-supported). For reads that must exclude older fills, see [entity revisions](invalidation.md#isolating-concurrent-entity-reads).
+
+**Startup warning.** The host logs a warning under `CacheOrchestrator.HybridCache.HybridCacheStartupDiagnostics` when HybridCache has an `IDistributedCache` and the command bus is missing, disabled or has `Null` membership. The check skips the built-in `MemoryDistributedCache` and configurations that disable either cache layer. It runs once at startup without contacting peers. It cannot determine whether other hosts actually share the store. A single instance can keep its existing configuration.
+
+**Multiple instances.** Install `CacheOrchestrator.HttpBus` alongside the HybridCache packages. Replace the registration above with the following on every host, keeping your existing L2 registration.
+
+```csharp
+using CacheOrchestrator.DependencyInjection;
+using CacheOrchestrator.HttpBus;
+
+builder.Services.AddHybridCache();
+builder.Services.AddCacheOrchestratorAspNetCore(builder.Configuration, cache => cache.AddHttpClusterBus());
+builder.Services.AddCacheOrchestratorHybridCache();
+
+var app = builder.Build();
+app.UseCacheOrchestrator();
+app.MapCacheOrchestratorHttpBus();
+```
+
+Set `Cache:Cluster:Bus:Enabled` to `true` and choose `Static` or `ServiceDiscovery` [membership](cluster-bus.md#configuration). Use distinct instance IDs, the same namespace and a shared bus key. Verify that every instance can receive commands. A configured bus alone does not guarantee delivery.
+
+After an application calls `InvalidateEntityAsync`, check `result.Succeeded` for local eviction and compare `result.ClusterPublish?.Peers` with the expected peers. Check their individual results. An empty peer list makes `AllSucceeded` true even if no remote instance received the command. If a peer missed the command, retry delivery or allow its local TTL to expire.
 
 Like the Fusion provider, HybridCache stores an internal typed envelope used to report whether this call materialized the returned value. Run the same package build on every node that shares that distributed store.
 

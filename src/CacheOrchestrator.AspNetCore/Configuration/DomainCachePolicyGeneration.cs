@@ -19,6 +19,8 @@ internal static class DomainCachePolicyGeneration
         Add(value, "varyOutputCacheByUser", options.VaryOutputCacheByUser);
         Add(value, "treatAuthorizationAsAuthSignal", options.TreatAuthorizationAsAuthSignal);
         Add(value, "authVaryIncludeAuthorizationHash", options.AuthVaryIncludeAuthorizationHash);
+        if (options.RequireAllAuthClaims)
+            Add(value, "strictIdentityVersion", 2);
         Add(value, "varyByAuthClaims", options.VaryByAuthClaimsArray);
         Add(value, "varyByAccept", options.VaryByAccept);
         Add(value, "acceptNormalizationList", options.AcceptNormalizationListArray);
@@ -32,6 +34,8 @@ internal static class DomainCachePolicyGeneration
 
         if (outputCache)
         {
+            // Isolate entries with older response restrictions, including URL validators on body-bound requests.
+            Add(value, "responsePolicy", 7);
             Add(value, "varyByHost", options.OutputCacheVaryByHost);
         }
         else

@@ -27,7 +27,7 @@ import {
   sortSelectHtml,
 } from "./filters.js";
 import { severityStack } from "./hints.js";
-import { navigate, setBreadcrumb } from "./router.js";
+import { currentNavigation, navigate, setBreadcrumb } from "./router.js";
 import * as shell from "./shell.js";
 import {
   bindEmptyStateActions,
@@ -47,6 +47,7 @@ import {
 } from "./views-shared.js";
 
 export async function renderInstancesList(params = new URLSearchParams(), opts = {}) {
+  const isCurrent = currentNavigation();
   const soft = !!opts.soft;
   setBreadcrumb([]);
   const search = params.get("search") || "";
@@ -60,13 +61,16 @@ export async function renderInstancesList(params = new URLSearchParams(), opts =
       api("/api/overview"),
       fetchWindowStatsIfNeeded(),
     ]);
+    if (!isCurrent()) return;
   } catch (err) {
+    if (!isCurrent()) return;
     if (soft && mainHasContent()) return;
     paintPage(`<div class="card">${emptyStateHtml("error", { detail: err.message })}</div>`, soft);
     bindEmptyStateActions(main());
     return;
   }
   await shell.refreshHeader({ silent: soft });
+  if (!isCurrent()) return;
   const promOk = windowStats?.status === "Connected";
   const hintSum = promOk && windowStats.hintSummary ? windowStats.hintSummary : overview.hintSummary;
   shell.updateNavHintsBadge(hintSum);
@@ -96,6 +100,7 @@ export async function renderInstancesList(params = new URLSearchParams(), opts =
         </div>`;
     }
   } catch { /* optional */ }
+  if (!isCurrent()) return;
 
   const bannerHtml = connectivityBanner(overview.instances || []);
   const tableHtml = instanceTableHtml(list);
@@ -143,6 +148,7 @@ export async function renderInstancesList(params = new URLSearchParams(), opts =
 }
 
 export async function renderInstanceDetail(id, params = new URLSearchParams(), opts = {}) {
+  const isCurrent = currentNavigation();
   const soft = !!opts.soft;
   const domSort = params.get("domSort") || "requests";
   const epSort = params.get("epSort") || "requests";
@@ -153,7 +159,8 @@ export async function renderInstanceDetail(id, params = new URLSearchParams(), o
     api("/api/instances"),
     fetchWindowStatsIfNeeded(),
   ]);
-  const inst = instances.find((i) => i.id === id);
+  if (!isCurrent()) return;
+  const inst = withWindowInstanceTraffic(instances, windowStats).find((i) => i.id === id);
   const startedTitle = inst?.startedAtUtc
     ? new Date(inst.startedAtUtc).toISOString()
     : "";
@@ -163,11 +170,19 @@ export async function renderInstanceDetail(id, params = new URLSearchParams(), o
     : (inst?.status === 2 || inst?.status === "Down") ? "Down"
     : (inst?.status || "unknown");
 
-  const promOk = windowStats?.status === "Connected";
-  const stats = sliceWindowStatsForInstance(
-    windowStats,
-    id,
-    inst?.reportedInstanceId);
+  const metricsId = inst?.metricsId ?? (inst?.metricsAmbiguous ? null : id);
+  const promOk = windowStats?.status === "Connected" && !!metricsId;
+  const stats = sliceWindowStatsForInstance(windowStats, metricsId);
+  const showCharts = () => {
+    const mount = $("#instMetricsMount");
+    if (!mount) return;
+    if (!metricsId) {
+      mount.textContent = "Ambiguous metrics label. Check configured and reported instance IDs.";
+      delete mount.dataset.metricsReady;
+      return;
+    }
+    mountDetailMetrics("instMetricsMount", { scope: "instance", instanceId: metricsId });
+  };
   const domainsSorted = sortDomains(stats.domains || [], domSort);
   const endpointsSorted = sortEndpoints(stats.endpoints || [], epSort).slice(0, 50);
 
@@ -187,7 +202,7 @@ export async function renderInstanceDetail(id, params = new URLSearchParams(), o
         : metricsRequiredEmpty();
     }
     bindEntityTableClicks(main());
-    mountDetailMetrics("instMetricsMount", { scope: "instance", instanceId: id });
+    showCharts();
     return;
   }
 
@@ -216,14 +231,16 @@ export async function renderInstanceDetail(id, params = new URLSearchParams(), o
   $("#instEpSort")?.addEventListener("change", (ev) => {
     navigate("instances", { id, domSort, epSort: ev.target.value });
   });
-  mountDetailMetrics("instMetricsMount", { scope: "instance", instanceId: id });
+  showCharts();
 }
 
 export function instanceDetailHeadHtml(id, inst, stats, st, startedTitle, promOk = false) {
   const startedDisp = startedTitle
     ? startedTitle.replace("T", " ").replace(/\.\d+Z$/, "Z")
     : "—";
-  const reqFromDomains = (stats.domains || []).reduce((s, d) => s + (d.requests || 0), 0);
+  const diagnostics = inst?.emitDiagnosticsHeaders === true ? "Enabled"
+    : inst?.emitDiagnosticsHeaders === false ? "Not emitted" : "Unknown";
+  const reqFromDomains = stats.requests ?? (stats.domains || []).reduce((s, d) => s + (d.requests || 0), 0);
   const errLine = inst?.error
     ? `<p class="muted status-Down" style="margin:0.5rem 0 0">${esc(inst.error)}</p>`
     : "";
@@ -238,10 +255,14 @@ export function instanceDetailHeadHtml(id, inst, stats, st, startedTitle, promOk
           <div class="label">Status</div>
           <div class="value status-${esc(st)}" style="font-size:1.05rem">${esc(st)}</div>
         </div>
+        <div class="kpi" title="Cache:EmitDiagnosticsHeaders on this instance. Metrics are independent of this setting.">
+          <div class="label">X-CacheOrchestrator</div>
+          <div class="value" style="font-size:1.05rem">${diagnostics}</div>
+        </div>
         <div class="kpi" title="${esc(METRIC_TITLES.uptime)}${startedTitle ? ` (${startedTitle})` : ""}"><div class="label">Uptime</div><div class="value col-uptime" style="font-size:1.05rem">${esc(formatUptime(inst?.uptimeSeconds))}</div></div>
         <div class="kpi" title="Started (UTC) - Process start time"><div class="label">Started (UTC)</div><div class="value" style="font-size:0.85rem">${esc(startedDisp)}</div></div>
         <div class="kpi"${tipAttr("latency")}><div class="label">Latency</div><div class="value" style="font-size:1.05rem">${formatLatencyMs(inst?.latencyMs)}</div></div>
-        <div class="kpi"${tipAttr("req")}><div class="label">Req</div><div class="value">${promOk ? num(reqFromDomains) : noDataHtml()}</div></div>
+        <div class="kpi"${tipAttr("req")}><div class="label">Req</div><div class="value">${promOk ? num(reqFromDomains) : noDataHtml()}${promOk && inst?.metricsAmbiguous ? " (partial)" : ""}</div></div>
       </div>
       ${pipelinePanelHtml(promOk ? stats.pipeline : null)}
     </div>`;

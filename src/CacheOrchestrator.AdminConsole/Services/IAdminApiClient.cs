@@ -56,13 +56,16 @@ public interface IAdminApiClient
 /// <summary>Typed outcome of a Admin API call including latency metadata.</summary>
 public sealed class InstanceCallOutcome<T>
 {
+    // Typed DTO defaults alone cannot confirm a request to set zero or false.
+    internal IReadOnlySet<string>? EffectiveFields { get; init; }
+
     /// <summary>Configured instance id.</summary>
     public required string InstanceId { get; init; }
 
-    /// <summary>Whether the call succeeded and produced a value.</summary>
+    /// <summary>Transport and decoding outcome. The invalidation payload reports eviction success separately.</summary>
     public bool Succeeded { get; init; }
 
-    /// <summary>Deserialized payload when succeeded.</summary>
+    /// <summary>Deserialized payload, including the local invalidation result on a cluster publish conflict.</summary>
     public T? Value { get; init; }
 
     /// <summary>HTTP status when a response was received.</summary>
@@ -75,11 +78,11 @@ public sealed class InstanceCallOutcome<T>
     public double LatencyMs { get; init; }
 
     /// <summary>
-    /// When Admin API returned 409 cluster-publish incomplete: origin already applied locally.
+    /// The origin applied the mutation before reporting a peer or local invalidation failure.
     /// </summary>
     public bool LocalApplied { get; init; }
 
-    /// <summary>Peer failures from a 409 cluster-publish incomplete response.</summary>
+    /// <summary>Peer failures returned with an incomplete operation.</summary>
     public IReadOnlyList<AdminApiPeerFailureDto> PeerFailures { get; init; } = [];
 
     /// <summary>Maps to the fan-out result DTO (without payload).</summary>
@@ -88,6 +91,10 @@ public sealed class InstanceCallOutcome<T>
         {
             InstanceId = InstanceId,
             Succeeded = Succeeded,
+            DomainVersions = Succeeded && Value is IReadOnlyList<AdminDomainConfigDto> domains
+                ? domains.GroupBy(d => d.Name, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First().Version, StringComparer.Ordinal)
+                : null,
+            LocalApplied = LocalApplied,
             StatusCode = StatusCode,
             Error = Error,
             LatencyMs = LatencyMs

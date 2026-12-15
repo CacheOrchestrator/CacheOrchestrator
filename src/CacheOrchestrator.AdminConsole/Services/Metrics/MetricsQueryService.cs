@@ -169,7 +169,7 @@ public sealed class MetricsQueryService
         IReadOnlyList<string> panelIds = ParsePanelList(panels);
         IReadOnlyList<string> domainList = ParseCsv(domains);
         IReadOnlyList<string> instanceList = ParseCsv(instances);
-        IReadOnlyList<string> routeList = ParseRouteCsv(routes);
+        IReadOnlyList<string> routeList = ParseRoutes(routes);
         DateTimeOffset start = window.Start;
         DateTimeOffset end = window.End;
         string step = window.Step;
@@ -247,7 +247,8 @@ public sealed class MetricsQueryService
                     : null,
             };
         }
-        catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or JsonException)
+        catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or JsonException
+            || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
         {
             return new MetricsPanelDto
             {
@@ -256,6 +257,7 @@ public sealed class MetricsQueryService
                 Description = info.Description,
                 Unit = info.Unit,
                 Series = [],
+                QueryFailed = true,
                 Warning = ex.Message,
             };
         }
@@ -277,10 +279,7 @@ public sealed class MetricsQueryService
     {
         DateTimeOffset now = _time.GetUtcNow();
         var window = MetricsWindow.Resolve(range, from, to, now);
-        // Summary rate() windows use a relative token nearest the absolute duration.
-        string rateWindow = window.IsAbsolute
-            ? MetricsRange.NearestToken(window.End - window.Start)
-            : window.RangeLabel;
+        string rateWindow = window.IsAbsolute ? window.PromRangeDuration : window.RangeLabel;
 
         MetricsStatusDto status = await GetStatusAsync(probe: true, cancellationToken).ConfigureAwait(false);
         if (status.Status != MetricsStoreStatusCodes.Connected)
@@ -298,11 +297,11 @@ public sealed class MetricsQueryService
 
         try
         {
-            Task<double?> requestRateTask = InstantValueAsync("request_rate", rateWindow, cancellationToken);
-            Task<double?> outputCacheHitTask = InstantValueAsync("oc_hit_share", rateWindow, cancellationToken);
-            Task<double?> dataCacheHitTask = InstantValueAsync("dc_hit_rate", rateWindow, cancellationToken);
-            Task<double?> invTask = InstantValueAsync("invalidation_rate", rateWindow, cancellationToken);
-            Task<double?> factoryShareTask = InstantValueAsync("factory_share", rateWindow, cancellationToken);
+            Task<double?> requestRateTask = InstantValueAsync("request_rate", rateWindow, window.End, cancellationToken);
+            Task<double?> outputCacheHitTask = InstantValueAsync("oc_hit_share", rateWindow, window.End, cancellationToken);
+            Task<double?> dataCacheHitTask = InstantValueAsync("dc_hit_rate", rateWindow, window.End, cancellationToken);
+            Task<double?> invTask = InstantValueAsync("invalidation_rate", rateWindow, window.End, cancellationToken);
+            Task<double?> factoryShareTask = InstantValueAsync("factory_share", rateWindow, window.End, cancellationToken);
 
             await Task.WhenAll(requestRateTask, outputCacheHitTask, dataCacheHitTask, invTask, factoryShareTask)
                 .ConfigureAwait(false);
@@ -330,7 +329,8 @@ public sealed class MetricsQueryService
                 NoData = noData,
             };
         }
-        catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException)
+        catch (Exception ex) when (ex is InvalidOperationException or HttpRequestException or JsonException
+            || (ex is OperationCanceledException && !cancellationToken.IsCancellationRequested))
         {
             return new MetricsSummaryDto
             {
@@ -347,11 +347,12 @@ public sealed class MetricsQueryService
     private async Task<double?> InstantValueAsync(
         string panelId,
         string rangeWindow,
+        DateTimeOffset end,
         CancellationToken cancellationToken)
     {
         string promQl = MetricsPanelCatalog.BuildSummaryPromQl(panelId, rangeWindow);
         IReadOnlyList<PrometheusInstantSample> samples = await _client
-            .QueryInstantAsync(promQl, timeUtc: null, cancellationToken)
+            .QueryInstantAsync(promQl, end, cancellationToken)
             .ConfigureAwait(false);
         return samples.FirstOrDefault()?.Value;
     }
@@ -371,33 +372,37 @@ public sealed class MetricsQueryService
         return list.Count > 0 ? list : MetricsPanelCatalog.DefaultPagePanels.ToList();
     }
 
-    private static IReadOnlyList<string> ParseCsv(string? csv)
+    private static IReadOnlyList<string> ParseRoutes(string? routes)
     {
-        if (string.IsNullOrWhiteSpace(csv))
+        if (string.IsNullOrWhiteSpace(routes))
             return [];
-        return csv.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Select(MetricsPanelCatalog.SanitizeLabelValue)
-            .Where(s => s.Length > 0)
-            .Distinct(StringComparer.OrdinalIgnoreCase)
-            .ToList();
+
+        // Preserve the existing list syntax outside ASP.NET route parameters, e.g. {id:range(1,10)}.
+        List<string> labels = [];
+        int depth = 0;
+        int start = 0;
+        for (int i = 0; i < routes.Length; i++)
+        {
+            if (routes[i] == '{')
+                depth++;
+            else if (routes[i] == '}')
+                depth--;
+            else if (routes[i] == ',' && depth == 0)
+            {
+                labels.Add(routes[start..i].Trim());
+                start = i + 1;
+            }
+            if (depth < 0)
+                throw new ArgumentException("Unbalanced route parameter.", nameof(routes));
+        }
+        if (depth != 0)
+            throw new ArgumentException("Unbalanced route parameter.", nameof(routes));
+        labels.Add(routes[start..].Trim());
+        return labels.Distinct(StringComparer.Ordinal).ToArray();
     }
 
-    private static IReadOnlyList<string> ParseRouteCsv(string? csv)
-    {
-        if (string.IsNullOrWhiteSpace(csv))
-            return [];
-        // Single route may contain commas rarely; treat whole string as one if no multi-encode.
-        // Prefer one route per query (endpoint detail).
-        string one = MetricsPanelCatalog.SanitizeRouteLabelValue(csv);
-        if (one.Length > 0 && !csv.Contains(',', StringComparison.Ordinal))
-            return [one];
-
-        return csv.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Select(MetricsPanelCatalog.SanitizeRouteLabelValue)
-            .Where(s => s.Length > 0)
-            .Distinct(StringComparer.Ordinal)
-            .ToList();
-    }
+    private static IReadOnlyList<string> ParseCsv(string? csv) =>
+        PrometheusSampleHelpers.ParseCsv(csv).Distinct(StringComparer.Ordinal).ToArray();
 
     private static string SeriesName(string panelId, IReadOnlyDictionary<string, string> metric)
     {

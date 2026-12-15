@@ -85,6 +85,84 @@ public class AdminRegistrationTests
         statsV2.StatusCode.Should().Be(HttpStatusCode.NotFound);
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("  ")]
+    public async Task Admin_requires_a_key_unless_explicitly_open(string? key)
+    {
+        Func<Task> start = () => CreateHostAsync(enabled: true, apiKey: key);
+        await start.Should().ThrowAsync<Microsoft.Extensions.Options.OptionsValidationException>()
+            .WithMessage("*Cache:Admin:ApiKey*");
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AdminReload_PreservesProtectionAndHonorsDisable(bool initiallyProtected)
+    {
+        using IHost host = await CreateHostAsync(enabled: true, apiKey: initiallyProtected ? "first" : null, allowUnauthenticated: !initiallyProtected);
+        using HttpClient client = host.GetTestClient();
+        var config = (IConfigurationRoot)host.Services.GetRequiredService<IConfiguration>();
+        const string health = "/cache-admin/local/health";
+
+        async Task AssertHealthAsync(string? key, HttpStatusCode expected)
+        {
+            using var request = new HttpRequestMessage(HttpMethod.Get, health);
+            if (key is not null)
+                request.Headers.Add(AdminApiKeyEndpointFilter.HeaderName, key);
+            using var response = await client.SendAsync(request, Ct);
+            response.StatusCode.Should().Be(expected);
+        }
+
+        if (!initiallyProtected)
+            await AssertHealthAsync(null, HttpStatusCode.OK);
+
+        config["Cache:Admin:ApiKey"] = "rotated";
+        config.Reload();
+        await AssertHealthAsync("first", HttpStatusCode.Unauthorized);
+        await AssertHealthAsync("rotated", HttpStatusCode.OK);
+
+        config["Cache:Admin:Enabled"] = "false";
+        config.Reload();
+        await AssertHealthAsync("rotated", HttpStatusCode.NotFound);
+
+        config["Cache:Admin:Enabled"] = "true";
+        config["Cache:Admin:ApiKey"] = null;
+        config.Reload();
+        await AssertHealthAsync(null, HttpStatusCode.Unauthorized);
+        await AssertHealthAsync("rotated", HttpStatusCode.Unauthorized);
+
+        config["Cache:Admin:ApiKey"] = "restored";
+        config.Reload();
+        await AssertHealthAsync("restored", HttpStatusCode.OK);
+    }
+
+    [Fact]
+    public async Task AdminReload_ProtectionPersistsEvenWhenNoRequestUsedTheNewKey()
+    {
+        using IHost host = await CreateHostAsync(enabled: true, allowUnauthenticated: true);
+        var config = (IConfigurationRoot)host.Services.GetRequiredService<IConfiguration>();
+        config["Cache:Admin:ApiKey"] = "temporary";
+        config.Reload();
+        config["Cache:Admin:ApiKey"] = null;
+        config.Reload();
+        using HttpClient client = host.GetTestClient();
+        using var response = await client.GetAsync("/cache-admin/local/health", Ct);
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
+    [Fact]
+    public async Task AdminReload_LosingKeyBeforeFirstRequest_DoesNotOpenRoutes()
+    {
+        using IHost host = await CreateHostAsync(enabled: true, apiKey: "first");
+        var config = (IConfigurationRoot)host.Services.GetRequiredService<IConfiguration>();
+        config["Cache:Admin:ApiKey"] = "";
+        config.Reload();
+        using HttpClient client = host.GetTestClient();
+        using var response = await client.GetAsync("/cache-admin/local/health", Ct);
+        response.StatusCode.Should().Be(HttpStatusCode.Unauthorized);
+    }
+
     [Fact]
     public async Task MapCacheOrchestratorAdmin_RejectsMissingApiKey()
     {
@@ -199,7 +277,8 @@ public class AdminRegistrationTests
     private static async Task<IHost> CreateHostAsync(
         bool enabled,
         string? apiKey = null,
-        string? instanceId = null)
+        string? instanceId = null,
+        bool allowUnauthenticated = false)
     {
         IHostBuilder builder = new HostBuilder()
             .ConfigureWebHost(web =>
@@ -208,6 +287,7 @@ public class AdminRegistrationTests
                 web.ConfigureServices(services =>
                 {
                     IConfiguration config = BuildConfig(enabled, apiKey, instanceId);
+                    config["Cache:Admin:AllowUnauthenticated"] = allowUnauthenticated.ToString();
                     services.AddSingleton(config);
                     services.AddLogging();
                     services.AddRouting();

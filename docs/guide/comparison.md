@@ -103,6 +103,7 @@ The coordinated policy lives in one domain:
 ```json
 {
   "Cache": {
+    "EmitDiagnosticsHeaders": true,
     "Domains": {
       "osm-tiles": {
         "Version": "2030-08",
@@ -153,7 +154,7 @@ At the next release, changing `Version` moves new server requests and validators
 await invalidator.InvalidateDomainAsync("osm-tiles", cancellationToken);
 ```
 
-The Client Cache Schedule, auth defaults, tags, vary materialization, and `X-CacheOrchestrator` diagnostics come from the resolved domain rather than endpoint-specific code.
+The resolved domain determines the Client Cache Schedule, auth defaults, tags and vary material. The example enables `Cache:EmitDiagnosticsHeaders` at the host level to expose the result in `X-CacheOrchestrator`.
 
 ## Compare dynamic entity invalidation
 
@@ -234,7 +235,7 @@ CacheOrchestrator does not manage Redis operations or general CDN administration
 
 You do not need to enable every layer at once.
 
-1. Start with one Output Cache domain and inspect `X-CacheOrchestrator`.
+1. Start with one Output Cache domain. Enable `Cache:EmitDiagnosticsHeaders` locally to inspect `X-CacheOrchestrator`.
 2. Add `IDomainDataCache` where object creation is expensive.
 3. Declare entity identity for dynamic detail endpoints.
 4. Move writes to `ICacheOrchestratorInvalidator` or the EF integration.

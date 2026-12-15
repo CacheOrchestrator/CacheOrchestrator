@@ -66,7 +66,7 @@ public class DefaultDomainKeyGeneratorTests
 
         string key = _sut.Generate(cfg, http);
 
-        key.Should().MatchRegex($"^co3:catalog:{cfg.VersionHex}:u:[0-9a-f]{{16}}$");
+        key.Should().MatchRegex($"^co3[.]1:catalog:{cfg.VersionHex}:u:[0-9a-f]{{16}}$");
     }
 
     [Fact]
@@ -80,7 +80,7 @@ public class DefaultDomainKeyGeneratorTests
         string key2 = _sut.Generate(cfg, http);
 
         key1.Should().Be(key2);
-        key1.Should().MatchRegex($"^co3:products:{cfg.VersionHex}:e:[0-9a-f]{{16}}$");
+        key1.Should().MatchRegex($"^co3[.]1:products:{cfg.VersionHex}:e:[0-9a-f]{{16}}$");
     }
 
     [Fact]
@@ -111,7 +111,7 @@ public class DefaultDomainKeyGeneratorTests
 
         string key = _sut.Generate(cfg, http);
 
-        key.Should().MatchRegex($"^co3:products:{cfg.VersionHex}:u:[0-9a-f]{{16}}$");
+        key.Should().MatchRegex($"^co3[.]1:products:{cfg.VersionHex}:u:[0-9a-f]{{16}}$");
     }
 
     [Fact]
@@ -638,5 +638,21 @@ public class DefaultDomainKeyGeneratorTests
             context.Request.Headers.Accept = accept;
 
         return context;
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void PathBase_SeparatesOnlyUrlKeys(bool publicAddress)
+    {
+        DomainHttpCacheOptions cfg = CreateConfig(varyOnPublicAddress: publicAddress);
+        DefaultHttpContext http = CreateHttpContext();
+        string root = _sut.Generate(cfg, http);
+        http.Request.PathBase = "/shop";
+        _sut.Generate(cfg, http).Should().NotBe(root);
+        http.Features.Set<ICacheOrchestratorFeature>(new CacheOrchestratorFeature { EntityKind = "items", ResourceId = "42" });
+        string entity = _sut.Generate(cfg, http);
+        http.Request.PathBase = PathString.Empty;
+        _sut.Generate(cfg, http).Should().Be(entity);
     }
 }

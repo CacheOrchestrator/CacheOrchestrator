@@ -38,6 +38,22 @@ public class EntityResourceIdFormatterTests
         act.Should().Throw<ArgumentNullException>();
     }
 
+    [Fact]
+    public void TimePk_MatchesTypedDependencyAtTickPrecision()
+    {
+        using var db = CreateBytes([1]);
+        var row = new TimeRow { Id = DateTime.UnixEpoch.AddTicks(1) };
+        string? formatted = EntityResourceIdFormatter.TryFormat(db.Entry(row));
+        Assert.Equal("1970-01-01T00:00:00.0000001", formatted);
+        Assert.Equal(formatted, Assert.Single(Entity.EntityCache.Create("item")
+            .DependsOn("times", DateTime.SpecifyKind(row.Id, DateTimeKind.Unspecified)).Footprint.DependsOn).ResourceId);
+    }
+
+    public sealed class TimeRow
+    {
+        public DateTime Id { get; set; }
+    }
+
     private static ByteDbContext CreateBytes(byte[] id)
     {
         DbContextOptions<ByteDbContext> options = new DbContextOptionsBuilder<ByteDbContext>()
@@ -62,6 +78,7 @@ public class EntityResourceIdFormatterTests
         }
 
         public DbSet<ByteRow> Rows => Set<ByteRow>();
+        public DbSet<TimeRow> Times => Set<TimeRow>();
     }
 
     private static GuidDbContext Create(Guid id)

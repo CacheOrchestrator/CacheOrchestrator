@@ -44,7 +44,9 @@ Misconfiguration (e.g. caching private user data as `public` without per-user va
 
 ### Diagnostic response headers
 
-By default the library emits **`X-CacheOrchestrator`** (hit/miss, domain, schedule phase). This is useful for operations and debugging but is client-visible. To disable diagnostic headers in production:
+The samples and labs in this repository set `Cache:EmitDiagnosticsHeaders` to `true` so you can inspect cache behavior through the `X-CacheOrchestrator` response header.
+
+If your production application is based on one of these examples, **we recommend setting `Cache:EmitDiagnosticsHeaders` to `false` in your production configuration**. This restores the library default and keeps domain names, version stamps, cache outcomes, schedule phases and timing details out of the response header.
 
 ```json
 {
@@ -52,4 +54,4 @@ By default the library emits **`X-CacheOrchestrator`** (hit/miss, domain, schedu
 }
 ```
 
-Metrics and tracing are unaffected. See [docs/reference/observability.md](docs/reference/observability.md).
+Disabling emission does not revoke copies already stored by browsers or shared caches. Purge affected Edge copies if needed. Metrics and tracing are unaffected. See [docs/reference/observability.md](docs/reference/observability.md).

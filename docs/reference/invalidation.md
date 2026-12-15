@@ -38,7 +38,7 @@ When you deploy a content update, bump `Version` (and reload configuration).
 - Data Cache keys include the version hex
 - Old entries expire by TTL (no mass delete)
 
-For an Edge-enabled domain, a Version change through configuration reload or the Management/Admin API automatically enqueues a domain-tag purge. HttpBus peers apply a distributed runtime Version without duplicating the origin's Edge purge; shared configuration reloads are observed independently by every process and may enqueue idempotent duplicates. Browser copies retain the cache policy they received.
+For an Edge-enabled domain, a Version change through configuration reload or the Management/Admin API attempts to enqueue a domain-tag purge. For runtime Version updates check `LocalInvalidationErrors` on the [management result](admin.md). HttpBus peers apply a distributed runtime Version without duplicating the origin's Edge purge; shared configuration reloads are observed independently by every process and may enqueue idempotent duplicates. Browser copies retain the cache policy they received.
 
 If `Version` is omitted, the library uses `"1"` and logs a warning (keys stable across restarts).
 
@@ -97,7 +97,22 @@ Empty input (null domain, no tags) → `CacheInvalidationResult.Skipped(...)` wi
 
 `ICacheInvalidationObserver` receives exactly one before/after pair per public invalidation call. `InvalidateDomainsAsync` reports `CacheInvalidationKind.Domains`; inspect `result.Parts` in the after callback for individual domain, store, and cluster outcomes. Call `InvalidateDomainAsync` separately only when separate observer operations are intentional.
 
-Invalidation and a concurrent cache fill can race: a fill that completes after eviction may publish a new entry under the same Version. When a release needs a strong generation boundary, change the domain Version so old and new fills cannot share physical keys.
+### Isolating concurrent entity reads
+
+Successful invalidation evicts matching entries. A read already in progress can still cache an older value under the same key after eviction.
+
+| What the application needs | What to use |
+|---|---|
+| Evict a product after a write when a late result is acceptable | Call `InvalidateEntityAsync` after commit or use [EF Core invalidation](ef-core-invalidation.md). |
+| Keep a late read of the previous price out of subsequent HTTP reads | Bind `AddEntityRevisionContract` to the product route and update the revision with the price. |
+| Isolate an entire release of a catalog | Switch every host to a new domain `Version`. Readers using the new version use different keys for the whole domain. |
+
+For frequently updated detail routes, register a named `AddEntityRevisionContract` and bind it with `.WithCacheIdentity(["GET", "HEAD"], "product-revision")`. See the [runnable registration and endpoint](../../samples/CacheOrchestrator.Sample/Program.cs). OC and DC share the revision while the domain, entity kind and resource ID stay unchanged. Switching any of them triggers another read, including after a missing revision. Both OC and HTTP DC include the revision and the contract name. A late fill under the old revision remains unreachable to readers that see the new one. Tag invalidation still helps reclaim entries.
+
+- Use an authoritative revision that changes atomically with every relevant write, including deletion and recreation. All hosts need the same view. A stale replica, a local counter or a timestamp with insufficient precision can defeat this guarantee.
+- The resolver runs even on OC hits. Prefer a cheap row version. Return null or blank to bypass both server caches when no revision is available. Exceptions propagate. The contract is a singleton, so resolve request-scoped services from the current context.
+- The contract protects new server reads. An in-flight caller can still finish with the earlier value. Methods bound to a revision contract suppress automatic `Version` and `Resource` ETags even when Output Cache is off. The endpoint can set a representation-specific validator that changes with the revision. For immediate reads at the origin set `ClientCache.Cacheability` to `NoStore` and disable Edge.
+- When one method needs multiple identity inputs, use a single custom contract that combines them. The revision helper occupies the method's identity binding.
 
 ### Tag formats (`CacheTags`)
 
@@ -132,7 +147,9 @@ public async Task<ActionResult<IReadOnlyList<Product>>> List(...) { /* GetOrSetE
 
 ### Observers (audit / webhooks)
 
-Register one or more `ICacheInvalidationObserver` implementations. They run in DI registration order on the **same process** that called the invalidator. Exceptions from observers are logged and **do not** fail invalidation.
+Register one or more `ICacheInvalidationObserver` implementations. They run in DI registration order on the **same process** that called the invalidator. Exceptions from observers are logged and **do not** fail local eviction. Exceptions from after-observers, including Edge queue timeouts, also appear in `Errors` without their exception messages. Later background delivery failures are visible in logs and metrics only.
+
+For remote invalidations the [HTTP bus](cluster-bus.md) reports after-observer failures separately as `observerWarningCount` when local eviction succeeds. The sender logs the warning. Retrying the same command ID within the deduplication window returns the previous outcome without invoking the observer again.
 
 Simple audit hook:
 
@@ -159,6 +176,8 @@ builder.Services.AddSingleton<ICacheInvalidationObserver, AuditInvalidationObser
 Observers are **audit/webhooks on this process only**. Cross-instance purge is the [cluster bus](cluster-bus.md) or Redis Fusion backplane — see [Multi-instance invalidation](#multi-instance-invalidation).
 
 ### Implementation notes
+
+The ASP.NET Core adapter overlaps up to eight Output Cache tag evictions per invalidation call. Cancellation stops new dispatches and waits for started calls. Errors retain tag order. If any calls were interrupted or skipped, `OutputSucceeded` is false and `Errors` ends the Output Cache section with a single count of interrupted and unstarted tags. Custom `IHttpCacheInvalidationSink` implementations are called serially. Pass a cancellation token with an overall time budget to cover all stores and peer calls. For large writes, compare targeted eviction with `EfCoreOnBulk.Kind` or a version change, accounting for the additional cold reads after broader eviction.
 
 1. Normalize domain / resource id  
 2. Resolve the Data Cache instance from domain options for domain and entity APIs

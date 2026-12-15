@@ -129,7 +129,7 @@ public sealed class EntitySet<T>
             Value,
             _memberKind,
             _memberIds,
-            _extra.WithDependsOn([new EntityRef(entityKind, FormatId(resourceId))]));
+            _extra.WithDependsOn(ResourceId.Dependencies(entityKind, resourceId)));
     }
 
     /// <summary>Adds per-row dependencies derived from each element.</summary>
@@ -162,9 +162,8 @@ public sealed class EntitySet<T>
         {
             T item = Value[i];
             string kind = kindSelector(item);
-            string id = FormatId(idSelector(item));
-            if (!string.IsNullOrWhiteSpace(kind) && !string.IsNullOrWhiteSpace(id))
-                refs.Add(new EntityRef(kind, id));
+            if (!string.IsNullOrWhiteSpace(kind))
+                refs.AddRange(ResourceId.Dependencies(kind, idSelector(item)));
         }
 
         return new EntitySet<T>(Value, _memberKind, _memberIds, _extra.WithDependsOn(refs));
@@ -190,7 +189,7 @@ public sealed class EntitySet<T>
             Value,
             _memberKind,
             _memberIds,
-            _extra.WithAliases([new EntityRef(entityKind, FormatId(resourceId))]));
+            _extra.WithAliases([new EntityRef(entityKind, ResourceId.Format(resourceId))]));
     }
 
     private static (IReadOnlyList<T> List, IReadOnlyList<string> Ids) Materialize(
@@ -219,20 +218,11 @@ public sealed class EntitySet<T>
         foreach (T item in items)
         {
             list.Add(item);
-            string id = FormatId(idSelector(item));
+            string id = ResourceId.Format(idSelector(item));
             if (!string.IsNullOrWhiteSpace(id))
                 ids.Add(id);
         }
 
         return (list, ids);
-    }
-
-    private static string FormatId<TId>(TId id) where TId : notnull
-    {
-        return id switch
-        {
-            IFormattable f => f.ToString(null, System.Globalization.CultureInfo.InvariantCulture),
-            _ => id.ToString() ?? string.Empty
-        };
     }
 }

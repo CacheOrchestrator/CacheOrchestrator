@@ -1,3 +1,4 @@
+using CacheOrchestrator.Identity;
 using Microsoft.AspNetCore.Mvc.ApplicationModels;
 
 namespace CacheOrchestrator.OutputCache;
@@ -8,8 +9,8 @@ namespace CacheOrchestrator.OutputCache;
 /// </summary>
 /// <remarks>
 /// Action-level attributes override controller-level attributes. Registered automatically by
-/// <c>AddCacheOrchestrator</c>. Cache identity attributes use <c>IEndpointMetadataProvider</c>
-/// and do not need this convention.
+/// <c>AddCacheOrchestrator</c>. MVC retains identity attributes but does not invoke
+/// their metadata providers, so bind them while the action model is being built.
 /// </remarks>
 internal sealed class CacheDomainConvention : IApplicationModelConvention
 {
@@ -34,7 +35,34 @@ internal sealed class CacheDomainConvention : IApplicationModelConvention
 
                 if (actionAttr is not null)
                     action.Filters.Add(EndpointConventionBuilderExtensions.CreatePolicy(actionAttr));
+
+                BindIdentity(controller, action);
             }
+        }
+    }
+
+    private static void BindIdentity(ControllerModel controller, ActionModel action)
+    {
+        CacheIdentityEndpointMetadata? metadata = null;
+        foreach (object attribute in controller.Attributes.Concat(action.Attributes))
+        {
+            if (attribute is CacheIdentityAttribute named)
+                Add(named.Methods, CacheIdentityBinding.CreateNamed(named.ContractName));
+            else if (attribute is ContentHashCacheIdentityAttribute hash)
+                Add(hash.Methods, CacheIdentityBinding.CreateContentHash(hash.MaxBodyBytes));
+        }
+
+        if (metadata is not null)
+        {
+            foreach (SelectorModel selector in action.Selectors)
+                selector.EndpointMetadata.Add(metadata);
+        }
+
+        void Add(string[] methods, CacheIdentityBinding binding)
+        {
+            metadata ??= new CacheIdentityEndpointMetadata();
+            foreach (string method in CacheIdentityEndpointExtensions.NormalizeMethods(methods))
+                metadata.AddBinding(method, binding, action.DisplayName);
         }
     }
 }

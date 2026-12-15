@@ -30,7 +30,7 @@ public static class GettingStartedEndpoints
             {
                 // Artificial delay so FACTORY stays visible in the playground.
                 await Task.Delay(200, token).ConfigureAwait(false);
-                PlaygroundProduct? row = await store.GetAsync(id.ToString(), token).ConfigureAwait(false);
+                PlaygroundProduct? row = await store.GetAsync(id.ToString(System.Globalization.CultureInfo.InvariantCulture), token).ConfigureAwait(false);
                 return row is null ? null : new Product(id, row.Name, row.Price);
             }, cancellationToken).ConfigureAwait(false);
 
@@ -49,19 +49,15 @@ public static class GettingStartedEndpoints
             CancellationToken cancellationToken) =>
         {
             await store.UpsertAsync(
-                id.ToString(),
+                id.ToString(System.Globalization.CultureInfo.InvariantCulture),
                 request.Name,
                 request.Price,
                 DateTimeOffset.UtcNow,
                 cancellationToken).ConfigureAwait(false);
 
-            await invalidator.InvalidateEntityAsync(
-                "catalog",
-                "products",
-                id,
-                cancellationToken).ConfigureAwait(false);
-
-            return Results.NoContent();
+            bool complete = await ProductCache.InvalidateAsync(
+                invalidator, id.ToString(System.Globalization.CultureInfo.InvariantCulture), app.Logger).ConfigureAwait(false);
+            return complete ? Results.NoContent() : ProductCache.Incomplete();
         });
     }
 
