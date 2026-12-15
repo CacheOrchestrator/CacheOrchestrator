@@ -146,6 +146,8 @@ Use a contract when **Url or raw body hash is the wrong cache key** for your bus
 
 A custom named contract makes the bound method server-cache-only. The response policy sends `no-store` and bypasses Edge on both hits and misses, including requests where the contract returns material. Otherwise an external cache could answer the next draft request before the contract runs. With Output Cache off, Data Cache evaluates the contract on demand. A client-only response needs no contract execution. The built-in `AddEntityRevisionContract` only controls server entries and suppresses generated ETags. Set client and Edge policy separately for revisioned data.
 
+**Content-hash is server-only.** On a domain endpoint, GET and POST bodies can distinguish two responses at the same URL. Browsers and Edge caches cannot use the server's body hash to select the right response. The policy sends `Cache-Control: no-store`, bypasses Edge and omits generated ETags on hits, misses and oversized requests, even with Output Cache switched off. Output Cache and Data Cache can still reuse entries for matching request bodies within the limit.
+
 Content-hash keys on the entire raw body (good for opaque GraphQL documents). A contract encodes *your* notion of “same search”.
 
 ### Contract registration
@@ -357,7 +359,7 @@ POST examples stay in [DX examples](#dx-examples) and the [Minimal API vs MVC](#
 
 | Mechanism | When | Effect |
 |-----------|------|--------|
-| Roslyn analyzer **COIDENTITY001** | `dotnet build` / IDE, on attributes | Compile-time error if the same method is bound twice on one action |
+| Roslyn analyzer **COIDENTITY001** | `dotnet build` / IDE, on attributes | Compile-time error for duplicate HTTP methods on one action, including a public action inherited by a controller with its own binding |
 | Fluent / endpoint registration | `With*` conventions when metadata is applied | `InvalidOperationException` (endpoint + method) before the app serves requests |
 | Contract catalog | Host start / lazy resolve | Unknown contract name → `InvalidOperationException` |
 | Host build / integration tests | Building a web host with fluent duplicates | Surfaces fluent duplicates that the analyzer does not see in `Program.cs` |

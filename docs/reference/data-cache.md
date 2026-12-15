@@ -68,6 +68,19 @@ public class ProductsController : ControllerBase
 }
 ```
 
+### Reads spanning two domains
+
+An endpoint bound to `catalog` can switch its data snapshot to `prices` with `EnsureDomainOptions(http, "prices")`. A subsequent entity read for product 1 uses the `prices` Data Cache. The HTTP response and its Edge tags still belong to `catalog`, including when the data read hits a warm entry. Invalidating only `prices` leaves the old response available in Output Cache or at the edge.
+
+Prefer a single domain when the data and response change together. For separate domains, invalidate the source first and then every affected response domain after committing the write. For the same product identity on both sides, use the following calls.
+
+```csharp
+var data = await invalidator.InvalidateEntityAsync("prices", "product", 1, cancellationToken);
+var response = await invalidator.InvalidateEntityAsync("catalog", "product", 1, cancellationToken);
+```
+
+Check both results, including `Errors` and any peer failures. Each domain routes its own Edge purge. If you cannot enumerate affected responses, disable Output Cache and Edge on that endpoint and choose an appropriate client policy. Browser copies retain their original freshness lifetime. See [in-flight reads](invalidation.md#isolating-concurrent-entity-reads) for concurrent writes.
+
 ### Data Cache only (no Output Cache domain)
 
 When the endpoint has no Output Cache domain, pass the name:

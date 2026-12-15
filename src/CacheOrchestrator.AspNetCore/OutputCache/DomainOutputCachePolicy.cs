@@ -276,11 +276,12 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
         bool eligibleMethod = identityMeta is null
             ? HttpMethods.IsGet(http.Request.Method) || HttpMethods.IsHead(http.Request.Method)
             : identityMeta.TryGetBinding(http.Request.Method, out identityBinding);
-        // Browser and Edge lookups happen before a custom contract can reject a draft.
+        // Browser and Edge keys omit request bodies and cannot honor a custom contract bypass.
         // Revision contracts only isolate server entries and keep their client policy.
         bool serverOnly = opts.VaryByCookiesArray is { Length: > 0 }
             || (opts.VaryByHeadersArray is { } headers
                 && Array.Exists(headers, static name => CacheVaryMaterializer.IsSensitiveHeader(name?.Trim() ?? string.Empty)))
+            || identityBinding?.Kind == CacheIdentityKind.ContentHash
             || identityBinding?.Contract is not (null or CacheIdentityServiceCollectionExtensions.RevisionContract);
         ClientCacheClass? clientPolicy = serverOnly ? ClientCacheClass.NoStore : null;
         if (!eligibleMethod)

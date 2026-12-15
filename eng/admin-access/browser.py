@@ -82,7 +82,10 @@ for path in ["/", "/styles.css", "/scalar", "/openapi/v1.json", "/api/instances"
 # Read back the domain state across the real fan-out API before and after writes.
 def version():
     rows = json.load(operator.open(SITE + "/api/domains", timeout=10))["data"]
-    return next(row["version"] for row in rows if row["name"] == "hello")
+    for row in rows:
+        if row["name"] == "hello":
+            return row["version"]
+    raise AssertionError("Missing hello domain. Check the Minimal origin and its Admin API configuration.")
 
 
 before = version()

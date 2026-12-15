@@ -176,7 +176,7 @@ export async function renderOperations(params, isCurrent = beginNavigation()) {
   actionEl.addEventListener("change", mountActionPanel);
   mountActionPanel();
 
-  function renderModeUsed(result) {
+  function renderModeUsed(result, operation) {
     const meta = $("#opModeUsed");
     if (!result) {
       meta.textContent = "No operation yet.";
@@ -193,7 +193,9 @@ export async function renderOperations(params, isCurrent = beginNavigation()) {
     const outcome = result.outcome
       ? ` · <span class="badge ${result.outcome === "success" ? "ok" : "bad"}">${esc(result.outcome)}</span>`
       : "";
-    meta.innerHTML = `${badge} · ${dist}${origin}${outcome}<br/><span class="muted">${esc(result.distributionSummary || "")}</span>`;
+    const stamp = operation === "version" && result.data?.effective?.version;
+    const version = stamp ? ` · Applied version <code>${esc(stamp)}</code>` : "";
+    meta.innerHTML = `${badge} · ${dist}${origin}${outcome}${version}<br/><span class="muted">${esc(result.distributionSummary || "")}</span>`;
   }
 
   function renderWriteAlert(result) {
@@ -367,7 +369,7 @@ export async function renderOperations(params, isCurrent = beginNavigation()) {
         });
       }
       if (!isCurrent()) return;
-      renderModeUsed(result);
+      renderModeUsed(result, a);
       renderWriteAlert(result);
       out.textContent = formatResultJson(result);
       shell.refreshHeader();
@@ -375,7 +377,7 @@ export async function renderOperations(params, isCurrent = beginNavigation()) {
       if (!isCurrent()) return;
       const body = err?.body;
       if (err?.status === 409 && body && Array.isArray(body.results)) {
-        renderModeUsed(body);
+        renderModeUsed(body, a);
         renderWriteAlert(body);
         out.textContent = formatResultJson(body);
         shell.refreshHeader();

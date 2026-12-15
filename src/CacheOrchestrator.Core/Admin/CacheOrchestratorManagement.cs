@@ -378,6 +378,7 @@ internal sealed class CacheOrchestratorManagement : ICacheOrchestratorManagement
             effective = _domainConfig.GetDomainConfig(normalizedDomain);
         }
 
+        List<string> localErrors = [];
         for (int i = 0; i < _versionChangeObservers.Length; i++)
         {
             IDomainVersionChangeObserver observer = _versionChangeObservers[i];
@@ -388,10 +389,12 @@ internal sealed class CacheOrchestratorManagement : ICacheOrchestratorManagement
             }
             catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
+                localErrors.Add(ex is TimeoutException
+                    ? "Version change observer timed out."
+                    : "Version change observer failed.");
                 _logger.LogWarning(
-                    ex,
-                    "IDomainVersionChangeObserver.OnDomainVersionChangedAsync failed ({Observer})",
-                    observer.GetType().Name);
+                    "Version change observer {Observer} failed for {Domain} ({ErrorType})",
+                    observer.GetType().Name, normalizedDomain, ex.GetType().Name);
             }
         }
 
@@ -410,7 +413,8 @@ internal sealed class CacheOrchestratorManagement : ICacheOrchestratorManagement
         {
             Domain = normalizedDomain,
             Effective = effective,
-            ClusterPublish = clusterPublish
+            ClusterPublish = clusterPublish,
+            LocalInvalidationErrors = localErrors
         };
     }
 

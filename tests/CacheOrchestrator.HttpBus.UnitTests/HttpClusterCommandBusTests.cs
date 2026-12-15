@@ -411,6 +411,30 @@ public class HttpClusterCommandBusTests
         result.AllSucceeded.Should().Be(expected);
     }
 
+    [Theory]
+    [InlineData(1, true, "products", "[]", true)]
+    [InlineData(1, false, "products", "[]", false)]
+    [InlineData(1, true, "other", "[]", false)]
+    [InlineData(1, true, "products", """["unclassified"]""", false)]
+    [InlineData(-1, true, "products", "[]", false)]
+    public async Task PublishAsync_ObserverWarningsRequireConfirmedEviction(
+        int count, bool data, string domain, string errors, bool expected)
+    {
+        var command = CreateCommand("a");
+        string body = $$$"""
+            {"status":"Applied","commandId":"{{{command.CommandId}}}","commandType":"InvalidateCommand",
+             "succeeded":true,"applied":true,"observerWarningCount":{{{count}}},
+             "invalidation":{"succeeded":true,"dataCacheSucceeded":{{{data.ToString().ToLowerInvariant()}}},
+              "outputSucceeded":true,"tags":["domain:{{{domain}}}"],"scope":"products","errors":{{{errors}}}}}
+            """;
+        var membership = Substitute.For<IClusterMembership>();
+        membership.GetPeersAsync(Arg.Any<CancellationToken>()).Returns(
+            [new ClusterPeer("b", new Uri("http://127.0.0.1:5002"))]);
+        var bus = CreateBus(membership, "a", true, new RecordingHandler([], HttpStatusCode.OK, body));
+        var result = await bus.PublishAsync(command, TestContext.Current.CancellationToken);
+        Assert.Equal(expected, result.AllSucceeded);
+    }
+
     [Fact]
     public async Task PublishAsync_IncompleteBodyHonorsPeerTimeout()
     {

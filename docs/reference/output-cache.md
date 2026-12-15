@@ -137,7 +137,9 @@ app.MapGet(...).CacheOutputWithDomainAttribute();
 |-----------|--------|
 | No identity metadata and not GET/HEAD | No output caching |
 | Identity metadata present, method has no binding | No output caching |
-| Identity contract / content-hash returns null (or body oversize) | Bypass this request |
+| Content-hash within the size limit | Allow server caching by body hash. Send client `no-store`, bypass Edge and omit generated ETags. |
+| Content-hash over the size limit | Bypass both server caches. Keep the same response restrictions and the complete request body. |
+| Identity contract returns null | Bypass this request |
 | Request `Cache-Control: no-store` | Bypass; client `no-store` |
 | Auth signal matches `AuthBypassMode` (default `AuthenticatedOrAuthorization`) | Bypass; client blocked |
 | `AuthBypassMode: Never` | Cache allowed; optional `auth-user` vary |
@@ -162,7 +164,7 @@ Declare representation headers in `VaryByHeaders` or call `AddHeader` in a contr
 
 **Upgrading from 3.0.** The new Output Cache policy generation makes existing OC entries unreachable to upgraded instances. Expect cold OC reads during rollout. Data Cache keys change for contributions using [reserved materializer names](vary.md#reserved-vary-names). Drain old instances and purge affected Edge copies when tightening visibility. Previously delivered browser copies follow their original freshness policy.
 
-**ETag** defaults to `Auto`. A domain-only endpoint uses `Version` (generation). An endpoint with an entity kind uses `None`, including collections. Explicit `Version`, `Resource` (per URL or ID) and `None` override this selection. [Revision-bound methods](invalidation.md#isolating-concurrent-entity-reads) and strict domains suppress generated ETags. See [domain-profiles.md](../guide/domain-profiles.md).
+**ETag** defaults to `Auto`. A domain-only endpoint uses `Version` (generation). An endpoint with an entity kind uses `None`, including collections. Explicit `Version`, `Resource` (per URL or ID) and `None` override this selection. [Revision-bound methods](invalidation.md#isolating-concurrent-entity-reads), [content-hash bindings](cache-identity.md) and strict domains suppress generated ETags. See [domain-profiles.md](../guide/domain-profiles.md).
 
 **Request lifetime.** Route identity is available to entity helpers even when authentication or a request directive bypasses caching. An explicit Data Cache domain changes subsequent data operations. The endpoint keeps its original Output Cache status policy, response tags and client headers. Each HTTP data operation passes the snapshot used to build its key through to Core, including when configuration reloads during the request.
 

@@ -1,5 +1,6 @@
 using CacheOrchestrator.Cluster;
 using CacheOrchestrator.Configuration;
+using CacheOrchestrator.Invalidation;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.OutputCaching;
@@ -143,6 +144,15 @@ internal static class ClusterReceiveApi
                 return Results.Json(new { applied = false, reason = "origin-is-self" }, JsonOptions);
 
             ClusterCommandResult result = await handler.ApplyLocalAsync(command, cancellationToken).ConfigureAwait(false);
+            CacheInvalidationResult? invalidation = result.Invalidation;
+            int? observerWarningCount = null;
+            if (command is InvalidateCommand && result.Succeeded
+                && invalidation?.BeforeObserverFailures is { Succeeded: true } eviction)
+            {
+                observerWarningCount = invalidation.Errors.Count - eviction.Errors.Count;
+                invalidation = eviction;
+            }
+
             int statusCode = result.Status switch
             {
                 ClusterCommandStatus.Rejected => StatusCodes.Status400BadRequest,
@@ -156,7 +166,8 @@ internal static class ClusterReceiveApi
                 status = result.Status.ToString(),
                 reason = result.Reason,
                 localMutationApplied = result.LocalMutationApplied,
-                invalidation = result.Invalidation,
+                invalidation,
+                observerWarningCount,
                 errors = result.Errors,
                 commandId = command.CommandId,
                 commandType = command.GetType().Name

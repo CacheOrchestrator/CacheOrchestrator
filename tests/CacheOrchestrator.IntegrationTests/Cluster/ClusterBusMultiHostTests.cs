@@ -188,6 +188,65 @@ public class ClusterBusMultiHostTests
         };
     }
 
+    [Fact]
+    public async Task RemoteObserverFailure_ConfirmsEvictionAndDuplicateWithoutRepeatingObserver()
+    {
+        var observer = new FailOnceObserver();
+        await using var reader = await StartHostOnPortAsync("reader", "warnings", "catalog", "/items",
+            GetFreePort(), [], "bus-key", false,
+            configureServices: (services, _) => services.AddSingleton<ICacheInvalidationObserver>(observer));
+        await using var writer = await StartHostOnPortAsync("writer", "warnings", "catalog", "/items",
+            GetFreePort(), [("reader", reader.BaseUrl)], "bus-key", false);
+        var bus = writer.App.Services.GetRequiredService<IClusterCommandBus>();
+        var command = new InvalidateCommand
+        {
+            Namespace = "warnings",
+            OriginInstanceId = "writer",
+            TimestampUtc = DateTimeOffset.UtcNow,
+            CommandId = Guid.NewGuid(),
+            Domain = "catalog",
+            Scope = "catalog",
+            Kind = CacheInvalidationKind.Domain,
+            Tags = ["domain:catalog"]
+        };
+
+        await reader.Client.GetStringAsync("/items", Ct);
+        foreach (var delivery in new[] { command, command, command with { CommandId = Guid.NewGuid() } })
+        {
+            var result = await bus.PublishAsync(delivery, Ct);
+            Assert.True(Assert.Single(result.Peers).Succeeded);
+            await reader.Client.GetStringAsync("/items", Ct);
+            int expected = delivery.CommandId == command.CommandId ? 1 : 2;
+            Assert.Equal(expected, observer.Calls);
+            Assert.Equal(expected + 1, reader.Hits.Count);
+
+            using var content = CreateCommandContent(delivery);
+            using var repeat = await reader.Client.PostAsync("/cache-admin/local/cluster/apply", content, Ct);
+            repeat.EnsureSuccessStatusCode();
+            using var receipt = JsonDocument.Parse(await repeat.Content.ReadAsStringAsync(Ct));
+            var root = receipt.RootElement;
+            Assert.Equal("AlreadyApplied", root.GetProperty("status").GetString());
+            Assert.Equal(0, root.GetProperty("invalidation").GetProperty("errors").GetArrayLength());
+            if (delivery.CommandId == command.CommandId)
+                Assert.Equal(1, root.GetProperty("observerWarningCount").GetInt32());
+            else
+                Assert.False(root.TryGetProperty("observerWarningCount", out _));
+            Assert.Equal(expected, observer.Calls);
+        }
+    }
+
+    private sealed class FailOnceObserver : ICacheInvalidationObserver
+    {
+        public int Calls { get; private set; }
+
+        public ValueTask OnBeforeInvalidateAsync(CacheInvalidationContext context, CancellationToken cancellationToken)
+            => ValueTask.CompletedTask;
+
+        public ValueTask OnAfterInvalidateAsync(CacheInvalidationContext context, CacheInvalidationResult result,
+            CancellationToken cancellationToken)
+            => ++Calls == 1 ? ValueTask.FromException(new TimeoutException()) : ValueTask.CompletedTask;
+    }
+
     private static int GetFreePort()
     {
         TcpListener listener = new(IPAddress.Loopback, 0);

@@ -629,6 +629,7 @@ internal sealed class CacheOrchestratorInvalidator : ICacheOrchestratorInvalidat
                 result = new CacheInvalidationResult(result.Scope, result.Tags, result.DataCacheSucceeded,
                     result.OutputSucceeded, [.. result.Errors, error], result.ClusterPublish, result.IsSkipped)
                 {
+                    BeforeObserverFailures = result.BeforeObserverFailures ?? result,
                     Parts = result.Parts
                 };
             }

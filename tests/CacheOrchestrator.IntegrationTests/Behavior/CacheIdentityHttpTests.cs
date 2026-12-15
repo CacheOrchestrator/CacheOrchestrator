@@ -175,9 +175,9 @@ public class CacheIdentityHttpTests
         response.StatusCode.Should().Be(HttpStatusCode.OK);
         string body = await response.Content.ReadAsStringAsync(TestContext.Current.CancellationToken);
         body.Should().Be(payload);
-        response.Headers.Vary.Should().Contain("Accept-Encoding");
-        response.Headers.TryGetValues("X-CacheOrchestrator", out IEnumerable<string>? x).Should().BeTrue();
-        string.Join(',', x!).Should().NotContain("oc=hit");
+        response.Headers.CacheControl!.NoStore.Should().BeTrue();
+        response.Headers.ETag.Should().BeNull();
+        response.Headers.GetValues("X-CacheOrchestrator").Single().Should().Contain("oc=bypass");
     }
 
     private sealed record SearchInput(string Query);

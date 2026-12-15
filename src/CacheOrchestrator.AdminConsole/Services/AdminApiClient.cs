@@ -189,7 +189,7 @@ public sealed class AdminApiClient : IAdminApiClient
             {
                 if ((int)response.StatusCode == StatusCodes.Status503ServiceUnavailable
                     && typeof(TResponse) == typeof(AdminDomainMutationResultDto)
-                    && TryReadAppliedSettings(raw) is { } applied)
+                    && TryReadAppliedMutation(raw) is { } applied)
                 {
                     return new InstanceCallOutcome<TResponse>
                     {
@@ -198,7 +198,7 @@ public sealed class AdminApiClient : IAdminApiClient
                         Succeeded = false,
                         LocalApplied = true,
                         Value = (TResponse)(object)applied,
-                        Error = "Settings applied locally. Invalidation incomplete. " + string.Join(", ", applied.LocalInvalidationErrors),
+                        Error = "Change applied locally. Invalidation incomplete. " + string.Join(", ", applied.LocalInvalidationErrors),
                         PeerFailures = applied.ClusterPublish?.Failures
                             .Where(p => p is not null && !string.IsNullOrWhiteSpace(p.PeerId))
                             .Select(p => new AdminApiPeerFailureDto { PeerId = p.PeerId, Error = p.Error }).ToArray() ?? [],
@@ -463,13 +463,13 @@ public sealed class AdminApiClient : IAdminApiClient
         return trimmed;
     }
 
-    private sealed record IncompleteSettings(bool LocalApplied, AdminDomainMutationResultDto? Result);
+    private sealed record IncompleteMutation(bool LocalApplied, AdminDomainMutationResultDto? Result);
 
-    private static AdminDomainMutationResultDto? TryReadAppliedSettings(string raw)
+    private static AdminDomainMutationResultDto? TryReadAppliedMutation(string raw)
     {
         try
         {
-            var body = JsonSerializer.Deserialize<IncompleteSettings>(raw, JsonOptions);
+            var body = JsonSerializer.Deserialize<IncompleteMutation>(raw, JsonOptions);
             return body is { LocalApplied: true, Result.LocalInvalidationErrors.Count: > 0 } ? body.Result : null;
         }
         catch (JsonException)

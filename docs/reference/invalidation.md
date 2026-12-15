@@ -38,7 +38,7 @@ When you deploy a content update, bump `Version` (and reload configuration).
 - Data Cache keys include the version hex
 - Old entries expire by TTL (no mass delete)
 
-For an Edge-enabled domain, a Version change through configuration reload or the Management/Admin API automatically enqueues a domain-tag purge. HttpBus peers apply a distributed runtime Version without duplicating the origin's Edge purge; shared configuration reloads are observed independently by every process and may enqueue idempotent duplicates. Browser copies retain the cache policy they received.
+For an Edge-enabled domain, a Version change through configuration reload or the Management/Admin API attempts to enqueue a domain-tag purge. For runtime Version updates check `LocalInvalidationErrors` on the [management result](admin.md). HttpBus peers apply a distributed runtime Version without duplicating the origin's Edge purge; shared configuration reloads are observed independently by every process and may enqueue idempotent duplicates. Browser copies retain the cache policy they received.
 
 If `Version` is omitted, the library uses `"1"` and logs a warning (keys stable across restarts).
 
@@ -148,6 +148,8 @@ public async Task<ActionResult<IReadOnlyList<Product>>> List(...) { /* GetOrSetE
 ### Observers (audit / webhooks)
 
 Register one or more `ICacheInvalidationObserver` implementations. They run in DI registration order on the **same process** that called the invalidator. Exceptions from observers are logged and **do not** fail local eviction. Exceptions from after-observers, including Edge queue timeouts, also appear in `Errors` without their exception messages. Later background delivery failures are visible in logs and metrics only.
+
+For remote invalidations the [HTTP bus](cluster-bus.md) reports after-observer failures separately as `observerWarningCount` when local eviction succeeds. The sender logs the warning. Retrying the same command ID within the deduplication window returns the previous outcome without invoking the observer again.
 
 Simple audit hook:
 

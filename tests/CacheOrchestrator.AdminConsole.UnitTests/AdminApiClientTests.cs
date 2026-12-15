@@ -13,10 +13,13 @@ namespace CacheOrchestrator.AdminConsole.UnitTests;
 public class AdminApiClientTests
 {
     [Theory]
-    [InlineData(false, false)]
-    [InlineData(true, false)]
-    [InlineData(true, true)]
-    public async Task AppliedSettings503_PreservesLocalAndPeerErrors(bool applied, bool peer)
+    [InlineData(false, false, false)]
+    [InlineData(true, false, false)]
+    [InlineData(true, true, false)]
+    [InlineData(false, false, true)]
+    [InlineData(true, false, true)]
+    [InlineData(true, true, true)]
+    public async Task AppliedMutation503_PreservesLocalAndPeerErrors(bool applied, bool peer, bool version)
     {
         string payload = applied ? """
             {"localApplied":true,"result":{"domain":"catalog","localInvalidationErrors":["output-cache"],
@@ -27,7 +30,9 @@ public class AdminApiClientTests
             payload = payload.Replace("""{"peerId":"b","succeeded":false,"error":"timeout"}""", "");
         var client = CreateSut(new RecordingHandler((_, _) => JsonResponse(payload, HttpStatusCode.ServiceUnavailable)), "key");
         var target = new AdminInstanceOptions { Id = "a", Url = "http://a" };
-        var result = await client.PatchSettingsAsync(target, "catalog", new() { Settings = [] }, TestContext.Current.CancellationToken);
+        var result = version
+            ? await client.SetVersionAsync(target, "catalog", new() { Version = "v2" }, TestContext.Current.CancellationToken)
+            : await client.PatchSettingsAsync(target, "catalog", new() { Settings = [] }, TestContext.Current.CancellationToken);
         Assert.False(result.Succeeded);
         Assert.Equal(503, result.StatusCode);
         Assert.Equal(applied, result.LocalApplied);
@@ -36,10 +41,12 @@ public class AdminApiClientTests
         var options = Microsoft.Extensions.Options.Options.Create(new AdminConsoleOptions { Instances = [target] });
         var reachability = new InstanceReachabilityCache(options, TimeProvider.System);
         var fanOut = new AdminFanOutService(client, options, reachability);
-        var write = await fanOut.PatchSettingsAsync("catalog", new()
-        {
-            Settings = new() { ["outputCache.ttlSeconds"] = System.Text.Json.JsonSerializer.SerializeToElement(10) }
-        }, TestContext.Current.CancellationToken);
+        var write = version
+            ? await fanOut.SetVersionAsync("catalog", new() { Version = "v2" }, TestContext.Current.CancellationToken)
+            : await fanOut.PatchSettingsAsync("catalog", new()
+            {
+                Settings = new() { ["outputCache.ttlSeconds"] = System.Text.Json.JsonSerializer.SerializeToElement(10) }
+            }, TestContext.Current.CancellationToken);
         Assert.Equal(!applied, reachability.ShouldSkipUnreachable(target.Id));
         if (applied)
         {

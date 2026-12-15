@@ -20,6 +20,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using System.Collections.Concurrent;
+using System.Net.Http.Json;
 using System.Security.Claims;
 using System.Text.Json;
 
@@ -458,10 +459,6 @@ public class CloudflareOutputCacheHttpTests
     {
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
         builder.Logging.ClearProviders();
-        if (kestrel)
-            builder.WebHost.UseUrls("http://127.0.0.1:0");
-        else
-            builder.WebHost.UseTestServer();
         // The net10 test output includes the sample appsettings.json with explicit catalog TTLs.
         builder.Configuration.Sources.Clear();
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
@@ -484,6 +481,10 @@ public class CloudflareOutputCacheHttpTests
             ["Cache:Domains:catalog:Edge:Instance"] = "edge",
             ["Cache:Domains:catalog:Edge:TtlSeconds"] = "600"
         });
+        if (kestrel)
+            builder.WebHost.UseUrls("http://127.0.0.1:0");
+        else
+            builder.WebHost.UseTestServer();
         configure?.Invoke(builder.Configuration);
         if (revision)
             builder.Services.AddEntityRevisionContract("row", (_, _) => ValueTask.FromResult<string?>(null));
@@ -1217,6 +1218,178 @@ public class CloudflareOutputCacheHttpTests
         using var response = await client.GetAsync("/selector", token);
         Assert.True(response.Headers.CacheControl!.NoStore);
         Assert.Equal("no-store", response.Headers.GetValues("Cloudflare-CDN-Cache-Control").Single());
+    }
+
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task ContentHash_IsServerOnlyOnKestrel(bool output, bool varnish)
+    {
+        await using var app = BuildCatalogApp(kestrel: true, configure: config =>
+        {
+            config["Cache:Domains:catalog:OutputCache:Enabled"] = output.ToString();
+            config["Cache:Domains:catalog:ClientCache:TtlSeconds"] = "60";
+            if (varnish)
+            {
+                config["Cache:EdgeInstances:edge:Provider"] = "Varnish";
+                config["Cache:EdgeInstances:edge:Varnish:PurgeUrl"] = "http://localhost/purge";
+                config["Cache:EdgeInstances:edge:Varnish:ApiKey"] = "test";
+            }
+        });
+        int calls = 0, fills = 0;
+        app.MapMethods("/body", ["GET", "POST"], async (HttpContext http, IDomainDataCache cache) =>
+        {
+            calls++;
+            using var reader = new StreamReader(http.Request.Body, leaveOpen: true);
+            string body = await reader.ReadToEndAsync(http.RequestAborted);
+            return await cache.GetOrSetAsync(http, _ =>
+            {
+                fills++;
+                return Task.FromResult(body);
+            }, http.RequestAborted);
+        }).CacheOutputWithDomain("catalog").WithContentHashCacheIdentity(["GET", "POST"], maxBodyBytes: 4);
+
+        var token = TestContext.Current.CancellationToken;
+        await app.StartAsync(token);
+        using var client = new HttpClient { BaseAddress = new Uri(app.Urls.Single()) };
+        foreach (var method in new[] { HttpMethod.Get, HttpMethod.Post })
+        {
+            foreach (bool chunked in new[] { false, true })
+            {
+                using var first = await SendAsync("A");
+                using var repeat = await SendAsync("A");
+                using var other = await SendAsync("B");
+                using var conditional = await SendAsync("B", first.Headers.ETag?.ToString() ?? "\"legacy\"");
+                using var large = await SendAsync("large");
+                using var again = await SendAsync("large");
+                foreach (var response in new[] { first, repeat, other, conditional, large, again })
+                {
+                    Assert.Null(response.Headers.ETag);
+                    Assert.True(response.Headers.CacheControl!.NoStore);
+                    Assert.Equal(varnish ? "0" : "no-store", response.Headers.GetValues(
+                        varnish ? "X-CacheOrchestrator-Edge-Cacheable" : "Cloudflare-CDN-Cache-Control").Single());
+                }
+
+                async Task<HttpResponseMessage> SendAsync(string text, string? validator = null)
+                {
+                    using var request = new HttpRequestMessage(method, "/body?chunked=" + chunked)
+                    {
+                        Content = new StringContent(text)
+                    };
+                    request.Headers.TransferEncodingChunked = chunked;
+                    if (validator is not null)
+                        request.Headers.Add("If-None-Match", validator);
+                    var response = await client.SendAsync(request, token);
+                    Assert.Equal(System.Net.HttpStatusCode.OK, response.StatusCode);
+                    Assert.Equal(text, await response.Content.ReadAsStringAsync(token));
+                    return response;
+                }
+            }
+        }
+        Assert.Equal(16, fills);
+        Assert.Equal(output ? 16 : 24, calls);
+    }
+
+    [Fact]
+    public async Task CrossDomainRead_InvalidateSourceAndResponseTagsAfterWrite()
+    {
+        var queue = new RecordingEdgeInvalidationQueue();
+        await using var app = BuildCatalogApp(configure: config =>
+        {
+            config["Cache:Domains:prices:DataCache:Enabled"] = "true";
+            config["Cache:Domains:prices:DataCache:TtlSeconds"] = "60";
+        }, queue: queue);
+        int calls = 0, fills = 0;
+        string price = "10";
+        app.MapGet("/price/{id}", async (HttpContext http, IDomainDataCache cache, IRequestDomainCacheOptions options) =>
+        {
+            calls++;
+            options.EnsureDomainOptions(http, "prices");
+            return Results.Text(await cache.GetOrSetEntityAsync<string>(http, _ =>
+            {
+                fills++;
+                return Task.FromResult<string?>(price);
+            }, http.RequestAborted));
+        }).CacheOutputWithDomain("catalog", "id", "product");
+
+        var token = TestContext.Current.CancellationToken;
+        await app.StartAsync(token);
+        using var client = app.GetTestClient();
+        var invalidator = app.Services.GetRequiredService<ICacheOrchestratorInvalidator>();
+        Assert.Equal("10", await client.GetStringAsync("/price/1", token));
+        await invalidator.InvalidateEntityAsync("catalog", "product", 1, token);
+        Assert.Equal("10", await client.GetStringAsync("/price/1", token));
+        Assert.Equal(1, fills);
+        Assert.Equal(2, calls);
+
+        price = "20";
+        Assert.True((await invalidator.InvalidateEntityAsync("prices", "product", 1, token)).Succeeded);
+        Assert.Equal("10", await client.GetStringAsync("/price/1", token));
+        Assert.Equal(2, calls);
+        Assert.True((await invalidator.InvalidateEntityAsync("catalog", "product", 1, token)).Succeeded);
+        Assert.Equal("20", await client.GetStringAsync("/price/1", token));
+        Assert.Equal(2, fills);
+        Assert.Equal(3, calls);
+        string tag = new EdgeTagProjector().Project("edge-test-edge-edge", "entity:catalog:product:1");
+        Assert.Equal(2, queue.Jobs.Count(job => job.Tags.Contains(tag)));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task VersionChange_ReportsQueueTimeoutAndAllowsExplicitRetry(bool edge)
+    {
+        var queue = new TimeoutQueue();
+        await using var app = BuildCatalogApp(configure: config =>
+        {
+            config["Cache:Admin:Enabled"] = "true";
+            config["Cache:Admin:ApiKey"] = "test-key";
+            config["Cache:Domains:catalog:Edge:Enabled"] = edge.ToString();
+        }, queue: queue);
+        app.MapCacheOrchestratorAdmin();
+        var token = TestContext.Current.CancellationToken;
+        await app.StartAsync(token);
+        using var client = app.GetTestClient();
+        client.DefaultRequestHeaders.Add("X-CacheOrchestrator-Admin-Key", "test-key");
+        const string url = "/cache-admin/local/domains/catalog/version";
+        queue.Full = true;
+        int before = queue.Attempts;
+        using var first = await client.PostAsJsonAsync(url, new AdminVersionRequest(), token);
+        Assert.Equal(edge ? 503 : 200, (int)first.StatusCode);
+        Assert.Equal(edge ? 1 : 0, queue.Attempts - before);
+        string json = await first.Content.ReadAsStringAsync(token);
+        Assert.DoesNotContain("private detail", json);
+        using var doc = JsonDocument.Parse(json);
+        var result = doc.RootElement;
+        if (edge)
+        {
+            Assert.True(result.GetProperty("localApplied").GetBoolean());
+            result = result.GetProperty("result");
+            Assert.Contains("timed out", result.GetProperty("localInvalidationErrors")[0].GetString());
+        }
+        string? stamp = result.GetProperty("effective").GetProperty("version").GetString();
+        Assert.StartsWith("rt-", stamp);
+        queue.Full = false;
+        using var retry = await client.PostAsJsonAsync(url, new AdminVersionRequest { Version = stamp }, token);
+        Assert.Equal(200, (int)retry.StatusCode);
+        var applied = await retry.Content.ReadFromJsonAsync<AdminDomainMutationResultDto>(token);
+        Assert.Equal(stamp, applied!.Effective.Version);
+        Assert.Empty(applied.LocalInvalidationErrors);
+        Assert.Equal(edge ? 2 : 0, queue.Attempts - before);
+    }
+
+    private sealed class TimeoutQueue : IEdgeInvalidationQueue
+    {
+        public bool Full { get; set; }
+        public int Attempts { get; private set; }
+
+        public ValueTask EnqueueAsync(EdgeInvalidationJob job, CancellationToken cancellationToken)
+        {
+            Attempts++;
+            return Full ? ValueTask.FromException(new TimeoutException("private detail")) : ValueTask.CompletedTask;
+        }
     }
 
     [Theory]

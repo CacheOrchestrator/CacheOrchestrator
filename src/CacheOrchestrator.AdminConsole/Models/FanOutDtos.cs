@@ -83,7 +83,7 @@ public sealed class FanOutResultDto<T>
         string? warning = outcome == WriteOutcomes.Success
             ? null
             : Results.Any(r => r.LocalApplied && !r.Succeeded && r.StatusCode == 503)
-                ? "Settings applied locally but invalidation failed. Fix the affected layers and invalidate the domain explicitly. Check peer results."
+                ? "Change applied locally but invalidation failed. Fix the affected layers and invalidate the domain explicitly. Check peer results."
                 : "Cluster write incomplete — check the results for each instance.";
 
         return new FanOutResultDto<T>

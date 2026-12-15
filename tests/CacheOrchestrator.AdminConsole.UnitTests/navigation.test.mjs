@@ -24,7 +24,7 @@ async function setup(metricsPanel) {
       if (url === "/api/metrics/status") return { status: "Connected" };
       if (url.startsWith("/api/metrics/series") && metricsPanel?.offline) throw new Error("Offline");
       if (url.startsWith("/api/metrics/series")) return { range: "1h", panels: [metricsPanel] };
-      if (url === "/api/invalidate") {
+      if (url === "/api/invalidate" || url === "/api/domains/catalog/version") {
         writes.push(JSON.parse(options.body));
         return new Promise((_, reject) => { rejectWrite = reject; });
       }
@@ -76,7 +76,7 @@ async function setup(metricsPanel) {
   await shared.link(load);
   await shared.evaluate();
   return { root, release, visit, shared: shared.namespace, elements, writes,
-    get submit() { return submit; }, failWrite() { rejectWrite(new Error("late write")); } };
+    get submit() { return submit; }, failWrite(error = new Error("late write")) { rejectWrite(error); } };
 }
 
 for (const next of ["operations?domain=products", "overview"]) {
@@ -121,6 +121,25 @@ test("Run accepts a single pending operation and unlocks after failure", async (
   ui.failWrite();
   await pending;
   assert.equal(ui.elements["#opForm button[type=submit]"].disabled, false);
+});
+
+test("a partial version change shows the applied stamp and pending recovery", async () => {
+  const ui = await setup();
+  ui.release({});
+  await ui.visit("operations?domain=catalog");
+  ui.elements["#opAction"].value = "version";
+  ui.elements["#opVersion"] = { value: "" };
+  ui.elements["#opWriteAlert"] = {};
+  const pending = ui.submit({ preventDefault() {} });
+  ui.failWrite({ status: 409, body: {
+    outcome: "partialFailure", data: { effective: { version: "rt-123" } },
+    warning: "Invalidate the domain", results: [{ instanceId: "a", succeeded: false, error: "Observer timed out" }]
+  } });
+  await pending;
+  assert.deepEqual(ui.writes, [{ version: null }]);
+  assert.match(ui.elements["#opModeUsed"].innerHTML, /Applied version <code>rt-123/);
+  assert.match(ui.elements["#opWriteAlert"].innerHTML, /Invalidate the domain/);
+  assert.match(ui.elements["#opWriteAlert"].innerHTML, /Observer timed out/);
 });
 
 test("a late failed operation and an old form cannot affect a new target", async () => {

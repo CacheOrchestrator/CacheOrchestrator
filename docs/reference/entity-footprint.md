@@ -41,6 +41,8 @@ Every materialization includes its complete footprint, including Fusion eager re
 
 ---
 
+**Domain scope.** An entity kind and ID are relative to a domain. A footprint on a composed response uses the endpoint domain for Output Cache and Edge tags. Switching Data Cache domains does not create an automatic purge route between domains. See [reads spanning two domains](data-cache.md#reads-spanning-two-domains) for the two invalidations required after a write.
+
 ## Typed IDs
 
 Core, HTTP, EF key parts and invalidation use the same invariant formatting. `byte[]` is one lowercase hexadecimal ID. Normal resource ID rules still apply, including GUID normalization. `DateTime` uses `yyyy-MM-ddTHH:mm:ss.fffffff` with no zone conversion or Kind suffix, matching database wall-clock ticks. `DateTimeOffset` uses the corresponding UTC time with a trailing `Z`. `DateOnly` and `TimeOnly` use the invariant round-trip format. Use a stable explicit string for custom IDs without a unique invariant representation. Use the same representation in routes.

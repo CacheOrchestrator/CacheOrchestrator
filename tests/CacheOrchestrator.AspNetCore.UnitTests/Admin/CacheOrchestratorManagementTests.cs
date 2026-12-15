@@ -69,8 +69,10 @@ public sealed class CacheOrchestratorManagementTests
         await probe.Received(1).ProbeAsync(Arg.Any<CancellationToken>());
     }
 
-    [Fact]
-    public async Task SetVersionAsync_WhenPeerFails_ReturnsLocalResultAndPublishDetails()
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task SetVersionAsync_WhenPeerFails_ReturnsLocalResultAndPublishDetails(bool observerFails)
     {
         IClusterCommandBus bus = Substitute.For<IClusterCommandBus>();
         bus.IsEnabled.Returns(true);
@@ -93,17 +95,45 @@ public sealed class CacheOrchestratorManagementTests
             Version = overrides.Get("catalog")?.Version ?? "1",
             DataCacheInstanceName = "default"
         });
-        CacheOrchestratorManagement sut = CreateSut(bus: bus, overrides: overrides, domainConfig: domainConfig);
+        var first = Substitute.For<IDomainVersionChangeObserver>();
+        var next = Substitute.For<IDomainVersionChangeObserver>();
+        if (observerFails)
+            first.OnDomainVersionChangedAsync("catalog", "2", Arg.Any<CancellationToken>())
+                .Returns(ValueTask.FromException(new InvalidOperationException("private detail")));
+        CacheOrchestratorManagement sut = CreateSut(bus: bus, overrides: overrides, domainConfig: domainConfig,
+            versionChangeObservers: [first, next]);
 
         AdminDomainMutationResultDto result = await sut.SetVersionAsync(
             "catalog",
             new AdminVersionRequest { Version = "2", Distribute = true },
             TestContext.Current.CancellationToken);
 
+        await next.Received(1).OnDomainVersionChangedAsync("catalog", "2", Arg.Any<CancellationToken>());
+        if (observerFails)
+            Assert.Equal("Version change observer failed.", Assert.Single(result.LocalInvalidationErrors));
+        else
+            Assert.Empty(result.LocalInvalidationErrors);
         result.Effective.Version.Should().Be("2");
         result.ClusterPublish.Should().NotBeNull();
         result.ClusterPublish!.AllSucceeded.Should().BeFalse();
         result.ClusterPublish.Failures.Single().PeerId.Should().Be("peer-2");
+    }
+
+    [Fact]
+    public async Task SetVersionAsync_CallerCancellationPropagatesAfterApplyingVersion()
+    {
+        using var source = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        var observer = Substitute.For<IDomainVersionChangeObserver>();
+        observer.OnDomainVersionChangedAsync("catalog", "v2", Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            source.Cancel();
+            return ValueTask.FromCanceled(source.Token);
+        });
+        var overrides = new DomainRuntimeOverrideStore();
+        var sut = CreateSut(overrides: overrides, versionChangeObservers: [observer]);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+            await sut.SetVersionAsync("catalog", new() { Version = "v2" }, source.Token));
+        Assert.Equal("v2", overrides.Get("catalog")?.Version);
     }
 
     [Fact]

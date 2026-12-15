@@ -53,6 +53,10 @@ public sealed class CacheInvalidationResult
     /// </summary>
     public bool Succeeded => !IsSkipped && DataCacheSucceeded && OutputSucceeded;
 
+    // Retain the original eviction result when post-observers append warnings.
+    // The cluster receipt must never classify arbitrary errors by their text.
+    internal CacheInvalidationResult? BeforeObserverFailures { get; init; }
+
     /// <summary>Non-fatal error messages collected during best-effort invalidation.</summary>
     public IReadOnlyList<string> Errors { get; }
 

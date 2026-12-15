@@ -45,7 +45,7 @@ Origin: Invalidate* / Admin distribute
              → ApplyLocal only (no re-publish)
 ```
 
-Peer HTTP/timeout failures are reported in `ClusterPublishResult` (not swallowed). Admin mutations with `distribute: true` return **409** when any peer failed; local apply may already have succeeded (`localApplied: true`).
+Peer HTTP/timeout failures are reported in `ClusterPublishResult` (not swallowed). Admin mutations with `distribute: true` return **409** for peer-only failures; local apply may already have succeeded (`localApplied: true`).
 
 ---
 
@@ -271,9 +271,11 @@ Authentication uses a constant-time key comparison. Receive handling also reject
 
 The receiver returns **400** for rejected commands and **503** for incomplete local invalidation; neither is reported as applied. Successful execution returns **200** with `status: "Applied"`. A completed duplicate returns **200** with `applied: false`, `succeeded: true` and `status: "AlreadyApplied"`. The response includes invalidation details or settings purge errors. A settings command may return `localMutationApplied: true` with a failure: its overlay was published, but required purging is unfinished.
 
+When local Data Cache and Output Cache eviction succeeds but an after-observer fails, the v1 receiver includes an optional positive `observerWarningCount` on the receipt. The sender logs the count and accepts a matching successful eviction. Explicit errors, failed layers and mismatched targets still fail delivery. Duplicates retain the warning without rerunning observers. An older receiver may still put observer failures in `invalidation.errors`, which the sender treats as an incomplete acknowledgement. Upgrade receivers first and provide independent recovery for required observer work.
+
 Concurrent deliveries of the same command share the in-flight execution. Running work does not expire while it is executing. Failed or canceled work can be retried with the same immutable command and ID; successful outcomes are retained for the deduplication window measured from completion. A canceled duplicate waiter does not cancel the owner. For settings, the receiver retains the original purge plan and resumes only unfinished layers, preserving any newer runtime mutation. This state is process-local and bounded by the window; it is not a durable delivery log, a distributed transaction or an ordering guarantee across restarts.
 
-The bus performs one delivery attempt per peer and reports peer errors in `ClusterPublishResult` and `publish_failures`. It does not automatically retry failures. Callers that retry must retain the original command ID and payload and remain within the timestamp freshness window. Caller cancellation propagates; a peer timeout is a failed peer outcome. Admin distribution returns **409** for incomplete peer delivery after local mutation. A local post-settings purge failure returns **503** with the published result and local errors; repair the failed backend and explicitly invalidate the affected domain if retrying through a new Admin request.
+The bus performs one delivery attempt per peer and reports peer errors in `ClusterPublishResult` and `publish_failures`. It does not automatically retry failures. Callers that retry must retain the original command ID and payload and remain within the timestamp freshness window. Caller cancellation propagates; a peer timeout is a failed peer outcome. Admin distribution returns **409** for incomplete peer delivery after local mutation. A local Version observer or settings purge failure takes precedence and returns **503** with the published result, local errors and any peer outcomes. Repair the failed backend and explicitly invalidate the affected domain if retrying through a new Admin request.
 
 Settings publication and capture of its invalidation plan are serialized with other management/cluster settings mutations for the same domain. Network invalidation runs after releasing that control-plane lock. Cache-hit paths are unaffected.
 

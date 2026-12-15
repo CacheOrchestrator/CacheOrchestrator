@@ -34,8 +34,8 @@ internal static class DomainCachePolicyGeneration
 
         if (outputCache)
         {
-            // Isolate entries with older response restrictions, query handling or incomplete dependency tags.
-            Add(value, "responsePolicy", 6);
+            // Isolate entries with older response restrictions, including URL validators on body-bound requests.
+            Add(value, "responsePolicy", 7);
             Add(value, "varyByHost", options.OutputCacheVaryByHost);
         }
         else

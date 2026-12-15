@@ -143,7 +143,7 @@ When the HTTP bus is enabled, Admin API mutation bodies accept **`distribute`** 
 | `POST …/domains/{d}/version` | Local Version overlay | Local + `VersionBumpCommand` |
 | `PATCH …/domains/{d}/settings` | Local overlay | Local + `SettingsPatchCommand` |
 
-With **`distribute: true`**, Admin API applies the change on the origin first, then publishes to peers. If **any peer fails**, the HTTP response is **409 Conflict** with `localApplied: true` and `peerFailures[]` (cluster may already be inconsistent — no automatic rollback).
+With **`distribute: true`**, Admin API applies the change on the origin first, then publishes to peers. If **only peer delivery fails**, the HTTP response is **409 Conflict** with `localApplied: true` and `peerFailures[]` (cluster may already be inconsistent — no automatic rollback).
 
 Configure a unique `Id` for each entry in `AdminConsole:Instances`. The Console rejects duplicates at startup after trimming whitespace and comparing IDs without regard to case.
 
@@ -161,7 +161,7 @@ Admin Console App write APIs return **200** only when every contacted instance s
 
 The Console checks the local invalidation result even when the instance returns HTTP 200. A failed Data Cache or Output Cache eviction, a skipped operation or a missing result cannot confirm success. A reachable instance can report an eviction failure and still receive the next request.
 
-For a settings PATCH, the Console preserves an origin's structured HTTP 503 with `localApplied=true`, including local invalidation errors and failed peers. The origin remains reachable. Repair the failing layer and invalidate the affected domain explicitly. Retrying the same settings may produce no policy change.
+For a Version POST or settings PATCH, the Console preserves an origin's structured HTTP 503 with `localApplied=true`, including local invalidation errors and failed peers. The origin remains reachable. Repair the failing layer and invalidate the affected domain explicitly. Retrying the same settings may produce no policy change.
 
 Send `clientCache.scheduledUpdateUtc` as a complete ISO date and time with `Z` or a numeric offset such as `2030-01-03T14:00:00+02:00`. The latter schedules noon UTC everywhere. A missing date, time or offset produces HTTP 400.
 
@@ -242,6 +242,10 @@ Set a specific runtime Version, or omit `version` to generate a fresh `rt-` toke
 ```json
 { "distribute": true }
 ```
+
+If a local Version observer fails, for example when the Edge queue is full, the stamp remains active. Other observers and requested peer distribution still run. The Admin API returns **503** with `localApplied: true`, `result.effective.version` and sanitized `result.localInvalidationErrors`. Inspect `result.clusterPublish` for concurrent peer failures. A peer-only failure returns **409**. The Console reports a partial write and displays the applied version.
+
+After repairing the queue, explicitly invalidate the domain or resend the **same stamp** if it is still current. Check each node before retrying so you do not overwrite a newer change. Omitting the stamp generates another version. Successful queue admission leaves delivery to the background worker.
 
 Patch settings with a sparse dictionary of catalog IDs:
 

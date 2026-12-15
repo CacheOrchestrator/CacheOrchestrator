@@ -162,6 +162,12 @@ internal sealed class HttpClusterCommandBus : IClusterCommandBus
                     CacheOrchestratorMetrics.RecordClusterPublishFailure("invalid_receipt");
                     return new ClusterPeerPublishOutcome { PeerId = peer.Id, Succeeded = false, Error = "Invalid cluster acknowledgement." };
                 }
+                if (receipt.ObserverWarningCount is > 0)
+                {
+                    _logger.LogWarning(
+                        "Peer {PeerId} confirmed invalidation {CommandId} with {ObserverWarningCount} observer warnings",
+                        peer.Id, command.CommandId, receipt.ObserverWarningCount);
+                }
                 return new ClusterPeerPublishOutcome { PeerId = peer.Id, Succeeded = true };
             }
 
@@ -269,13 +275,22 @@ internal sealed class HttpClusterCommandBus : IClusterCommandBus
 
     private sealed record Receipt(
         string? Status, bool? Applied, bool? Succeeded, string? Reason, Guid? CommandId, string? CommandType,
-        bool? LocalMutationApplied, string[]? Errors, InvalidationReceipt? Invalidation)
+        bool? LocalMutationApplied, string[]? Errors, InvalidationReceipt? Invalidation, int? ObserverWarningCount)
     {
         public bool Confirms(ClusterCommand command)
         {
             if ((CommandId.HasValue && CommandId != command.CommandId)
                 || (CommandType is not null && CommandType != command.GetType().Name)
                 || Errors is { Length: > 0 } || Invalidation?.Confirms(command) == false)
+            {
+                return false;
+            }
+
+            if (ObserverWarningCount.HasValue
+                && (ObserverWarningCount <= 0 || command is not InvalidateCommand
+                    || CommandId is null || CommandType is null
+                    || Invalidation is not { Succeeded: true, DataCacheSucceeded: true, OutputSucceeded: true }
+                    || Invalidation.Scope.ValueKind != JsonValueKind.String || Invalidation.Tags.ValueKind != JsonValueKind.Array))
             {
                 return false;
             }

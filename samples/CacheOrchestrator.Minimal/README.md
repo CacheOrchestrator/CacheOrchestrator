@@ -1,6 +1,6 @@
 # CacheOrchestrator Minimal sample
 
-The smallest application that uses CacheOrchestrator. One endpoint, in-memory stores, no extra packages. You get a working miss and then a hit in `X-CacheOrchestrator` before you open a larger sample.
+The smallest application that uses CacheOrchestrator. It uses in-memory stores for a GET and a read-only POST. You get a working miss and then a hit in `X-CacheOrchestrator` before you open a larger sample.
 
 ## Run
 
@@ -20,6 +20,16 @@ The first response waits about 200 ms (`oc=miss`). The second is served from Out
 In a browser, open DevTools, enable **Disable cache** on the Network tab, and request the same URL twice. Otherwise the browser’s own cache hides the server hit.
 
 The domain lives in `appsettings.json` (`Cache:Domains:hello`). The endpoint uses `.CacheOutputWithDomain("hello")` and `IDomainDataCache.GetOrSetAsync`.
+
+## Read-only POST
+
+```bash
+curl -i --data 'A' http://localhost:5290/echo
+curl -i --data 'A' http://localhost:5290/echo
+curl -i --data 'B' http://localhost:5290/echo
+```
+
+The two A requests share `generatedAtUtc` while the entry is fresh. B has its own entry. Look for `oc=hit` on the second A alongside `Cache-Control: no-store`. The [body hash](../../docs/reference/cache-identity.md) distinguishes server entries. The response has no generated ETag and stays out of browser and Edge caches. Bodies over 65,536 bytes still reach the handler in full and bypass caching.
 
 ## Admin API
 
