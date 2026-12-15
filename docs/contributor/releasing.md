@@ -54,7 +54,7 @@ dotnet build src/CacheOrchestrator/CacheOrchestrator.csproj -c Release -v:m
 | NuGet `CacheOrchestrator.Edge.Cloudflare` | [src/CacheOrchestrator.Edge.Cloudflare/README.md](../../src/CacheOrchestrator.Edge.Cloudflare/README.md) |
 | NuGet `CacheOrchestrator.Edge.Varnish` | [src/CacheOrchestrator.Edge.Varnish/README.md](../../src/CacheOrchestrator.Edge.Varnish/README.md) |
 | NuGet `CacheOrchestrator.Redis` (meta) | [src/CacheOrchestrator.Redis/README.md](../../src/CacheOrchestrator.Redis/README.md) |
-| NuGet `CacheOrchestrator.AspNetCore.FusionCache` | [Package README](../../src/CacheOrchestrator.AspNetCore.FusionCache/README.md) |
+| NuGet `CacheOrchestrator.AspNetCore.FusionCache` | [src/CacheOrchestrator.AspNetCore.FusionCache/README.md](../../src/CacheOrchestrator.AspNetCore.FusionCache/README.md) |
 | NuGet `CacheOrchestrator.AspNetCore.Redis` | [src/CacheOrchestrator.AspNetCore.Redis/README.md](../../src/CacheOrchestrator.AspNetCore.Redis/README.md) |
 | NuGet `CacheOrchestrator.FusionCache.Redis` | [src/CacheOrchestrator.FusionCache.Redis/README.md](../../src/CacheOrchestrator.FusionCache.Redis/README.md) |
 | NuGet `CacheOrchestrator.Redis.Shared` (support) | [src/CacheOrchestrator.Redis.Shared/README.md](../../src/CacheOrchestrator.Redis.Shared/README.md) — transitive only; do not promote as install target |

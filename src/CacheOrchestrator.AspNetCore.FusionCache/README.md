@@ -6,8 +6,6 @@ This package registers **FusionCache** as the ASP.NET Core **Output Cache** stor
 
 ## Install
 
-Install the adapter from the same 3.1 release as the host. For a prerelease build, use the matching packages from your local feed.
-
 ```bash
 dotnet add package CacheOrchestrator.AspNetCore.FusionCache
 ```

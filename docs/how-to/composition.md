@@ -85,9 +85,9 @@ app.MapGet("/api/products/{id:int}", async (HttpContext http, int id, IDomainDat
 <a id="scenario-10"></a>
 ## 2. FusionCache for Output Cache and Data Cache
 
-Use FusionCache to store both HTTP responses and application objects. The web host uses the `CacheOrchestrator` meta package for the data layer and `CacheOrchestrator.AspNetCore.FusionCache` for responses. Both instances use process-local memory in this example.
+**Layers** — Output Cache and Data Cache use separate in-memory FusionCache instances. Client Cache uses the same settings as in the typical web app.
 
-Install the adapter from the same 3.1 release as the host. For a prerelease build, use the matching packages from your local feed.
+**Packages** — `CacheOrchestrator` + `CacheOrchestrator.AspNetCore.FusionCache`.
 
 ```bash
 dotnet add package CacheOrchestrator

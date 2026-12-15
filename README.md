@@ -41,7 +41,7 @@ In real-world applications, caching layers are often fragmented. You might have 
 
 - **One domain, four cache layers** — Define caching policy once per domain and coordinate Client Cache, Edge Cache, Output Cache, and Data Cache with independent lifetimes.
 
-- **Coordinated invalidation** — Invalidate related entries in one call and check the outcome for each store and peer. For concurrent writes, see [how to isolate late reads](docs/reference/invalidation.md#isolating-concurrent-entity-reads).
+- **Coordinated invalidation** — Invalidate related cache layers together so stale data does not survive in one layer after another has been cleared.
 
 - **Entity-aware caching** — Associate cached resources with logical entities and invalidate only the affected entries instead of flushing an entire domain.
 
@@ -57,7 +57,7 @@ In real-world applications, caching layers are often fragmented. You might have 
 
 ### Try it in one minute
 
-The checkout uses .NET SDK 10.0.403 or a later patch in the same feature band (see [global.json](global.json)). For a new app without cloning, follow [Getting started](docs/guide/getting-started.md). To try the sample, run this from the repository root.
+Clone the repository and run the minimal sample:
 
 ```bash
 dotnet run --project samples/CacheOrchestrator.Minimal
@@ -82,7 +82,7 @@ Install the `CacheOrchestrator` meta package (`CacheOrchestrator.AspNetCore` + `
 dotnet add package CacheOrchestrator
 ```
 
-Configure a domain in `appsettings.json`.
+Configure a domain in `appsettings.json`:
 
 ```json
 {
@@ -246,7 +246,7 @@ The library is **modular**. `CacheOrchestrator.Core` provides the foundational p
 | [CacheOrchestrator.FusionCache](https://www.nuget.org/packages/CacheOrchestrator.FusionCache) | FusionCache Data Cache provider. |
 | [CacheOrchestrator.HybridCache](https://www.nuget.org/packages/CacheOrchestrator.HybridCache) | HybridCache Data Cache provider. |
 | [CacheOrchestrator.Redis](https://www.nuget.org/packages/CacheOrchestrator.Redis) | Meta package combining the Redis Output Cache store and the Redis L2 cache and backplane for FusionCache. |
-| [CacheOrchestrator.AspNetCore.FusionCache](src/CacheOrchestrator.AspNetCore.FusionCache/README.md) | FusionCache Output Cache store for ASP.NET Core. [Installation and configuration for 3.1](docs/how-to/composition.md#fusioncache-output-store). |
+| [CacheOrchestrator.AspNetCore.FusionCache](https://www.nuget.org/packages/CacheOrchestrator.AspNetCore.FusionCache) | FusionCache Output Cache store for ASP.NET Core. |
 | [CacheOrchestrator.AspNetCore.Redis](https://www.nuget.org/packages/CacheOrchestrator.AspNetCore.Redis) | Redis Output Cache store for ASP.NET Core. |
 | [CacheOrchestrator.FusionCache.Redis](https://www.nuget.org/packages/CacheOrchestrator.FusionCache.Redis) | Redis L2 cache and backplane for the FusionCache Data Cache provider. |
 | [CacheOrchestrator.HttpBus](https://www.nuget.org/packages/CacheOrchestrator.HttpBus) | HTTP cluster bus for distributing invalidations and domain configuration changes across instances. |
@@ -265,11 +265,9 @@ The library is **modular**. `CacheOrchestrator.Core` provides the foundational p
 ## Upgrading to 3.x
 
 > [!IMPORTANT]
-> CacheOrchestrator 3.x is a full redesign. Applications using 1.x, 2.x or a v3 beta require manual migration.
-
-For [3.0 to 3.1](docs/guide/upgrading-to-3.md#moving-from-30-to-31), plan for cold reads in both Output Cache and Data Cache. All Data Cache keys move from `co3:` to `co3.1:`.
-
-See the [3.x upgrade guide](docs/guide/upgrading-to-3.md) for version-specific changes, deployment steps and rollback guidance.
+> CacheOrchestrator 3.x is a **full redesign**, not an incremental evolution of 1.x / 2.x. Previously published versions (1.0.0 and 2.1.x) remain available for existing applications. 3.x does not preserve API compatibility or offer a drop-in upgrade path; please treat it as a new architectural surface under the same name.
+>
+> **Upgrading from 2.x or an earlier v3 beta** requires manual adaptation. Start with [Upgrading to 3.x](docs/guide/upgrading-to-3.md). It explains package composition, breaking API and configuration changes, cache namespaces, deployment, and rollback. Existing configurations and custom implementations will require review.
 
 ---
 
