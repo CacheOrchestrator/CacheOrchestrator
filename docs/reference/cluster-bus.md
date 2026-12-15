@@ -28,6 +28,7 @@ Package README: [src/CacheOrchestrator.HttpBus/README.md](../../src/CacheOrchest
 | Situation | Prefer |
 |-----------|--------|
 | Multi-instance **InMemory** Output Cache and Data Cache, with immediate purge required everywhere | **HttpBus** |
+| **HybridCache** with a shared L2 and a local L1 on each instance | **HttpBus** for prompt local invalidation, including footprint markers. [HybridCache setup](data-cache.md#hybridcache-provider) |
 | Runtime **Version / TTL** overlays on all InMemory nodes | **HttpBus** + Admin `distribute` (or Admin Console App auto mode) |
 | Shared Redis L2 + backplane | **`CacheOrchestrator.Redis`** (or Fusion Redis leaf) — `CacheOrchestrator.HttpBus` optional / redundant for tag invalidate |
 | Sticky sessions + TTL-only expiry | Local invalidation may be enough |

@@ -1,6 +1,6 @@
 CacheOrchestrator 3.1.0
 
-Upgrade all packages together. Both Output Cache and Data Cache start cold. The Data Cache prefix changes from co3: to co3.1:. Review integer route IDs and entity ETags before rollout. Enabled Admin APIs require a key unless explicitly opened for isolated development. FusionCache eager refresh is now opt-in. Edge queue admission defaults to two seconds per target.
+3.1 adds entity revisions to isolate concurrent cache fills, optional enforcement of required user claims, and live metrics for Edge invalidation queues. Upgrade all CacheOrchestrator packages together. New cache keys mean both Output Cache and Data Cache start cold. If you enable the Admin API, configure an API key before upgrading. FusionCache eager refresh is now opt-in.
 
 Upgrade guide: https://github.com/CacheOrchestrator/CacheOrchestrator/blob/v3.1.0/docs/guide/upgrading-to-3.md#moving-from-30-to-31
 

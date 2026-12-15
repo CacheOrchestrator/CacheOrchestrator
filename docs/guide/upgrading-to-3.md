@@ -14,6 +14,7 @@
 - **Admin API.** An enabled API requires a nonblank `Cache:Admin:ApiKey` at startup. Only isolated development hosts should set `Cache:Admin:AllowUnauthenticated`. Console and HttpBus clients require direct URLs and no longer follow redirects. Keep HttpBus apply bodies within 1 MiB.
 - **Authenticated caching.** Check [per-user variation](../reference/vary.md#authorization). An authentication signal with no usable user key now bypasses per-user caching. Partial bypass modes partition authenticated Data Cache reads by user. Use `RequireAllAuthClaims` for personalized data.
 - **FusionCache.** Eager refresh now defaults to off. Set `FusionCache:EagerRefreshRatio` to `0.9` to restore the previous threshold only for factories that can run outside the request.
+- **HybridCache across processes.** A peer can retain a [footprint marker in L1](../reference/data-cache.md#hybridcache-provider) until the local TTL expires even with shared L2. Deliver invalidations to every peer through HttpBus or use FusionCache with a backplane when that delay is unacceptable.
 - **Edge.** The default queue admission timeout is two seconds per target. Check `CacheInvalidationResult.Errors` for observer failures and monitor delivery failures separately. See [delivery limits](edge.md#invalidation-and-delivery).
 
 - **Rolling deployments or Edge caching.** Drain or isolate older hosts and purge affected Edge copies. Before rollback, invalidate the old pool or give it a fresh namespace.

@@ -265,7 +265,31 @@ builder.Services.AddCacheOrchestratorHybridCache();
 - Optional L2: configure HybridCache / `IDistributedCache` as usual (outside this package) — not Fusion `AddRedisBackend`.
 - Prefer **Fusion** when you need fail-safe, eager refresh, or the full Fusion surface.
 
-Footprint-aware entries use a unique validity marker stored with their complete tags before the payload is published. A footprint hit checks that marker through HybridCache; a missing or invalidated marker causes a refresh. The marker and payload both use the domain TTL and native L1/L2 storage. This costs one extra native lookup for footprint hits and one marker write for each materialization; ordinary `GetOrSetAsync` hits keep the direct path. After three consecutive invalidated generations, the current call runs its factory uncached to bound retry work. Native HybridCache tag propagation and expiration guarantees still apply.
+Footprint-aware entries use a unique validity marker stored with their complete tags before the payload is published. A footprint hit refreshes the entry when the local HybridCache instance reports the marker as missing or invalid. The marker and payload both use the domain TTL and native L1/L2 storage. Each footprint hit costs one extra native lookup and each materialization writes one marker. Ordinary entries keep the direct path. After three consecutive invalidated generations, the current call runs its factory uncached to bound retry work.
+
+> [!IMPORTANT]
+> **A shared L2 does not invalidate another process's L1.** Suppose process B has cached a product and its marker. Process A invalidates a supplier tag attached only to the marker. B can still serve the old product until its local entry expires (up to `DataCache.TtlSeconds`) or B receives the invalidation. For prompt refresh, deliver the tag to every instance through [HttpBus](cluster-bus.md) and check peer results, or use [FusionCache with a backplane](invalidation.md#approach-2--redis-backplane-library-supported). For reads that must exclude older fills, see [entity revisions](invalidation.md#isolating-concurrent-entity-reads).
+
+**Startup warning.** The host logs a warning under `CacheOrchestrator.HybridCache.HybridCacheStartupDiagnostics` when HybridCache has an `IDistributedCache` and the command bus is missing, disabled or has `Null` membership. The check skips the built-in `MemoryDistributedCache` and configurations that disable either cache layer. It runs once at startup without contacting peers. It cannot determine whether other hosts actually share the store. A single instance can keep its existing configuration.
+
+**Multiple instances.** Install `CacheOrchestrator.HttpBus` alongside the HybridCache packages. Replace the registration above with the following on every host, keeping your existing L2 registration.
+
+```csharp
+using CacheOrchestrator.DependencyInjection;
+using CacheOrchestrator.HttpBus;
+
+builder.Services.AddHybridCache();
+builder.Services.AddCacheOrchestratorAspNetCore(builder.Configuration, cache => cache.AddHttpClusterBus());
+builder.Services.AddCacheOrchestratorHybridCache();
+
+var app = builder.Build();
+app.UseCacheOrchestrator();
+app.MapCacheOrchestratorHttpBus();
+```
+
+Set `Cache:Cluster:Bus:Enabled` to `true` and choose `Static` or `ServiceDiscovery` [membership](cluster-bus.md#configuration). Use distinct instance IDs, the same namespace and a shared bus key. Verify that every instance can receive commands. A configured bus alone does not guarantee delivery.
+
+After an application calls `InvalidateEntityAsync`, check `result.Succeeded` for local eviction and compare `result.ClusterPublish?.Peers` with the expected peers. Check their individual results. An empty peer list makes `AllSucceeded` true even if no remote instance received the command. If a peer missed the command, retry delivery or allow its local TTL to expire.
 
 Like the Fusion provider, HybridCache stores an internal typed envelope used to report whether this call materialized the returned value. Run the same package build on every node that shares that distributed store.
 

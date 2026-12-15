@@ -247,6 +247,42 @@ public class HybridDataCacheProviderTests
         cache.Removals.Should().Be(0);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Shared_L2_footprint_refreshes_on_a_cold_peer_or_after_local_delivery(bool warm)
+    {
+        var services = new ServiceCollection().AddLogging();
+        services.AddSingleton<Microsoft.Extensions.Caching.Distributed.IDistributedCache>(new SharedCache());
+        services.AddHybridCache();
+        await using var first = services.BuildServiceProvider();
+        await using var second = services.BuildServiceProvider();
+        var writer = CreateProvider(first.GetRequiredService<MsHybrid.HybridCache>());
+        var reader = CreateProvider(second.GetRequiredService<MsHybrid.HybridCache>());
+        var request = Request("item");
+        var token = TestContext.Current.CancellationToken;
+        int loads = 0;
+        ValueTask<DataCacheProviderResult<int>> Read(HybridDataCacheProvider provider) =>
+            provider.GetOrCreateWithTagsAsync(request, _ => ValueTask.FromResult(++loads),
+                _ => ["domain:products", "child"], token);
+
+        (await Read(writer)).Value.Should().Be(1);
+        if (warm)
+            (await Read(reader)).Outcome.Should().Be(DataCacheProviderOutcome.Cached);
+
+        // Only the marker carries this tag. A shared L2 does not deliver invalidations to a warm L1.
+        var invalidation = new DataCacheInvalidationRequest { Tags = ["child"] };
+        await writer.InvalidateAsync(invalidation, token);
+        if (warm)
+            await reader.InvalidateAsync(invalidation, token);
+
+        var refreshed = await Read(reader);
+        refreshed.Value.Should().Be(2);
+        refreshed.Outcome.Should().Be(DataCacheProviderOutcome.Materialized);
+        (await Read(reader)).Outcome.Should().Be(DataCacheProviderOutcome.Cached);
+        loads.Should().Be(2);
+    }
+
     [Fact]
     public async Task ConcurrentEviction_CancelledWaiterLeavesOtherKeysAndOwnerUnaffected()
     {
@@ -332,7 +368,12 @@ public class HybridDataCacheProviderTests
         Key = key,
         InstanceName = "default",
         Tags = ["domain:products"],
-        DomainOptions = new DomainCacheOptions { Domain = "products", DataCacheTtl = TimeSpan.FromMinutes(5) }
+        DomainOptions = new DomainCacheOptions
+        {
+            Domain = "products",
+            DataCacheNamespace = "shop-dc",
+            DataCacheTtl = TimeSpan.FromMinutes(5)
+        }
     };
 
     // HybridCache elides L2 for the built-in MemoryDistributedCache type.
