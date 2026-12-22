@@ -4,3 +4,6 @@ CacheOrchestrator.Admin.AdminDomainConfigDto.LastInvalidationUtc.set -> void
 CacheOrchestrator.Admin.AdminHealthDto.EmitDiagnosticsHeaders.get -> bool?
 CacheOrchestrator.Configuration.CacheOrchestratorOptions.DataCacheInstanceOptions.MaxMemoryEntries.get -> int?
 CacheOrchestrator.Configuration.CacheOrchestratorOptions.DataCacheInstanceOptions.MaxMemoryEntries.set -> void
+CacheOrchestrator.Invalidation.ICacheOrchestratorInvalidator.InvalidateEntitySetsAsync(string! domain, string! entityKind, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.ValueTask<CacheOrchestrator.Invalidation.CacheInvalidationResult!>
+const CacheOrchestrator.Configuration.CacheTags.EntitySetPrefix = "entityset:" -> string!
+static CacheOrchestrator.Configuration.CacheTags.EntitySet(string! normalizedDomain, string! normalizedEntityKind) -> string!

@@ -72,6 +72,10 @@ CacheInvalidationResult r4 = await invalidator.InvalidateEntitiesAsync(
 CacheInvalidationResult r5 = await invalidator.InvalidateEntityKindAsync(
     "store", "products", cancellationToken);
 
+// Lists of a kind only; details stay cached
+CacheInvalidationResult lists = await invalidator.InvalidateEntitySetsAsync(
+    "store", "products", cancellationToken);
+
 // Custom or multiple tags (all Data Cache instances + Output Cache)
 CacheInvalidationResult r6 = await invalidator.InvalidateTagsAsync(
     ["domain:store", "entity:store:products:42", "custom:batch-7"], cancellationToken);
@@ -120,7 +124,8 @@ For frequently updated detail routes, register a named `AddEntityRevisionContrac
 |-----|----------------|
 | `domain:{name}` | Every Output Cache policy entry and every Data Cache get-or-set entry |
 | `entity:{domain}:{entityKind}:{resourceId}` | Data Cache when using `GetOrSetEntityAsync`; Output Cache when `resourceRouteKey` **and** `entityKind` are set on the policy |
-| `entitykind:{domain}:{entityKind}` | Same writes; purge all entries of that kind with `InvalidateEntityKindAsync` |
+| `entitykind:{domain}:{entityKind}` | Same writes, plus entries of collection endpoints; purge all entries of that kind with `InvalidateEntityKindAsync` |
+| `entityset:{domain}:{entityKind}` | Collection endpoints (`entityKind` without a resource id) and the entity-set helpers; purge with `InvalidateEntitySetsAsync` |
 | Custom | Your tags — purge with `InvalidateTagsAsync` |
 
 ### Wiring entity tags

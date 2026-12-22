@@ -98,6 +98,8 @@ internal sealed class EdgeInvalidationObserver : ICacheInvalidationObserver
             encoded = FirstSegment(tag, CacheTags.EntityPrefix.Length);
         else if (tag.StartsWith(CacheTags.EntityKindPrefix, StringComparison.Ordinal))
             encoded = FirstSegment(tag, CacheTags.EntityKindPrefix.Length);
+        else if (tag.StartsWith(CacheTags.EntitySetPrefix, StringComparison.Ordinal))
+            encoded = FirstSegment(tag, CacheTags.EntitySetPrefix.Length);
 
         return string.IsNullOrEmpty(encoded) ? null : Uri.UnescapeDataString(encoded);
     }

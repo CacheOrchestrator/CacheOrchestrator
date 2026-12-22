@@ -2,7 +2,7 @@
 
 [**CacheOrchestrator**](https://github.com/CacheOrchestrator/CacheOrchestrator) is a multi-tier cache coordination and synchronized invalidation library for .NET.
 
-This package hooks EF Core **`SaveChanges`**: map a CLR type to `(domain, entityKind)`; after the owning transaction commits, matching entity tags are purged through `ICacheOrchestratorInvalidator`.
+This package hooks EF Core **`SaveChanges`**: map a CLR type to `(domain, entityKind)`; after the owning transaction commits, matching entity tags and cached lists of the same kind are purged through `ICacheOrchestratorInvalidator`.
 
 ## Install
 
@@ -26,7 +26,8 @@ Domain policy (same as the rest of CacheOrchestrator). Optional interceptor opti
     },
     "EFCore": {
       "Invalidation": {
-        "Enabled": true
+        "Enabled": true,
+        "InvalidateEntitySets": true
       }
     }
   }

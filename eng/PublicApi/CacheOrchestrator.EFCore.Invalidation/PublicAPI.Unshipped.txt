@@ -1,1 +1,3 @@
 #nullable enable
+CacheOrchestrator.EFCore.EfCoreInvalidationOptions.InvalidateEntitySets.get -> bool
+CacheOrchestrator.EFCore.EfCoreInvalidationOptions.InvalidateEntitySets.set -> void

@@ -26,6 +26,23 @@ public class CacheInvalidationSaveChangesInterceptorTests
             Arg.Any<CancellationToken>());
     }
 
+    [Theory]
+    [InlineData(true, EfCoreOnBulk.Entities, 20, 1)]
+    [InlineData(false, EfCoreOnBulk.Entities, 20, 0)]
+    [InlineData(true, EfCoreOnBulk.Kind, 2, 0)]
+    [InlineData(true, EfCoreOnBulk.Domain, 2, 0)]
+    public async Task SaveChanges_ClearsListsOncePerKind_UnlessTheBulkPurgeCoversThem(
+        bool enabled, EfCoreOnBulk onBulk, int threshold, int expected)
+    {
+        (TestDbContext db, ICacheOrchestratorInvalidator inv) =
+            CreateHarness(onBulk, threshold, invalidateEntitySets: enabled);
+
+        db.Products.AddRange(new Product { Name = "A" }, new Product { Name = "B" });
+        await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        await inv.Received(expected).InvalidateEntitySetsAsync("store", "products", CancellationToken.None);
+    }
+
     [Fact]
     public async Task SaveChanges_AddedIdentity_UsesPostSavePrimaryKey()
     {
@@ -314,10 +331,12 @@ public class CacheInvalidationSaveChangesInterceptorTests
         EfCoreOnBulk onBulk = EfCoreOnBulk.Entities,
         int threshold = 20,
         bool enabled = true,
-        IInterceptor? extraInterceptor = null)
+        IInterceptor? extraInterceptor = null,
+        bool invalidateEntitySets = true)
     {
         ICacheOrchestratorInvalidator inv = CreateInvalidator();
-        CacheInvalidationSaveChangesInterceptor interceptor = CreateInterceptor(inv, onBulk, threshold, enabled);
+        CacheInvalidationSaveChangesInterceptor interceptor = CreateInterceptor(
+            inv, onBulk, threshold, enabled, invalidateEntitySets: invalidateEntitySets);
         TestDbContext db = CreateContext(interceptor, Guid.NewGuid().ToString("N"), extraInterceptor);
         return (db, inv);
     }
@@ -332,6 +351,8 @@ public class CacheInvalidationSaveChangesInterceptorTests
             .ReturnsForAnyArgs(ValueTask.FromResult(ok));
         inv.InvalidateDomainAsync(default!, Arg.Any<CancellationToken>())
             .ReturnsForAnyArgs(ValueTask.FromResult(ok));
+        inv.InvalidateEntitySetsAsync(default!, default!, Arg.Any<CancellationToken>())
+            .ReturnsForAnyArgs(ValueTask.FromResult(ok));
         return inv;
     }
 
@@ -340,14 +361,16 @@ public class CacheInvalidationSaveChangesInterceptorTests
         EfCoreOnBulk onBulk = EfCoreOnBulk.Entities,
         int threshold = 20,
         bool enabled = true,
-        ILogger<CacheInvalidationTransactionInterceptor>? transactionLogger = null)
+        ILogger<CacheInvalidationTransactionInterceptor>? transactionLogger = null,
+        bool invalidateEntitySets = true)
     {
         IOptionsMonitor<EfCoreInvalidationOptions> monitor = Substitute.For<IOptionsMonitor<EfCoreInvalidationOptions>>();
         monitor.CurrentValue.Returns(new EfCoreInvalidationOptions
         {
             Enabled = enabled,
             BulkThreshold = threshold,
-            OnBulk = onBulk
+            OnBulk = onBulk,
+            InvalidateEntitySets = invalidateEntitySets
         });
 
         EntityCacheMappingResolver resolver = new(monitor);

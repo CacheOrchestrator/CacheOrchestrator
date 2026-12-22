@@ -221,7 +221,7 @@ await inv.InvalidateEntityAsync("store", "products", 42, cancellationToken);
 
 **Situation.** `GET /api/products?page=2&pageSize=20` returns a **page of Product summaries** (ids currently on that page). There is no single primary product id for the response. If product `15` on that page is renamed, this page’s cache entry should miss; product `99` on another page should not force this page to reload.
 
-**Footprint:** URL-shaped key + `entitykind:products` + `Members` for each product id on the page.
+**Footprint:** URL-shaped key + `entitykind:products` + `entityset:products` + `Members` for each product id on the page.
 
 ```csharp
 [CacheDomain("store", entityKind: "products")]
@@ -237,7 +237,7 @@ public async Task<ActionResult<IReadOnlyList<Product>>> List(IDomainDataCache ca
 }
 ```
 
-Lookup key is URL/query-shaped. Tags include `entitykind:store:products` plus each member id.
+Lookup key is URL/query-shaped. Tags include `entitykind:store:products`, `entityset:store:products` and each member id.
 
 **Invalidation**
 
@@ -245,7 +245,12 @@ Lookup key is URL/query-shaped. Tags include `entitykind:store:products` plus ea
 // Product 15 on page 2 was updated → that page’s list entry misses
 await inv.InvalidateEntityAsync("store", "products", 15, cancellationToken);
 // Product 99 (not on this page) does not evict this entry
+
+// A product was added, removed or moved to another position → every product list misses
+await inv.InvalidateEntitySetsAsync("store", "products", cancellationToken);
 ```
+
+[EF Core invalidation](ef-core-invalidation.md#lists-of-the-same-kind) makes both calls after each commit.
 
 ---
 

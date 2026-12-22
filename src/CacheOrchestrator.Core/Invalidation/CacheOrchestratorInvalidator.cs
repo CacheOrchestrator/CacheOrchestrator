@@ -253,6 +253,33 @@ internal sealed class CacheOrchestratorInvalidator : ICacheOrchestratorInvalidat
     }
 
     /// <inheritdoc />
+    public ValueTask<CacheInvalidationResult> InvalidateEntitySetsAsync(
+        string domain,
+        string entityKind,
+        CancellationToken cancellationToken = default)
+    {
+        string normalizedKind = DomainName.NormalizeEntityKind(entityKind);
+        if (string.IsNullOrWhiteSpace(domain) || string.IsNullOrEmpty(normalizedKind))
+        {
+            return ValueTask.FromResult(
+                CacheInvalidationResult.Skipped("Domain or entityKind was null or whitespace."));
+        }
+
+        string normalizedDomain = DomainName.Normalize(domain);
+        string tag = CacheTags.EntitySet(normalizedDomain, normalizedKind);
+        // A tag command keeps the wire format that 3.1 peers understand, so its scope is the tag.
+        return InvalidateScopedAsync(
+            kind: CacheInvalidationKind.Tags,
+            scopeLabel: tag,
+            tags: [tag],
+            dataCacheInstanceName: ResolveDataCacheInstance(normalizedDomain),
+            allDataCacheInstances: false,
+            cancellationToken,
+            domain: normalizedDomain,
+            entityKind: normalizedKind);
+    }
+
+    /// <inheritdoc />
     public ValueTask<CacheInvalidationResult> InvalidateTagsAsync(
         IEnumerable<string> tags,
         CancellationToken cancellationToken = default)
@@ -425,7 +452,7 @@ internal sealed class CacheOrchestratorInvalidator : ICacheOrchestratorInvalidat
             string? metricsDomain = ResolveMetricsDomain(kind, scopeLabel, domain);
             if (metricsDomain is not null)
                 CacheOrchestratorMetrics.RecordInvalidate(metricsDomain, kind);
-            RecordAdminInvalidation(kind, scopeLabel);
+            RecordAdminInvalidation(kind, scopeLabel, domain);
         }
 
         ClusterPublishResult? clusterPublish = await TryPublishClusterAsync(
@@ -547,7 +574,7 @@ internal sealed class CacheOrchestratorInvalidator : ICacheOrchestratorInvalidat
         }
     }
 
-    private void RecordAdminInvalidation(CacheInvalidationKind kind, string scopeLabel)
+    private void RecordAdminInvalidation(CacheInvalidationKind kind, string scopeLabel, string? domain)
     {
         if (!_adminStats.IsEnabled)
             return;
@@ -565,7 +592,9 @@ internal sealed class CacheOrchestratorInvalidator : ICacheOrchestratorInvalidat
                 _adminStats.RecordInvalidation(scopeLabel[..slash]);
         }
 
-        // Tag-only invalidations are not attributed to a single domain.
+        // Lists of one kind use a tag command but still belong to a domain. Raw tags do not.
+        if (kind == CacheInvalidationKind.Tags && domain is not null)
+            _adminStats.RecordInvalidation(domain);
     }
 
     /// <summary>

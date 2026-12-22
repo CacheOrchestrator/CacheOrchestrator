@@ -78,8 +78,9 @@ internal static class CacheResponseTagStaging
             if (string.IsNullOrEmpty(kind))
                 return;
             Add(CacheTags.EntityKind(domain, kind));
-            if (!string.IsNullOrEmpty(id))
-                Add(CacheTags.Entity(domain, kind, id));
+            Add(string.IsNullOrEmpty(id)
+                ? CacheTags.EntitySet(domain, kind)
+                : CacheTags.Entity(domain, kind, id));
         }
 
         // The data helper may already point at a related entity on its first call.

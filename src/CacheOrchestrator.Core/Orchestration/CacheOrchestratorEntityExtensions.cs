@@ -112,7 +112,6 @@ public static class CacheOrchestratorEntityExtensions
         }
 
         string normalizedDomain = DomainName.Normalize(domain);
-        string kindTag = CacheTags.EntityKind(normalizedDomain, normalizedKind);
         FootprintCacheBox<IReadOnlyList<T>?> box = await cache
             .GetOrCreateWithFootprintAsync<IReadOnlyList<T>>(
                 new CacheEntryRequest
@@ -120,7 +119,11 @@ public static class CacheOrchestratorEntityExtensions
                     Domain = normalizedDomain,
                     Key = logicalKey,
                     Footprint = EntityFootprint.Empty,
-                    AdditionalTags = [kindTag]
+                    AdditionalTags =
+                    [
+                        CacheTags.EntityKind(normalizedDomain, normalizedKind),
+                        CacheTags.EntitySet(normalizedDomain, normalizedKind)
+                    ]
                 },
                 async token =>
                 {

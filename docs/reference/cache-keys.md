@@ -150,7 +150,7 @@ never share an entry even if path and query are identical. Fusion/Hybrid still a
 
 ### Tags (Data Cache)
 
-Every stored entry is also tagged `domain:{name}` (and `entity:{domain}:{entityKind}:{id}` + `entitykind:{domain}:{entityKind}` when entity identity was used). Each tag segment is percent-encoded independently, so `:` or `/` inside an opaque id cannot change tag structure. Tags are for `ICacheOrchestratorInvalidator`, not for lookup.
+Every stored entry is also tagged `domain:{name}` (and `entity:{domain}:{entityKind}:{id}` + `entitykind:{domain}:{entityKind}` when entity identity was used, or `entitykind` + `entityset` for a collection). Each tag segment is percent-encoded independently, so `:` or `/` inside an opaque id cannot change tag structure. Tags are for `ICacheOrchestratorInvalidator`, not for lookup.
 
 ---
 
@@ -216,9 +216,10 @@ Custom `AddValue` and `AddHashedValue` contributions that match [reserved vary n
 |-----|------|
 | `domain:{name}` | Every cached Output Cache entry for that domain |
 | `entity:{domain}:{entityKind}:{id}` | When **both** `resourceRouteKey` and `entityKind` are set on the policy/attribute **and** the route value resolves |
-| `entitykind:{domain}:{entityKind}` | Same writes as the entity tag |
+| `entitykind:{domain}:{entityKind}` | Same writes as the entity tag, and collection endpoints |
+| `entityset:{domain}:{entityKind}` | Collection endpoints: a kind is set and no resource id resolves |
 
-Output Cache stamps early tags in `CacheRequestAsync` (domain; primary entity when the route id resolves; `entitykind` when a kind is set without an id). The Data Cache path stages an `EntityFootprint` on the request; `ServeResponseAsync` merges members, dependencies, and aliases into Output Cache tags before storage.
+Output Cache stamps early tags in `CacheRequestAsync` (domain; primary entity when the route id resolves; `entitykind` and `entityset` when a kind is set without an id). The Data Cache path stages an `EntityFootprint` on the request; `ServeResponseAsync` merges members, dependencies, and aliases into Output Cache tags before storage.
 
 ---
 

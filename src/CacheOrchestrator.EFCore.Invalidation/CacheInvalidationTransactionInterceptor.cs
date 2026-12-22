@@ -11,7 +11,8 @@ namespace CacheOrchestrator.EFCore;
 
 // Captured ids and policy contain no DbContext, EntityEntry, or request-scoped references.
 internal sealed record EfInvalidationWork(
-    string Domain, string EntityKind, IReadOnlyList<string> Ids, EfCoreOnBulk OnBulk, int BulkThreshold);
+    string Domain, string EntityKind, IReadOnlyList<string> Ids, EfCoreOnBulk OnBulk, int BulkThreshold,
+    bool ClearLists);
 
 /// <summary>Defers saved changes until the owning transaction commits.</summary>
 internal sealed class CacheInvalidationTransactionInterceptor(
@@ -126,29 +127,40 @@ internal sealed class CacheInvalidationTransactionInterceptor(
     {
         foreach (EfInvalidationWork item in work)
         {
-            try
+            bool bulk = item.OnBulk != EfCoreOnBulk.Entities
+                && item.BulkThreshold > 0 && item.Ids.Count >= item.BulkThreshold;
+            await RunAsync(item, () => (bulk, item.OnBulk) switch
             {
-                bool bulk = item.OnBulk != EfCoreOnBulk.Entities
-                    && item.BulkThreshold > 0 && item.Ids.Count >= item.BulkThreshold;
-                ValueTask<CacheInvalidationResult> operation = (bulk, item.OnBulk) switch
-                {
-                    (true, EfCoreOnBulk.Domain) => invalidator.InvalidateDomainAsync(item.Domain, CancellationToken.None),
-                    (true, EfCoreOnBulk.Kind) => invalidator.InvalidateEntityKindAsync(item.Domain, item.EntityKind, CancellationToken.None),
-                    _ => invalidator.InvalidateEntitiesAsync(item.Domain, item.EntityKind, item.Ids, CancellationToken.None)
-                };
-                CacheInvalidationResult result = await operation.ConfigureAwait(false);
-                if (!result.Succeeded || result.ClusterPublish?.AllSucceeded == false || result.Errors.Count != 0)
-                {
-                    logger.LogWarning("Cache invalidation partially failed after commit for domain '{Domain}' entityKind '{EntityKind}': {Errors}",
-                        item.Domain, item.EntityKind, string.Join("; ", result.Errors));
-                }
-            }
-            catch (Exception exception)
+                (true, EfCoreOnBulk.Domain) => invalidator.InvalidateDomainAsync(item.Domain, CancellationToken.None),
+                (true, EfCoreOnBulk.Kind) => invalidator.InvalidateEntityKindAsync(item.Domain, item.EntityKind, CancellationToken.None),
+                _ => invalidator.InvalidateEntitiesAsync(item.Domain, item.EntityKind, item.Ids, CancellationToken.None)
+            }).ConfigureAwait(false);
+
+            // Kind and domain purges already include the lists.
+            if (item.ClearLists && !bulk)
             {
-                logger.LogWarning(exception,
-                    "Cache invalidation failed after commit for domain '{Domain}' entityKind '{EntityKind}'.",
-                    item.Domain, item.EntityKind);
+                await RunAsync(item, () => invalidator.InvalidateEntitySetsAsync(
+                    item.Domain, item.EntityKind, CancellationToken.None)).ConfigureAwait(false);
             }
+        }
+    }
+
+    private async ValueTask RunAsync(EfInvalidationWork item, Func<ValueTask<CacheInvalidationResult>> operation)
+    {
+        try
+        {
+            CacheInvalidationResult result = await operation().ConfigureAwait(false);
+            if (!result.Succeeded || result.ClusterPublish?.AllSucceeded == false || result.Errors.Count != 0)
+            {
+                logger.LogWarning("Cache invalidation partially failed after commit for domain '{Domain}' entityKind '{EntityKind}': {Errors}",
+                    item.Domain, item.EntityKind, string.Join("; ", result.Errors));
+            }
+        }
+        catch (Exception exception)
+        {
+            logger.LogWarning(exception,
+                "Cache invalidation failed after commit for domain '{Domain}' entityKind '{EntityKind}'.",
+                item.Domain, item.EntityKind);
         }
     }
 
@@ -159,7 +171,7 @@ internal sealed class CacheInvalidationTransactionInterceptor(
 #else
         private readonly object _gate = new();
 #endif
-        private readonly Dictionary<(string Domain, string Kind, EfCoreOnBulk Bulk, int Threshold), HashSet<string>> _groups = [];
+        private readonly Dictionary<(string Domain, string Kind, EfCoreOnBulk Bulk, int Threshold, bool ClearLists), HashSet<string>> _groups = [];
         private bool? _completed;
 
         public bool IsCompleted
@@ -180,7 +192,8 @@ internal sealed class CacheInvalidationTransactionInterceptor(
                     return _completed;
                 foreach (EfInvalidationWork item in work)
                 {
-                    (string, string, EfCoreOnBulk, int) key = (item.Domain, item.EntityKind, item.OnBulk, item.BulkThreshold);
+                    (string, string, EfCoreOnBulk, int, bool) key =
+                        (item.Domain, item.EntityKind, item.OnBulk, item.BulkThreshold, item.ClearLists);
                     if (!_groups.TryGetValue(key, out HashSet<string>? ids))
                         _groups[key] = ids = new(StringComparer.Ordinal);
                     foreach (string id in item.Ids)
@@ -203,7 +216,8 @@ internal sealed class CacheInvalidationTransactionInterceptor(
                 _completed = committed;
                 IReadOnlyList<EfInvalidationWork> result = committed
                     ? _groups.Select(pair => new EfInvalidationWork(
-                        pair.Key.Domain, pair.Key.Kind, [.. pair.Value], pair.Key.Bulk, pair.Key.Threshold)).ToArray()
+                        pair.Key.Domain, pair.Key.Kind, [.. pair.Value], pair.Key.Bulk, pair.Key.Threshold,
+                        pair.Key.ClearLists)).ToArray()
                     : [];
                 _groups.Clear();
                 return result;

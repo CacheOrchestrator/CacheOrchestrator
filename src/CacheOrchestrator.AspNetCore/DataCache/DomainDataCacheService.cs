@@ -291,11 +291,7 @@ internal sealed class DomainDataCacheService : IDomainDataCache
                         PinnedOptions = opts.CoreOptions,
                         OutcomeObserver = outcome => providerOutcome = outcome,
                         Footprint = early,
-                        AdditionalTags = useEntityKey
-                            ? null
-                            : TryGetRequestEntityKind(http) is { Length: > 0 } kind
-                                ? [CacheTags.EntityKind(opts.Domain, kind)]
-                                : null
+                        AdditionalTags = useEntityKey ? null : CollectionTags(opts.Domain, TryGetRequestEntityKind(http))
                     },
                     async token =>
                     {
@@ -529,7 +525,11 @@ internal sealed class DomainDataCacheService : IDomainDataCache
                         Key = key,
                         KeyIsPhysical = true,
                         PinnedOptions = opts.CoreOptions,
-                        OutcomeObserver = outcome => providerOutcome = outcome
+                        OutcomeObserver = outcome => providerOutcome = outcome,
+                        // A collection endpoint stores a list here too. Its tags must match the Output Cache entry.
+                        AdditionalTags = TryGetRequestPrimary(http) is null
+                            ? CollectionTags(opts.Domain, TryGetRequestEntityKind(http))
+                            : null
                     },
                     async token =>
                     {
@@ -645,6 +645,9 @@ internal sealed class DomainDataCacheService : IDomainDataCache
             return null;
         return new EntityRef(kind, id);
     }
+
+    private static string[]? CollectionTags(string domain, string? entityKind) =>
+        entityKind is null ? null : [CacheTags.EntityKind(domain, entityKind), CacheTags.EntitySet(domain, entityKind)];
 
     private static string? TryGetRequestEntityKind(HttpContext http) =>
         http.Features.Get<ICacheOrchestratorFeature>()?.EntityKind is { Length: > 0 } kind ? kind : null;

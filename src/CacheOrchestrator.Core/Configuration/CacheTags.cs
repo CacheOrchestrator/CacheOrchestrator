@@ -14,6 +14,9 @@ public static class CacheTags
     /// <summary>Prefix for kind-wide tags (<c>entitykind:{domain}:{entityKind}</c>).</summary>
     public const string EntityKindPrefix = "entitykind:";
 
+    /// <summary>Prefix for tags on lists of a kind (<c>entityset:{domain}:{entityKind}</c>).</summary>
+    public const string EntitySetPrefix = "entityset:";
+
     /// <summary>
     /// Builds the domain tag used on every entry for a cache domain.
     /// </summary>
@@ -51,6 +54,19 @@ public static class CacheTags
         ArgumentException.ThrowIfNullOrWhiteSpace(normalizedDomain);
         ArgumentException.ThrowIfNullOrWhiteSpace(normalizedEntityKind);
         return EntityKindPrefix + EncodeSegment(normalizedDomain) + ":" + EncodeSegment(normalizedEntityKind);
+    }
+
+    /// <summary>
+    /// Builds the tag for lists and other collection entries of a given entity kind inside a domain.
+    /// Single-entity entries do not carry it.
+    /// </summary>
+    /// <param name="normalizedDomain">Already-normalized domain name.</param>
+    /// <param name="normalizedEntityKind">Already-normalized entity kind (resource type).</param>
+    public static string EntitySet(string normalizedDomain, string normalizedEntityKind)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(normalizedDomain);
+        ArgumentException.ThrowIfNullOrWhiteSpace(normalizedEntityKind);
+        return EntitySetPrefix + EncodeSegment(normalizedDomain) + ":" + EncodeSegment(normalizedEntityKind);
     }
 
     private static string EncodeSegment(string value) => Uri.EscapeDataString(value);

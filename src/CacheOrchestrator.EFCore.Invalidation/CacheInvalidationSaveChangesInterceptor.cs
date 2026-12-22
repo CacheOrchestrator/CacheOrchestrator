@@ -250,7 +250,8 @@ internal sealed class CacheInvalidationSaveChangesInterceptor : SaveChangesInter
         }
 
         EfInvalidationWork[] work = groups.Select(group => new EfInvalidationWork(
-            group.Key.Domain, group.Key.EntityKind, group.Value.Ids, opts.OnBulk, opts.BulkThreshold)).ToArray();
+            group.Key.Domain, group.Key.EntityKind, group.Value.Ids, opts.OnBulk, opts.BulkThreshold,
+            opts.InvalidateEntitySets)).ToArray();
         await _transactions.PublishAsync(context, work).ConfigureAwait(false);
     }
 

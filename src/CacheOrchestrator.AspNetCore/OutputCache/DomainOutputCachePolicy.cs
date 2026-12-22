@@ -420,6 +420,7 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
         {
             // Kind-scoped list / collection endpoints: no single resource id yet.
             context.Tags.Add(CacheTags.EntityKind(opts.Domain, entityKind));
+            context.Tags.Add(CacheTags.EntitySet(opts.Domain, entityKind));
         }
 
         RegisterResponseHeaders(http, opts, OutputCacheResult.Miss, clientPolicy, vary);
