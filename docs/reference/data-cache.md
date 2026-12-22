@@ -271,6 +271,8 @@ Footprint factories select their complete tags inside the Fusion factory context
 
 The provider stores a small typed envelope around the application value so it can distinguish a value materialized by the current call from a cached or fail-safe stale value. Every node that shares that L2 store must run a build that understands the same envelope.
 
+A refresh of an existing value can finish in the background, after the soft timeout or with eager refresh. FusionCache dates such a value by its end and would keep it even when it was invalidated meanwhile. The provider therefore adds a short-lived memory entry named `co3.2:refresh:*` for each refresh and discards the refreshed value when that entry was invalidated. See [concurrent reads](invalidation.md#isolating-concurrent-entity-reads).
+
 ---
 
 ## HybridCache provider
@@ -290,7 +292,7 @@ builder.Services.AddCacheOrchestratorHybridCache();
 - Optional L2: configure HybridCache / `IDistributedCache` as usual (outside this package) — not Fusion `AddRedisBackend`.
 - Prefer **Fusion** when you need fail-safe, eager refresh, or the full Fusion surface.
 
-Footprint-aware entries use a unique validity marker stored with their complete tags before the payload is published. A footprint hit refreshes the entry when the local HybridCache instance reports the marker as missing or invalid. The marker and payload both use the domain TTL and native L1/L2 storage. Each footprint hit costs one extra native lookup and each materialization writes one marker. Ordinary entries keep the direct path. After three consecutive invalidated generations, the current call runs its factory uncached to bound retry work.
+Footprint-aware entries use a unique validity marker stored with their complete tags before the payload is published. A footprint hit refreshes the entry when the local HybridCache instance reports the marker as missing or invalid. An entry whose tags were invalidated while its factory ran gets no marker, so the next read replaces it. The marker and payload both use the domain TTL and native L1/L2 storage. Each footprint hit costs one extra native lookup and each materialization writes one marker. Ordinary entries keep the direct path. After three consecutive invalidated generations, the current call runs its factory uncached to bound retry work.
 
 > [!IMPORTANT]
 > **A shared L2 does not invalidate another process's L1.** Suppose process B has cached a product and its marker. Process A invalidates a supplier tag attached only to the marker. B can still serve the old product until its local entry expires (up to `DataCache.TtlSeconds`) or B receives the invalidation. For prompt refresh, deliver the tag to every instance through [HttpBus](cluster-bus.md) and check peer results, or use [FusionCache with a backplane](invalidation.md#approach-2--redis-backplane-library-supported). For reads that must exclude older fills, see [entity revisions](invalidation.md#isolating-concurrent-entity-reads).

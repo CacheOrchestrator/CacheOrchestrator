@@ -128,15 +128,29 @@ At startup the host logs a warning when a Data Cache instance uses a shared prov
 
 ### Isolating concurrent entity reads
 
-Successful invalidation evicts matching entries. A read already in progress can still cache an older value under the same key after eviction.
+Successful invalidation evicts matching entries. A read that started before the invalidation may still hold the old value. Its caller receives that value, but it does not stay in the server caches:
+
+- **Output Cache** does not store a response when one of its tags was invalidated while the response was prepared. If the invalidation arrives during the write, the tag is evicted again.
+- **Data Cache** rejects such a value. FusionCache does this itself for values loaded within a request. The provider adds the same rule for refreshes that finish in the background and for HybridCache.
+
+Requests that waited for the rejected response read the source themselves, so expect a few more source reads after a write.
+
+The rule has limits:
+
+- Output Cache and HybridCache follow the invalidations that reach the instance: its own calls and those delivered by the [HTTP bus](cluster-bus.md). When instances share a Redis Output Cache without the bus, a slow read on another instance can still store the old response.
+- Eviction directly through `IOutputCacheStore` or the native cache API is not followed.
+- Browsers and Edge can keep the old response that was already sent, up to its client or Edge TTL.
+- FusionCache can lose an invalidation that coincides with its own check of the same tag ([known issue](https://github.com/ZiggyCreatures/FusionCache/issues/659)). After a background refresh ends, a very short moment before the value is stored also remains.
+
+Use an entity revision when old values are not acceptable at all.
 
 | What the application needs | What to use |
 |---|---|
-| Evict a product after a write when a late result is acceptable | Call `InvalidateEntityAsync` after commit or use [EF Core invalidation](ef-core-invalidation.md). |
-| Keep a late read of the previous price out of subsequent HTTP reads | Bind `AddEntityRevisionContract` to the product route and update the revision with the price. |
+| Evict a product after a write | Call `InvalidateEntityAsync` after commit or use [EF Core invalidation](ef-core-invalidation.md). |
+| Never serve the previous price to a new read, on any instance | Bind `AddEntityRevisionContract` to the product route and update the revision with the price. |
 | Isolate an entire release of a catalog | Switch every host to a new domain `Version`. Readers using the new version use different keys for the whole domain. |
 
-For frequently updated detail routes, register a named `AddEntityRevisionContract` and bind it with `.WithCacheIdentity(["GET", "HEAD"], "product-revision")`. See the [runnable registration and endpoint](../../samples/CacheOrchestrator.Sample/Program.cs). OC and DC share the revision while the domain, entity kind and resource ID stay unchanged. Switching any of them triggers another read, including after a missing revision. Both OC and HTTP DC include the revision and the contract name. A late fill under the old revision remains unreachable to readers that see the new one. Tag invalidation still helps reclaim entries.
+For frequently updated detail routes, register a named `AddEntityRevisionContract` and bind it with `.WithCacheIdentity(["GET", "HEAD"], "product-revision")`. See the [runnable registration and endpoint](../../samples/CacheOrchestrator.Sample/Program.cs). OC and DC share the revision while the domain, entity kind and resource ID stay unchanged. Switching any of them triggers another read, including after a missing revision. Both OC and HTTP DC include the revision and the contract name. A late fill under the old revision is always unreachable to readers that see the new one. Tag invalidation still helps reclaim entries.
 
 - Use an authoritative revision that changes atomically with every relevant write, including deletion and recreation. All hosts need the same view. A stale replica, a local counter or a timestamp with insufficient precision can defeat this guarantee.
 - The resolver runs even on OC hits. Prefer a cheap row version. Return null or blank to bypass both server caches when no revision is available. Exceptions propagate. The contract is a singleton, so resolve request-scoped services from the current context.

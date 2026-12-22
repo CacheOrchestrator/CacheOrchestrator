@@ -4,6 +4,7 @@ using CacheOrchestrator.Orchestration;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using System.Collections.Concurrent;
+using System.Runtime.ExceptionServices;
 using ZiggyCreatures.Caching.Fusion;
 
 namespace CacheOrchestrator.FusionCache;
@@ -26,6 +27,11 @@ internal sealed class FusionDataCacheProvider :
         SupportsBackplane = true,
         SupportsBatchInvalidation = true
     };
+
+    // Size 0 keeps the probe out of MaxMemoryEntries.
+    private static readonly FusionCacheEntryOptions RefreshProbeOptions = new FusionCacheEntryOptions(TimeSpan.FromMinutes(1)) { Size = 0 }
+        .SetSkipDistributedCache(true, true)
+        .SetSkipDistributedLocker();
     private readonly IFusionCacheProvider _fusionProvider;
     private readonly IOptionsMonitor<CacheOrchestratorOptions> _options;
     private readonly IFusionDomainSettingsProvider _fusionDomainSettings;
@@ -105,13 +111,13 @@ internal sealed class FusionDataCacheProvider :
                     if (context.HasStaleValue)
                         Interlocked.Exchange(ref factoryHadStaleValue, 1);
 
-                    T value = await factory(token).ConfigureAwait(false);
-                    if (tagSelector is not null)
-                    {
-                        IReadOnlyList<string> finalTags = tagSelector(value);
-                        ArgumentNullException.ThrowIfNull(finalTags);
-                        context.Tags = finalTags as string[] ?? [.. finalTags];
-                    }
+                    // Only a refresh of an existing value can finish in the background.
+                    (T value, string[] finalTags, bool invalidated) = context.HasStaleValue
+                        ? await RefreshAsync(fusion, factory, tagSelector, tags, token).ConfigureAwait(false)
+                        : await ProduceAsync(factory, tagSelector, tags, token).ConfigureAwait(false);
+                    context.Tags = finalTags;
+                    if (invalidated)
+                        context.Options.SetSkipMemoryCacheWrite().SetSkipDistributedCacheWrite(true, true);
 
                     return new FusionProviderCacheEntry<T>
                     {
@@ -133,6 +139,73 @@ internal sealed class FusionDataCacheProvider :
                 ? DataCacheProviderOutcome.Stale
                 : DataCacheProviderOutcome.Cached;
         return new DataCacheProviderResult<T>(entry.Value, outcome);
+    }
+
+    private static async Task<(T Value, string[] Tags, bool Invalidated)> ProduceAsync<T>(
+        Func<CancellationToken, ValueTask<T>> factory,
+        Func<T, IReadOnlyList<string>>? tagSelector,
+        string[] tags,
+        CancellationToken cancellationToken)
+    {
+        T value = await factory(cancellationToken).ConfigureAwait(false);
+        if (tagSelector is null)
+            return (value, tags, false);
+
+        IReadOnlyList<string> finalTags = tagSelector(value);
+        ArgumentNullException.ThrowIfNull(finalTags);
+        string[] stored = finalTags as string[] ?? [.. finalTags];
+        return (value, stored, false);
+    }
+
+    /// <summary>
+    /// FusionCache dates a value from a background factory by its end, so an invalidation during the factory
+    /// is lost (https://github.com/ZiggyCreatures/FusionCache/issues/628). A probe entry produced by a normal
+    /// factory call is dated by its start. It becomes invalid by the same tags, including those invalidated
+    /// by other instances through the backplane.
+    /// </summary>
+    private static async Task<(T Value, string[] Tags, bool Invalidated)> RefreshAsync<T>(
+        IFusionCache fusion,
+        Func<CancellationToken, ValueTask<T>> factory,
+        Func<T, IReadOnlyList<string>>? tagSelector,
+        string[] tags,
+        CancellationToken cancellationToken)
+    {
+        string probeKey = "co3.2:refresh:" + Guid.NewGuid().ToString("N");
+        (T Value, string[] Tags, bool Invalidated) produced = (default!, tags, false);
+        ExceptionDispatchInfo? failure = null;
+        try
+        {
+            await fusion.GetOrSetAsync<bool>(
+                    probeKey,
+                    async (probe, token) =>
+                    {
+                        try
+                        {
+                            produced = await ProduceAsync(factory, tagSelector, tags, token).ConfigureAwait(false);
+                            probe.Tags = produced.Tags;
+                        }
+                        catch (Exception ex)
+                        {
+                            // Reported once, by the entry that is being refreshed.
+                            failure = ExceptionDispatchInfo.Capture(ex);
+                        }
+
+                        return true;
+                    },
+                    RefreshProbeOptions,
+                    tags,
+                    cancellationToken)
+                .ConfigureAwait(false);
+            failure?.Throw();
+
+            MaybeValue<bool> valid = await fusion.TryGetAsync<bool>(probeKey, RefreshProbeOptions, cancellationToken)
+                .ConfigureAwait(false);
+            return (produced.Value, produced.Tags, !valid.HasValue);
+        }
+        finally
+        {
+            await fusion.RemoveAsync(probeKey, RefreshProbeOptions, CancellationToken.None).ConfigureAwait(false);
+        }
     }
 
     /// <inheritdoc />

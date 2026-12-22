@@ -495,16 +495,14 @@ def load(site, path, write, seconds=8, readers=12):
 def concurrent_reads_and_writes():
     with playground("load") as app:
         s = app.site
-        for path, strict in (("/api/products/42", False), ("/api/revisioned-products/42", True)):
+        for path in ("/api/products/42", "/api/revisioned-products/42"):
             last, count, old, errors = load(s, path, lambda p: s.put("/api/products/42", {"name": "w", "price": p}))
             check(f"{path}: every request succeeds", not errors, errors[:2])
             note(f"{path}: reads / reads older than a finished write", f"{count} / {len(old)}")
-            if strict:
-                check(f"{path}: no old read", not old, old[:5])
+            check(f"{path}: no old read", not old, old[:5])
             time.sleep(0.3)
             r = s.get(path)
-            check(f"{path}: the last write wins", r.json["price"] == last, f"wrote {last}, got {r}",
-                  known=None if strict else "a read that started before the write may fill the cache after it")
+            check(f"{path}: the last write wins", r.json["price"] == last, f"wrote {last}, got {r}")
         r = parallel(50, lambda _: s.get("/api/crud/products/7"))
         equal("50 first visitors cause one load", len({x.json["loadedAt"] for x in r}), 1)
 

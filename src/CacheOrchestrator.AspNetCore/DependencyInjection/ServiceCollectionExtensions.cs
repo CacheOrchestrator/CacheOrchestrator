@@ -129,6 +129,7 @@ public static class ServiceCollectionExtensions
         services.RemoveAll<IAdminDomainConfigProvider>();
         services.AddSingleton<IAdminDomainConfigProvider, HttpAdminDomainConfigProvider>();
         services.TryAddSingleton<IDomainDataCache, DomainDataCacheService>();
+        services.TryAddSingleton<OutputCacheLateResponseGuard>();
         services.RemoveAll<IHttpCacheInvalidationSink>();
         services.AddSingleton<IHttpCacheInvalidationSink, OutputCacheInvalidationSink>();
         services.TryAddSingleton<Vary.CacheVaryMaterializer>(sp =>

@@ -230,6 +230,8 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
         return logger;
     }
 
+    private static readonly object LateResponseKey = new();
+
     /// <summary>
     /// Decides whether the request is cacheable and configures vary rules, tags, and TTL for the domain.
     /// </summary>
@@ -356,6 +358,10 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
             RegisterResponseHeaders(http, opts, OutputCacheResult.Bypass, forceClient: ClientCacheClass.Blocked);
             return;
         }
+
+        // Before the lookup, so that every read of this request happens later.
+        if (http.RequestServices.GetService<OutputCacheLateResponseGuard>() is { } guard)
+            http.Items[LateResponseKey] = guard.Begin();
 
         // A handler may switch its Data Cache domain. Keep the OC decision tied to the endpoint.
         context.EnableOutputCaching = true;
@@ -704,6 +710,16 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
         else
         {
             MergePendingFootprintTags(context, opts.Domain);
+
+            // An eviction during this request could not remove a response that was not stored yet.
+            if (http.Items.TryGetValue(LateResponseKey, out object? late)
+                && !((OutputCacheLateResponseGuard.Fill)late!).TryAccept(http, context.Tags))
+            {
+                context.AllowCacheStorage = false;
+                ILogger<DomainOutputCachePolicy> logger = GetLogger(http);
+                if (logger.IsEnabled(LogLevel.Debug))
+                    logger.LogDebug("OutputCache not stored, invalidated meanwhile: [{Method}] {Path}", http.Request.Method, http.Request.Path);
+            }
         }
         return ValueTask.CompletedTask;
     }
