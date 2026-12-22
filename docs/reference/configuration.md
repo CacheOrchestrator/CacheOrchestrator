@@ -210,7 +210,7 @@ The Admin settings PATCH accepts `applyImmediately: true` for the optional actio
 | `AuthBypassMode`, `VaryOutputCacheByUser`, `TreatAuthorizationAsAuthSignal`, `AuthVaryIncludeAuthorizationHash`, `VaryByAuthClaims` | New OC/DC key-policy generation; stricter bypass also takes effect on new requests | Same; Edge is additionally purged where the change is an Edge safety rule |
 | `VaryByAccept`, `AcceptNormalizationList`, `VaryByAcceptLanguage`, `AcceptLanguageNormalizationList`, `VaryByHeaders`, `VaryByQueryKeys`, `IgnoreQueryKeys`, `VaryByCookies` | New OC/DC key-policy generation. Edge is automatically purged for changed header or cookie dimensions (`VaryByAccept`, `VaryByAcceptLanguage`, `VaryByHeaders`, `VaryByCookies`) | Same |
 | `EmitResponseVary` | `false → true` automatically purges enabled Edge; other changes affect new responses | Same |
-| `DataCache.RespectAuthBypass`, `DataCache.VaryOnPublicAddress`, `DataCache.VaryOnEncoding` | Relevant DC bypass/key-policy changes apply immediately; old key generation expires naturally | Same |
+| `DataCache.RespectAuthBypass`, `DataCache.VaryOnPublicAddress`, `DataCache.VaryOnEncoding`, `DataCache.VaryByAccept` | Relevant DC bypass/key-policy changes apply immediately; old key generation expires naturally | Same |
 | `OutputCache.VaryByHost`, `OutputCache.EncodingNormalizationList` | New OC key-policy generation; old generation expires naturally | Same |
 | `DataCache.Enabled`, `OutputCache.Enabled` | Disabling bypasses the layer immediately, but retained entries expire naturally | Disabling also evicts that domain from the affected layer; enabling does not evict |
 | `DataCache.Instance` | New requests use the new instance; entries in the old instance expire naturally | Same |
@@ -235,7 +235,7 @@ If an operator needs stronger semantics than the automatic or optional rules pro
 
 | JSON section | Portable? | Meaning |
 |--------------|-----------|---------|
-| `DataCache` | `CacheOrchestrator.Core` + `CacheOrchestrator.AspNetCore` | Core: enable, instance, TTL. AspNetCore HTTP keys under the same object: `RespectNoStore`, `VaryOnEncoding`, `VaryOnPublicAddress` — Fusion **or** Hybrid |
+| `DataCache` | `CacheOrchestrator.Core` + `CacheOrchestrator.AspNetCore` | Core: enable, instance, TTL. AspNetCore HTTP keys under the same object: `RespectNoStore`, `VaryOnEncoding`, `VaryOnPublicAddress`, `VaryByAccept` — Fusion **or** Hybrid |
 | `OutputCache` | `CacheOrchestrator.AspNetCore` | HTTP response cache TTL and Output Cache behavior |
 | `ClientCache` | `CacheOrchestrator.AspNetCore` | Browser / CDN `Cache-Control` (+ schedule) |
 | `FusionCache` | `CacheOrchestrator.FusionCache` only | Hard TTL, fail-safe, factory timeouts, jitter, … |
@@ -252,7 +252,7 @@ If an operator needs stronger semantics than the automatic or optional rules pro
 | `VaryByAuthClaims` | null | Claim types for auth-user material |
 | `RequireAllAuthClaims` | false | Require an authenticated primary identity with one nonblank value per selected claim. Enforces server bypass on incomplete identities, client no-store and no generated ETag. See [auth variation](vary.md). |
 | `DataCacheRespectAuthBypass` | **true** | Data Cache skips when the Output Cache authentication bypass would fire. Set `false` only for caller-independent shared data. |
-| `VaryByAccept` / `VaryByAcceptLanguage` | true / false | Content negotiation / locale vary |
+| `VaryByAccept` / `VaryByAcceptLanguage` | true / false | Content negotiation / locale vary. The `VaryByAccept` default covers Output Cache only; an explicit value also covers the Data Cache |
 | `AcceptNormalizationList` / `AcceptLanguageNormalizationList` | null (raw header) | Canonical single-token spellings; composite negotiation, quality, wildcards, and parameters remain intact — [vary.md](vary.md) |
 | `VaryByHeaders` / `VaryByCookies` | null | Header/cookie **name** allowlists — [vary.md](vary.md) |
 | `VaryByQueryKeys` | null | `null` = all non-tracking query keys; `[]` = none; non-empty = allowlist |
@@ -282,8 +282,9 @@ Same JSON object as portable `DataCache`; bound by `CacheOrchestrator.AspNetCore
 | Property | Default* | Description |
 |----------|----------|-------------|
 | `RespectNoStore` | true | Skip Data Cache when request has `Cache-Control: no-store` |
-| `VaryOnEncoding` | true | Include Accept-Encoding in the Data Cache key |
-| `VaryOnPublicAddress` | true | Include scheme + host in the Data Cache key |
+| `VaryOnEncoding` | false | Include Accept-Encoding in the Data Cache key |
+| `VaryOnPublicAddress` | false | Include scheme + host in the Data Cache key. Set it to `true` when cached values depend on the request host, for example a [tenant per host name](data-cache.md) |
+| `VaryByAccept` | explicit shared `VaryByAccept`, otherwise false | Include `Accept` in the Data Cache key. Needed only when the factory returns a different value per media type |
 
 ### `OutputCache` (nested under domain)
 
@@ -424,7 +425,7 @@ Fusion-only knobs stay on `DomainFusionCacheSettings` (`CacheOrchestrator.Fusion
 The JSON shape remains unified. `Cache:DomainDefaults` and `Cache:Domains:{domain}` are bound to package-owned models from the same configuration section:
 
 - `CacheOrchestrator.Core` owns `Version` and portable `DataCache.Enabled`, `Instance`, and `TtlSeconds`.
-- `CacheOrchestrator.AspNetCore` owns `OutputCache`, `ClientCache`, authentication/vary/ETag settings, and HTTP-only `DataCache.RespectNoStore`, `VaryOnPublicAddress`, and `VaryOnEncoding`.
+- `CacheOrchestrator.AspNetCore` owns `OutputCache`, `ClientCache`, authentication/vary/ETag settings, and HTTP-only `DataCache.RespectNoStore`, `VaryOnPublicAddress`, `VaryOnEncoding`, and `VaryByAccept`.
 - `CacheOrchestrator.FusionCache` owns the nested `FusionCache` tuning section.
 
 This split does not change any `appsettings.json` key.

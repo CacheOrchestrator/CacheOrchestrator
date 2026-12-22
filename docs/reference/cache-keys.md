@@ -55,13 +55,13 @@ Default: `app-cache`. Effective store prefixes:
 |---------|-------|-----|
 | **Output Cache key** | Yes | `CacheKeyPrefix` = effective Output Cache namespace |
 | **Output Cache Redis store** | Yes | `InstanceName` = effective Output Cache namespace |
-| **Data Cache provider key** (`DefaultDomainKeyGenerator`) | **No** | Key is `co3.1:{escapedDomain}:{versionHex}:u:{hash}` or `:e:{hash}` only |
+| **Data Cache provider key** (`DefaultDomainKeyGenerator`) | **No** | Key is `co3.2:{escapedDomain}:{versionHex}:u:{hash}` or `:e:{hash}` only |
 | **Fusion `CacheKeyPrefix`** | Yes | Effective Data Cache namespace + `:` (e.g. `my-app-dc:`) on every named Fusion instance |
 | **HybridCache key and tags** | Yes | The provider prefixes both with the effective default Data Cache namespace + `:` |
 | **Fusion Redis L2** | Yes (via Fusion) | Redis `InstanceName` is **not** set; Fusion prefix is the single isolation layer (do not also set `InstanceName` to the same namespace) |
 | **Fusion backplane** | Yes | Channel prefix `{dcNamespace}:backplane` |
 
-HTTP Data Cache provider keys use the Version-stamped form `co3.1:{escapedDomain}:{versionHex}:u:{hash}` (URL-shaped) or `…:e:{hash}` (entity-shaped). The escaped domain makes segment boundaries unambiguous; Namespace is still applied by the provider (Fusion `CacheKeyPrefix` / backplane or the Hybrid provider prefix), not inside the CO key string. Core API keys keep a caller-supplied logical suffix (no `u`/`e` marker); see [Core API keys](#core-api-keys).
+HTTP Data Cache provider keys use the Version-stamped form `co3.2:{escapedDomain}:{versionHex}:u:{hash}` (URL-shaped) or `…:e:{hash}` (entity-shaped). The escaped domain makes segment boundaries unambiguous; Namespace is still applied by the provider (Fusion `CacheKeyPrefix` / backplane or the Hybrid provider prefix), not inside the CO key string. Core API keys keep a caller-supplied logical suffix (no `u`/`e` marker); see [Core API keys](#core-api-keys).
 
 ---
 
@@ -71,7 +71,7 @@ HTTP Data Cache provider keys use the Version-stamped form `co3.1:{escapedDomain
 
 `IDomainDataCache.GetOrSetAsync` → `IDomainKeyGenerator.Generate(context)`.
 
-Default implementation: **`DefaultDomainKeyGenerator`** (XxHash3 over request material, then a short string key).
+Default implementation: **`DefaultDomainKeyGenerator`** (XxHash128 over request material, then a short string key).
 
 Replace with a custom `IDomainKeyGenerator` when you must vary on dimensions the default ignores (tenant claim, custom header). See [Data Cache](data-cache.md#custom-key-generator).
 
@@ -79,20 +79,20 @@ Replace with a custom `IDomainKeyGenerator` when you must vary on dimensions the
 
 | Mode | Key shape |
 |------|-----------|
-| URL-shaped (default) | `co3.1:{escapedDomain}:{versionHex}:u:{hash}` |
-| Entity / resource id | `co3.1:{escapedDomain}:{versionHex}:e:{hash}` |
+| URL-shaped (default) | `co3.2:{escapedDomain}:{versionHex}:u:{hash}` |
+| Entity / resource id | `co3.2:{escapedDomain}:{versionHex}:e:{hash}` |
 
 Examples:
 
 ```text
-co3.1:products:a1b2c3d4e5f60708:u:7f3e9c1a2b4d6e08
-co3.1:store:a1b2c3d4e5f60708:e:9c8b7a6d5e4f3210
+co3.2:products:a1b2c3d4e5f60708:u:7f3e9c1a2b4d6e085c1f0a9b3d7e2468
+co3.2:store:a1b2c3d4e5f60708:e:9c8b7a6d5e4f3210c4a87b1e6f2d9035
 ```
 
 - **`domain`** — normalized domain name from the Core `DomainCacheOptions` (explicit partition).
 - **`versionHex`** — stable hex of the domain `Version` stamp. Bumping `Version` changes every new key for that domain; old entries age out by TTL.
 - **`u` / `e`** — shape marker (`u` = URL-shaped, `e` = entity-shaped).
-- **`hash`** — 16 hex chars of XxHash3 over the material below (for entity keys that includes `entityKind` + `resourceId`).
+- **`hash`** — 32 hex chars of XxHash128 over the material below (for entity keys that includes `entityKind` + `resourceId`).
 
 ### What goes into the hash
 
@@ -105,11 +105,12 @@ co3.1:store:a1b2c3d4e5f60708:e:9c8b7a6d5e4f3210
 | Path | No route endpoint | Full path |
 | HTTP method | Always (URL-shaped only) | Upper-invariant (`GET`, `POST`, …). Prevents GET/POST (and other methods) from sharing one Data Cache entry on the same URL. Entity-shaped keys omit the method. |
 | Query string | Per `VaryByQueryKeys` / `IgnoreQueryKeys` | Default: all non-tracking keys sorted; tracking params excluded (`utm_*`, `gclid`, `fbclid`, …) |
-| `Accept-Encoding` | `DataCache.VaryOnEncoding` | Domain setting |
-| `Accept` / `Accept-Language` | `VaryByAccept` / `VaryByAcceptLanguage` | Optional normalization lists (default: raw header) |
+| `Accept-Encoding` | `DataCache.VaryOnEncoding` | Off by default |
+| `Accept` | `DataCache.VaryByAccept` | Off by default. An explicit shared `VaryByAccept` applies when this setting is absent. Optional normalization list |
+| `Accept-Language` | `VaryByAcceptLanguage` | Off by default. Optional normalization list |
 | Extra headers / cookies | `VaryByHeaders` / `VaryByCookies` | Sensitive values hashed; see [vary.md](vary.md) |
 | Auth-user / claims | `AuthBypassMode: Never` (or claim list) + `VaryOutputCacheByUser` | Not applied under default auth-bypass modes (key stability) |
-| Scheme + host | `DataCache.VaryOnPublicAddress` | Domain setting |
+| Scheme + host | `DataCache.VaryOnPublicAddress` | Off by default. Enable it when the cached value depends on the request host |
 | `ICacheVaryContributor` values | When registered | After built-in material |
 | Endpoint cache identity | Identity metadata on the endpoint and material resolved for this method | Sorted `co-id:{name}` segments from `CacheIdentityMaterial` (named contract or content-hash). Absent / Url-only identity adds nothing. See [cache-identity.md](cache-identity.md). |
 
@@ -127,7 +128,7 @@ Use `{id}` or a text constraint for codes where leading zeroes matter, even when
 | Input | Included |
 |-------|----------|
 | Normalized `entityKind` + opaque `resourceId` | Always (hash material only; lookup string is `:e:{hash}`) |
-| Accept-Encoding / scheme+host | Same flags as above |
+| Accept / Accept-Encoding / scheme+host | Same settings as above |
 | Path / query / route | **Not** used for the key |
 
 `GetOrSetEntitySetAsync` and URL-shaped `GetOrSetAsync` temporarily ignore stamped entity identity while building the key so a request that also has primary kind/id (from Output Cache or `SetEntityIdentity`) still gets a path/query key. Entity tags for collections come from `EntitySet`, not from the lookup key.
@@ -138,11 +139,11 @@ Use entity keys for CRUD-style resources so invalidation can target `entity:{dom
 
 ### Why domain is in the Data Cache provider key
 
-`IDomainDataCache` / `ICacheOrchestrator` accept an explicit domain (or resolve one per request). The same `HttpContext` can theoretically touch different domains, and domain is the primary policy partition (TTL, instance, Version). Embedding domain in the CacheOrchestrator provider key (`co3.1:…`) guarantees:
+`IDomainDataCache` / `ICacheOrchestrator` accept an explicit domain (or resolve one per request). The same `HttpContext` can theoretically touch different domains, and domain is the primary policy partition (TTL, instance, Version). Embedding domain in the CacheOrchestrator provider key (`co3.2:…`) guarantees:
 
 ```text
-GetOrSetAsync(http, "products", …)  →  co3.1:products:…
-GetOrSetAsync(http, "catalog",  …)  →  co3.1:catalog:…
+GetOrSetAsync(http, "products", …)  →  co3.2:products:…
+GetOrSetAsync(http, "catalog",  …)  →  co3.2:catalog:…
 ```
 
 never share an entry even if path and query are identical. Fusion/Hybrid still apply their own instance namespace outside this key.
@@ -171,10 +172,10 @@ await cache.GetOrCreateAsync(
 The default physical key is:
 
 ```text
-co3.1:{escapedDomain}:{versionHex}:{logicalKey}
+co3.2:{escapedDomain}:{versionHex}:{logicalKey}
 ```
 
-For product `42`, that might be `co3.1:catalog:a1b2c3d4e5f60708:product:42`. FusionCache still adds its configured instance namespace outside this key. Public Core callers always supply a logical key; CacheOrchestrator owns the domain and Version prefix.
+For product `42`, that might be `co3.2:catalog:a1b2c3d4e5f60708:product:42`. FusionCache still adds its configured instance namespace outside this key. Public Core callers always supply a logical key; CacheOrchestrator owns the domain and Version prefix.
 
 Core and HTTP keys deliberately have different lookup shapes. They coordinate invalidation through the same domain and entity tags. Full API: [Core API](core-api.md).
 
@@ -225,7 +226,7 @@ Output Cache stamps early tags in `CacheRequestAsync` (domain; primary entity wh
 
 | | Data Cache | Output Cache |
 |--|------------|--------------|
-| **Logical shape** | `co3.1:{escapedDomain}:{versionHex}:u\|e:{hash}` | Framework key from prefix + vary |
+| **Logical shape** | `co3.2:{escapedDomain}:{versionHex}:u\|e:{hash}` | Framework key from prefix + vary |
 | **Namespace** | Logical key: no; Fusion `CacheKeyPrefix` + backplane: yes (`-dc`) | Yes (`CacheKeyPrefix`) |
 | **Domain in key** | Yes | No (tag only) |
 | **Version in key** | Yes (`versionHex`) | Yes (`data-version` vary) |
@@ -244,8 +245,8 @@ Version: v1
 
 | Layer | Identity (conceptually) |
 |-------|-------------------------|
-| Data Cache (URL-shaped) | `co3.1:product-detail:{versionHex}:u:{hash(route id=42, query page=1)}` — `utm_source` ignored |
-| Data Cache (entity-shaped, kind `products`, id `42`) | `co3.1:product-detail:{versionHex}:e:{hash(kind+id(+vary))}` |
+| Data Cache (URL-shaped) | `co3.2:product-detail:{versionHex}:u:{hash(route id=42, query page=1)}` — `utm_source` ignored |
+| Data Cache (entity-shaped, kind `products`, id `42`) | `co3.2:product-detail:{versionHex}:e:{hash(kind+id(+vary))}` |
 | Output Cache | prefix `…-oc` + path `/api/products/42` + query `page` + host + `data-version` — `utm_source` ignored |
 | Tags | `domain:product-detail`; with Output Cache `resourceRouteKey` + `entityKind`: also `entity:product-detail:products:42` and `entitykind:product-detail:products` |
 

@@ -66,7 +66,7 @@ public class DefaultDomainKeyGeneratorTests
 
         string key = _sut.Generate(cfg, http);
 
-        key.Should().MatchRegex($"^co3[.]1:catalog:{cfg.VersionHex}:u:[0-9a-f]{{16}}$");
+        key.Should().MatchRegex($"^co3[.]2:catalog:{cfg.VersionHex}:u:[0-9a-f]{{32}}$");
     }
 
     [Fact]
@@ -80,7 +80,7 @@ public class DefaultDomainKeyGeneratorTests
         string key2 = _sut.Generate(cfg, http);
 
         key1.Should().Be(key2);
-        key1.Should().MatchRegex($"^co3[.]1:products:{cfg.VersionHex}:e:[0-9a-f]{{16}}$");
+        key1.Should().MatchRegex($"^co3[.]2:products:{cfg.VersionHex}:e:[0-9a-f]{{32}}$");
     }
 
     [Fact]
@@ -111,7 +111,7 @@ public class DefaultDomainKeyGeneratorTests
 
         string key = _sut.Generate(cfg, http);
 
-        key.Should().MatchRegex($"^co3[.]1:products:{cfg.VersionHex}:u:[0-9a-f]{{16}}$");
+        key.Should().MatchRegex($"^co3[.]2:products:{cfg.VersionHex}:u:[0-9a-f]{{32}}$");
     }
 
     [Fact]
@@ -437,7 +437,7 @@ public class DefaultDomainKeyGeneratorTests
             CoreOptions = CreateCoreOptions("products", "1"),
             DataCacheVaryOnEncoding = false,
             DataCacheVaryOnPublicAddress = false,
-            VaryByAccept = true,
+            DataCacheVaryByAccept = true,
             AcceptNormalizationList = ["application/json", "application/xml"],
         };
 
@@ -457,7 +457,7 @@ public class DefaultDomainKeyGeneratorTests
             CoreOptions = CreateCoreOptions("products", "1"),
             DataCacheVaryOnEncoding = false,
             DataCacheVaryOnPublicAddress = false,
-            VaryByAccept = true,
+            DataCacheVaryByAccept = true,
             AcceptNormalizationList = ["application/json", "application/xml"],
         };
 
@@ -529,7 +529,7 @@ public class DefaultDomainKeyGeneratorTests
             CoreOptions = cfg.CoreOptions,
             DataCacheVaryOnEncoding = false,
             DataCacheVaryOnPublicAddress = false,
-            VaryByAccept = true,
+            DataCacheVaryByAccept = true,
         };
 
         string key1 = _sut.Generate(cfg, CreateHttpContext(accept: "application/json"));
@@ -590,6 +590,25 @@ public class DefaultDomainKeyGeneratorTests
         string key2 = _sut.Generate(cfg, CreateHttpContext(host: "shop2.example.com", scheme: "https"));
 
         key1.Should().Be(key2);
+    }
+
+    [Fact]
+    public void Generate_WithDefaults_SharesEntryAcrossRepresentationsAndHosts()
+    {
+        var cfg = new DomainHttpCacheOptions
+        {
+            CoreOptions = CreateCoreOptions("products", "1"),
+            VaryByAccept = true,
+        };
+
+        string[] keys =
+        [
+            _sut.Generate(cfg, CreateHttpContext(accept: "application/json", acceptEncoding: "br")),
+            _sut.Generate(cfg, CreateHttpContext(accept: "*/*", acceptEncoding: "gzip")),
+            _sut.Generate(cfg, CreateHttpContext(host: "other.example.com", scheme: "http")),
+        ];
+
+        keys.Distinct().Should().ContainSingle();
     }
 
     // =========================

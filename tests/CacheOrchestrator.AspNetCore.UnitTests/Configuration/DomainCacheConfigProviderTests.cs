@@ -236,8 +236,32 @@ public class DomainCacheConfigProviderTests
         cfg.AcceptNormalizationList.Should().BeNull();
         cfg.DataCacheRespectAuthBypass.Should().BeTrue();
         cfg.DataCacheRespectNoStore.Should().BeTrue();
-        cfg.DataCacheVaryOnEncoding.Should().BeTrue();
+        cfg.DataCacheVaryOnEncoding.Should().BeFalse();
+        cfg.DataCacheVaryOnPublicAddress.Should().BeFalse();
+        cfg.DataCacheVaryByAccept.Should().BeFalse();
         cfg.OutputCacheVaryByHost.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(null, null, null, true, false)]
+    [InlineData(true, null, null, true, true)]
+    [InlineData(null, true, null, true, true)]
+    [InlineData(false, null, null, false, false)]
+    [InlineData(true, null, false, true, false)]
+    [InlineData(false, null, true, false, true)]
+    public void DataCacheVaryByAccept_FollowsOnlyExplicitSharedSetting(
+        bool? domainShared, bool? defaultShared, bool? dataCache, bool expectedOutput, bool expectedData)
+    {
+        IRequestDomainCacheOptions provider = CreateProvider(new CacheOrchestratorOptions(), new CacheOrchestratorHttpOptions
+        {
+            DomainDefaults = new() { VaryByAccept = defaultShared },
+            Domains = { ["products"] = new() { VaryByAccept = domainShared, DataCache = new() { VaryByAccept = dataCache } } }
+        });
+
+        DomainHttpCacheOptions options = provider.GetOrCreateDomainOptions("products");
+
+        options.VaryByAccept.Should().Be(expectedOutput);
+        options.DataCacheVaryByAccept.Should().Be(expectedData);
     }
 
     [Fact]
@@ -248,8 +272,9 @@ public class DomainCacheConfigProviderTests
         opts.OutputCacheEnabled.Should().BeTrue();
         opts.DataCacheEnabled.Should().BeTrue();
         opts.DataCacheRespectNoStore.Should().BeTrue();
-        opts.DataCacheVaryOnEncoding.Should().BeTrue();
-        opts.DataCacheVaryOnPublicAddress.Should().BeTrue();
+        opts.DataCacheVaryOnEncoding.Should().BeFalse();
+        opts.DataCacheVaryOnPublicAddress.Should().BeFalse();
+        opts.DataCacheVaryByAccept.Should().BeFalse();
         opts.OutputCacheVaryByHost.Should().BeTrue();
         opts.EncodingNormalizationList.Should().Equal("br", "gzip");
         opts.VaryByAccept.Should().BeFalse();

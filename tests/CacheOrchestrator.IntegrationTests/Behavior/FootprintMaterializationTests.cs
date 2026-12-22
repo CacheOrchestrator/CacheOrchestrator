@@ -37,7 +37,7 @@ public sealed class FootprintMaterializationTests(RedisFixture redis)
         if (hybrid && distributed)
         {
             DomainCacheOptions options = first.GetRequiredService<IDomainCacheOptionsProvider>().GetOrCreateDomainOptions("catalog");
-            string key = Uri.EscapeDataString(options.DataCacheNamespace) + ":co3.1:catalog:" + options.VersionHex + ":set";
+            string key = Uri.EscapeDataString(options.DataCacheNamespace) + ":co3.2:catalog:" + options.VersionHex + ":set";
             IDistributedCache backend = first.GetRequiredService<IDistributedCache>();
             byte[]? stored = null;
             for (int attempt = 0; attempt < 100 && stored is null; attempt++)

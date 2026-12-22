@@ -145,7 +145,7 @@ internal sealed class CacheOrchestratorService : ICacheOrchestrator
     }
 
     /// <summary>
-    /// Physical key: <c>co3.1:{escapedDomain}:{versionHex}:{logicalKey}</c>.
+    /// Physical key: <c>co3.2:{escapedDomain}:{versionHex}:{logicalKey}</c>.
     /// </summary>
     internal static string BuildPhysicalKey(DomainCacheOptions opts, string logicalKey)
         => string.Concat(opts.PhysicalKeyPrefix, logicalKey);

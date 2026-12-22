@@ -3,6 +3,33 @@
 > [!IMPORTANT]
 > **Upgrading from 1.x or 2.x to 3.x requires manual migration.** CacheOrchestrator 3.0 redesigned the public API, package structure and configuration. Review your code, settings and custom implementations before deploying. Applications on a v3 beta also need to review the [migration steps](#migrating-from-1x-2x-or-a-v3-beta).
 
+## Moving from 3.1 to 3.2
+
+Update all CacheOrchestrator packages together. Public types keep their 3.1 members. Both server caches start cold because the Data Cache prefix changes from `co3.1:` to `co3.2:` and Output Cache entries gain a new ETag.
+
+### Check this first: values that depend on the host
+
+**The Data Cache key no longer contains the request host.** If you select a tenant by host name, or a factory builds links from `Request.Host`, set this before you deploy:
+
+```json
+{
+  "Cache": {
+    "DomainDefaults": {
+      "DataCache": { "VaryOnPublicAddress": true }
+    }
+  }
+}
+```
+
+Without the setting, tenants on different hosts can share a cached value. A domain without an explicit setting logs one warning when a second host reads it.
+
+### Other changed defaults
+
+- **Data Cache key.** `Accept` and `Accept-Encoding` are also out of the default [Data Cache key](../reference/cache-keys.md#what-goes-into-the-hash). An explicit `VaryByAccept: true` keeps separating both caches. If a factory returns different data per media type, set `DataCache.VaryByAccept` to `true`.
+- **Cache identity contracts.** An unknown contract name now stops startup. In 3.1 the application started and the endpoint returned 500.
+
+---
+
 ## Moving from 3.0 to 3.1
 
 **Most 3.0 applications can keep their existing code and configuration.** Update all CacheOrchestrator packages together, run your usual tests and deploy.

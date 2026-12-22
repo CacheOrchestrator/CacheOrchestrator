@@ -412,6 +412,7 @@ public class CacheIdentityHttpTests
         settings["Cache:Domains:catalog:VaryByCookies:0"] = "view";
         settings["Cache:Domains:catalog:VaryByHeaders:0"] = "X-Api-Key";
         settings["Cache:Domains:catalog:AcceptNormalizationList:0"] = "application/json";
+        settings["Cache:Domains:catalog:DataCache:VaryByAccept"] = "true";
         builder.Configuration.AddInMemoryCollection(settings);
         builder.Services.AddSingleton<ICacheVaryContributor>(new TenantContributor(key, hash: !output));
         builder.Services.AddCacheOrchestratorAspNetCore(builder.Configuration);

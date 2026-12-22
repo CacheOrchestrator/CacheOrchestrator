@@ -1,5 +1,9 @@
 #nullable enable
+CacheOrchestrator.Configuration.DomainHttpCacheOptions.DataCacheVaryByAccept.get -> bool
+CacheOrchestrator.Configuration.DomainHttpCacheOptions.DataCacheVaryByAccept.init -> void
 CacheOrchestrator.Configuration.DomainHttpCacheOptions.RequireAllAuthClaims.get -> bool
 CacheOrchestrator.Configuration.DomainHttpCacheOptions.RequireAllAuthClaims.init -> void
+CacheOrchestrator.Configuration.DomainHttpDataCacheSettings.VaryByAccept.get -> bool?
+CacheOrchestrator.Configuration.DomainHttpDataCacheSettings.VaryByAccept.set -> void
 CacheOrchestrator.Configuration.ETagMode.Auto = 3 -> CacheOrchestrator.Configuration.ETagMode
 static CacheOrchestrator.Identity.CacheIdentityServiceCollectionExtensions.AddEntityRevisionContract(this Microsoft.Extensions.DependencyInjection.IServiceCollection! services, string! name, System.Func<CacheOrchestrator.Identity.CacheIdentityContext!, System.Threading.CancellationToken, System.Threading.Tasks.ValueTask<string?>>! readRevision) -> Microsoft.Extensions.DependencyInjection.IServiceCollection!

@@ -153,26 +153,32 @@ await cache.GetOrSetEntityAsync(http, factory, cancellationToken);
 
 ## Cache key
 
-`DefaultDomainKeyGenerator` builds a deterministic key (XxHash3).
+`DefaultDomainKeyGenerator` builds a deterministic key (XxHash128).
 
 With entity identity (`GetOrSetEntityAsync`):
 
 ```text
-co3.1:{escapedDomain}:{versionHex}:e:{hash}
+co3.2:{escapedDomain}:{versionHex}:e:{hash}
 ```
 
 URL-shaped (`GetOrSetAsync` / collections):
 
 ```text
-co3.1:{escapedDomain}:{versionHex}:u:{hash}
+co3.2:{escapedDomain}:{versionHex}:u:{hash}
 ```
 
 Hash material for URL-shaped keys includes:
 
 1. Route pattern and route values (or path)
 2. Query string (tracking parameters omitted: `utm_*`, `gclid`, …)
-3. `Accept-Encoding` if `DataCache.VaryOnEncoding`
-4. Scheme and host if `DataCache.VaryOnPublicAddress`
+3. `Accept` if `DataCache.VaryByAccept`, or if the shared `VaryByAccept` is set explicitly
+4. `Accept-Encoding` if `DataCache.VaryOnEncoding`
+5. Scheme and host if `DataCache.VaryOnPublicAddress`
+
+Items 3 to 5 are off by default. The Data Cache stores the value your factory returns, which normally does not depend on how the response is encoded or which host name the client used. All clients then share one entry. Output Cache still separates responses by host, `Accept` and `Accept-Encoding`.
+
+> [!WARNING]
+> **Set `DataCache.VaryOnPublicAddress` to `true` when the cached value depends on the request host.** This includes tenants selected by host name and factories that build absolute links from `Request.Host`. Without it, one tenant can receive another tenant's data. A domain without an explicit setting logs one warning when a second host reads it. The warning does not prevent sharing.
 
 Entity keys hash `entityKind` + `resourceId` (plus the same encoding / public-address flags when enabled), not path or query. The lookup string carries only the `u` / `e` marker and hash — kind and id stay in tags for invalidation.
 

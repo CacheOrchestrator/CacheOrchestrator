@@ -115,7 +115,7 @@ public sealed class CacheVaryMaterializer
             return false;
         }
 
-        if (options.VaryByAccept)
+        if (options.DataCacheVaryByAccept)
             return false;
         if (options.VaryByAcceptLanguage)
             return false;
@@ -182,7 +182,7 @@ public sealed class CacheVaryMaterializer
             }
         }
 
-        if (options.VaryByAccept)
+        if (surface == CacheVarySurface.OutputCache ? options.VaryByAccept : options.DataCacheVaryByAccept)
         {
             StringValues accept = http.Request.Headers.Accept;
             if (!builder.ResponseOnly && accept.Count > 0)

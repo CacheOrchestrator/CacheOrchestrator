@@ -9,6 +9,7 @@ using CacheOrchestrator.Utilities;
 using CacheOrchestrator.Vary;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Logging;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 
@@ -25,6 +26,9 @@ internal sealed class DomainDataCacheService : IDomainDataCache
     private readonly IDomainKeyGenerator _keyGenerator;
     private readonly ILogger<DomainDataCacheService> _logger;
     private readonly IAdminStatsCollector _adminStats;
+
+    // First host seen per domain. Empty after the warning, so each domain warns once per process.
+    private readonly ConcurrentDictionary<string, string> _observedHosts = new(StringComparer.Ordinal);
 
     public DomainDataCacheService(
         ICacheOrchestrator orchestrator,
@@ -664,8 +668,40 @@ internal sealed class DomainDataCacheService : IDomainDataCache
         if (await TryBypassForIdentityAsync(http, opts, cancellationToken).ConfigureAwait(false))
             return null;
 
+        WarnWhenHostsShareEntries(http, opts);
         string key = _keyGenerator.Generate(new DomainCacheKeyContext(opts, http, shape));
         return DomainAuthEvaluator.StrictIdentityChanged(http, opts) ? null : key;
+    }
+
+    /// <summary>
+    /// Data Cache keys omit the host by default. Mixing tenants selected by host name would be silent,
+    /// so report the first domain request that arrives under another host.
+    /// </summary>
+    private void WarnWhenHostsShareEntries(HttpContext http, DomainHttpCacheOptions opts)
+    {
+        if (opts.DataCacheVaryOnPublicAddress
+            || opts.DataCacheVaryOnPublicAddressConfigured
+            || _keyGenerator is not DefaultDomainKeyGenerator
+            || http.Request.Host.Value is not { Length: > 0 } host)
+        {
+            return;
+        }
+
+        string observed = _observedHosts.GetOrAdd(opts.Domain, host);
+        if (observed.Length == 0
+            || string.Equals(observed, host, StringComparison.OrdinalIgnoreCase)
+            || !_observedHosts.TryUpdate(opts.Domain, string.Empty, observed))
+        {
+            return;
+        }
+
+        _logger.LogWarning(
+            "Domain '{Domain}' shares Data Cache entries between hosts '{FirstHost}' and '{SecondHost}'. " +
+            "If cached values depend on the host, for example a tenant per host name, set DataCache:VaryOnPublicAddress to true. " +
+            "Set it to false to confirm sharing and silence this warning.",
+            opts.Domain,
+            observed,
+            host);
     }
 
     /// <summary>

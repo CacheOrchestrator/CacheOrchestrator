@@ -35,6 +35,7 @@ internal sealed record HttpDomainRuntimeOverride
     public bool? DataCacheRespectNoStore { get; init; }
     public bool? DataCacheVaryOnPublicAddress { get; init; }
     public bool? DataCacheVaryOnEncoding { get; init; }
+    public bool? DataCacheVaryByAccept { get; init; }
     public bool? OutputCacheVaryByHost { get; init; }
 }
 
@@ -91,6 +92,7 @@ internal sealed class HttpDomainRuntimeOverrideStore : IHttpDomainRuntimeOverrid
             DataCacheRespectNoStore = patch.DataCacheRespectNoStore ?? current.DataCacheRespectNoStore,
             DataCacheVaryOnPublicAddress = patch.DataCacheVaryOnPublicAddress ?? current.DataCacheVaryOnPublicAddress,
             DataCacheVaryOnEncoding = patch.DataCacheVaryOnEncoding ?? current.DataCacheVaryOnEncoding,
+            DataCacheVaryByAccept = patch.DataCacheVaryByAccept ?? current.DataCacheVaryByAccept,
             OutputCacheVaryByHost = patch.OutputCacheVaryByHost ?? current.OutputCacheVaryByHost
         };
 
@@ -113,7 +115,7 @@ internal sealed class HttpDomainSettingsPatchContributor : IDomainSettingsPatchC
         "ignoreQueryKeys" or "varyByCookies" or "varyByAuthClaims" or "outputCache.eTagMode" or
         "clientCache.cacheability" or "clientCache.ttlSeconds" or "clientCache.ttlMinSeconds" or
         "clientCache.scheduledUpdateUtc" or "clientCache.mustRevalidateNearUpdate" or "outputCache.ttlSeconds" or
-        "dataCache.respectNoStore" or "dataCache.varyOnPublicAddress" or "dataCache.varyOnEncoding" or "outputCache.varyByHost";
+        "dataCache.respectNoStore" or "dataCache.varyOnPublicAddress" or "dataCache.varyOnEncoding" or "dataCache.varyByAccept" or "outputCache.varyByHost";
 
     public void Prepare(DomainSettingsPatchContext context, IReadOnlyDictionary<string, JsonElement> settings)
     {
@@ -149,6 +151,7 @@ internal sealed class HttpDomainSettingsPatchContributor : IDomainSettingsPatchC
                 "dataCache.respectNoStore" => patch with { DataCacheRespectNoStore = ReadBool(value, id) },
                 "dataCache.varyOnPublicAddress" => patch with { DataCacheVaryOnPublicAddress = ReadBool(value, id) },
                 "dataCache.varyOnEncoding" => patch with { DataCacheVaryOnEncoding = ReadBool(value, id) },
+                "dataCache.varyByAccept" => patch with { DataCacheVaryByAccept = ReadBool(value, id) },
                 "outputCache.varyByHost" => patch with { OutputCacheVaryByHost = ReadBool(value, id) },
                 _ => throw new ArgumentException($"Setting '{id}' is not mapped by ASP.NET Core.", nameof(settings))
             };

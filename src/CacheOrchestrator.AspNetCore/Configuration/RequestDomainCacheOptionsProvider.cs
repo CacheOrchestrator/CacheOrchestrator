@@ -146,6 +146,10 @@ internal sealed class RequestDomainCacheOptionsProvider : IRequestDomainCacheOpt
         (int clientTtl, int clientTtlMin) = DomainClientCacheSettings.ResolveTtls(
             domainSettings.ClientCache, defaults.ClientCache, overlay);
 
+        bool? varyOnPublicAddress = overlay?.DataCacheVaryOnPublicAddress
+            ?? domainSettings.DataCache?.VaryOnPublicAddress
+            ?? defaults.DataCache?.VaryOnPublicAddress;
+
         var auth = DomainAuthSettings.Resolve(domainSettings, defaults, overlay);
         var resolved = new DomainHttpCacheOptions
         {
@@ -221,10 +225,18 @@ internal sealed class RequestDomainCacheOptionsProvider : IRequestDomainCacheOpt
             OutputCacheNamespace = options.OutputNamespace,
             DataCacheRespectNoStore = overlay?.DataCacheRespectNoStore
                 ?? Pick(domainSettings.DataCache?.RespectNoStore, defaults.DataCache?.RespectNoStore, true),
-            DataCacheVaryOnPublicAddress = overlay?.DataCacheVaryOnPublicAddress
-                ?? Pick(domainSettings.DataCache?.VaryOnPublicAddress, defaults.DataCache?.VaryOnPublicAddress, true),
+            DataCacheVaryOnPublicAddress = varyOnPublicAddress ?? false,
+            DataCacheVaryOnPublicAddressConfigured = varyOnPublicAddress is not null,
             DataCacheVaryOnEncoding = overlay?.DataCacheVaryOnEncoding
-                ?? Pick(domainSettings.DataCache?.VaryOnEncoding, defaults.DataCache?.VaryOnEncoding, true),
+                ?? Pick(domainSettings.DataCache?.VaryOnEncoding, defaults.DataCache?.VaryOnEncoding, false),
+            // An explicit shared VaryByAccept keeps covering both server caches.
+            DataCacheVaryByAccept = overlay?.DataCacheVaryByAccept
+                ?? domainSettings.DataCache?.VaryByAccept
+                ?? defaults.DataCache?.VaryByAccept
+                ?? overlay?.VaryByAccept
+                ?? domainSettings.VaryByAccept
+                ?? defaults.VaryByAccept
+                ?? false,
             OutputCacheVaryByHost = overlay?.OutputCacheVaryByHost
                 ?? Pick(domainSettings.OutputCache?.VaryByHost, defaults.OutputCache?.VaryByHost, true),
         };

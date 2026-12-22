@@ -22,7 +22,7 @@ internal static class DomainCachePolicyGeneration
         if (options.RequireAllAuthClaims)
             Add(value, "strictIdentityVersion", 2);
         Add(value, "varyByAuthClaims", options.VaryByAuthClaimsArray);
-        Add(value, "varyByAccept", options.VaryByAccept);
+        Add(value, "varyByAccept", outputCache ? options.VaryByAccept : options.DataCacheVaryByAccept);
         Add(value, "acceptNormalizationList", options.AcceptNormalizationListArray);
         Add(value, "varyByAcceptLanguage", options.VaryByAcceptLanguage);
         Add(value, "acceptLanguageNormalizationList", options.AcceptLanguageNormalizationListArray);

@@ -115,7 +115,7 @@ public class DomainDataCacheServiceTests
         var http = new DefaultHttpContext();
         DomainHttpCacheOptions cfg = CreateConfig();
         _domainConfig.GetDomainOptions(http).Returns(cfg);
-        StubKey(cfg, http, DomainCacheKeyShape.Url, "co3.1:products:abc:u:hash");
+        StubKey(cfg, http, DomainCacheKeyShape.Url, "co3.2:products:abc:u:hash");
 
         CacheEntryRequest? captured = null;
         _orchestrator
@@ -134,7 +134,7 @@ public class DomainDataCacheServiceTests
 
         result.Should().Be("ok");
         captured.Should().NotBeNull();
-        captured.Key.Should().Be("co3.1:products:abc:u:hash");
+        captured.Key.Should().Be("co3.2:products:abc:u:hash");
         captured.KeyIsPhysical.Should().BeTrue();
         captured.Domain.Should().Be("products");
     }
@@ -150,7 +150,7 @@ public class DomainDataCacheServiceTests
             EntityKind = "products",
             ResourceId = "42"
         });
-        StubKey(cfg, http, DomainCacheKeyShape.Entity, "co3.1:products:v:e:hash");
+        StubKey(cfg, http, DomainCacheKeyShape.Entity, "co3.2:products:v:e:hash");
 
         _orchestrator
             .GetOrCreateWithFootprintAsync(
@@ -289,7 +289,7 @@ public class DomainDataCacheServiceTests
         var http = new DefaultHttpContext();
         DomainHttpCacheOptions cfg = CreateConfig();
         _domainConfig.GetDomainOptions(http).Returns(cfg);
-        StubKey(cfg, http, DomainCacheKeyShape.Url, "co3.1:products:abc:u:key");
+        StubKey(cfg, http, DomainCacheKeyShape.Url, "co3.2:products:abc:u:key");
         _orchestrator
             .GetOrCreateAsync(
                 Arg.Any<CacheEntryRequest>(),

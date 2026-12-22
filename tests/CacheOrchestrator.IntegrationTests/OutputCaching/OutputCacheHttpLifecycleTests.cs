@@ -126,7 +126,9 @@ public class OutputCacheHttpLifecycleTests
     public async Task RepeatedHeaderValues_PreserveOrderAndBoundaries(string header, string first, string second)
     {
         var config = BaseConfig("catalog");
-        if (header != "Accept")
+        if (header == "Accept")
+            config["Cache:Domains:catalog:DataCache:VaryByAccept"] = "true";
+        else
             config["Cache:Domains:catalog:VaryByHeaders:0"] = header;
 
         var (client, app) = await StartAsync(config, host =>
