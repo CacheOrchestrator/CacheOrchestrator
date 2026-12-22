@@ -28,6 +28,7 @@ builder.Services
     .Validate(o => o.Metrics.TimeoutMs is > 0 and <= 120_000, "AdminConsole:Metrics:TimeoutMs must be 1–120000.")
     .ValidateOnStart();
 
+builder.Services.AddHostedService<ListeningAddressGuard>();
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddSingleton<InstanceReachabilityCache>();
 builder.Services.AddHttpClient(AdminApiClient.HttpClientName)

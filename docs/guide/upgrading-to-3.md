@@ -32,9 +32,21 @@ Without the setting, tenants on different hosts can share a cached value. A doma
 - **Short TTLs.** Default FusionCache jitter is now 10 % of the Data Cache TTL, at most 60 seconds. In 3.1 it was always up to 60 seconds, so data with a TTL of 2 seconds could live for a minute. An explicit `FusionCache.JitterSeconds` still applies as written.
 - **Zero TTLs.** `DataCache.TtlSeconds: 0` and `OutputCache.TtlSeconds: 0` now turn that server cache off for the domain. Diagnostics report `off`.
 - **Memory cache.** FusionCache no longer shares the application's `IMemoryCache`. A `SizeLimit` on that cache no longer breaks Data Cache writes. If you relied on it to clear or limit cached data, use [invalidation](../reference/invalidation.md) or `MaxMemoryEntries`.
+- **Version changes at run time.** Changing a domain Version through the Admin API now removes the entries of the previous Version. In 3.1 they stayed until their TTL and could return after the Version was restored.
 - **Cache identity contracts.** An unknown contract name now stops startup. In 3.1 the application started and the endpoint returned 500.
 
 ---
+
+### Admin Console in a container
+
+The Admin Console has no login. From 3.2 it stops at startup when it listens on an address other than localhost, which includes every container. Compose files and `docker run` commands copied from earlier versions need one more line:
+
+```yaml
+environment:
+  AdminConsole__AllowUnauthenticated: "true"
+```
+
+Set it only when the port is published on `127.0.0.1` or when an authenticating gateway is the only way in. If a proxy passes another host name to the Console, also list that name in `AllowedHosts`. See [who can open the Console](../../deploy/admin/README.md#who-can-open-the-console). `dotnet run` on localhost needs no change.
 
 ## Moving from 3.0 to 3.1
 

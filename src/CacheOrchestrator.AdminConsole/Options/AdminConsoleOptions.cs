@@ -25,6 +25,12 @@ public sealed class AdminConsoleOptions
     /// </summary>
     public string? ApiKey { get; set; }
 
+    /// <summary>
+    /// Allows the console to listen on addresses that others can reach. The console has no login of its own, so set
+    /// this only when an authenticating proxy, a private network or a loopback-only published port protects it.
+    /// </summary>
+    public bool AllowUnauthenticated { get; set; }
+
     /// <summary>Per-request timeout when calling a Admin API (milliseconds).</summary>
     public int RequestTimeoutMs { get; set; } = 3000;
 

@@ -51,6 +51,8 @@ services:
       - "127.0.0.1:5188:8080"
     environment:
       AdminConsole__ApiKey: ${CO_LAB_ADMIN_KEY:-local-lab-only}
+      # The console has no login. The port above is published only on this computer.
+      AdminConsole__AllowUnauthenticated: "true"
     volumes:
       - ../config/02/admin.Production.json:/app/appsettings.Production.json:ro
     depends_on:

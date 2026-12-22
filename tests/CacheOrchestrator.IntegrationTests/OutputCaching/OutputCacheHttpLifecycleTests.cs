@@ -606,6 +606,60 @@ public class OutputCacheHttpLifecycleTests
         }
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task VersionChange_ClearsThePreviousGeneration_SoRestoringItIsNotStale(bool remote)
+    {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        string value = "old";
+        var (client, app) = await StartAsync(BaseConfig("catalog"), a =>
+        {
+            a.MapGet("/response", () => value).CacheOutputWithDomain("catalog");
+            a.MapGet("/data", (HttpContext http, IDomainDataCache cache) =>
+                cache.GetOrSetAsync(http, _ => Task.FromResult(value))).CacheOutputWithDomain("catalog");
+        });
+        await using var host = app;
+        using var httpClient = client;
+        async Task SetVersionAsync(string version)
+        {
+            if (!remote)
+            {
+                var result = await app.Services.GetRequiredService<CacheOrchestrator.Admin.ICacheOrchestratorManagement>()
+                    .SetVersionAsync("catalog", new() { Version = version }, token);
+                result.LocalInvalidationErrors.Should().BeEmpty();
+                return;
+            }
+            var options = app.Services.GetRequiredService<Microsoft.Extensions.Options.IOptions<CacheOrchestratorOptions>>();
+            var applied = await app.Services.GetRequiredService<CacheOrchestrator.Cluster.IClusterCommandHandler>()
+                .ApplyLocalAsync(new CacheOrchestrator.Cluster.VersionBumpCommand
+                {
+                    CommandId = Guid.NewGuid(),
+                    OriginInstanceId = "other",
+                    Namespace = options.Value.Namespace ?? "",
+                    TimestampUtc = DateTimeOffset.UtcNow,
+                    Domain = "catalog",
+                    Version = version
+                }, token);
+            applied.Status.Should().Be(CacheOrchestrator.Cluster.ClusterCommandStatus.Applied);
+        }
+
+        foreach (string path in new[] { "/response", "/data" })
+            (await client.GetStringAsync(path, token)).Should().Contain("old");
+        value = "new";
+        await SetVersionAsync("v2");
+        await SetVersionAsync("v1");
+
+        foreach (string path in new[] { "/response", "/data" })
+            (await client.GetStringAsync(path, token)).Should().Contain("new", path);
+
+        // Setting the current version again is not a change and keeps the entries.
+        value = "ignored";
+        await SetVersionAsync("v1");
+        foreach (string path in new[] { "/response", "/data" })
+            (await client.GetStringAsync(path, token)).Should().Contain("new", path);
+    }
+
     [Fact]
     public async Task AutoETag_KeepsTheEndpointValue_AndIsAbsentWithoutOutputCache()
     {

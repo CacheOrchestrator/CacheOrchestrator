@@ -97,8 +97,15 @@ internal sealed class DefaultClusterCommandHandler : IClusterCommandHandler
                 case VersionBumpCommand version:
                     ArgumentException.ThrowIfNullOrWhiteSpace(version.Domain);
                     ArgumentException.ThrowIfNullOrWhiteSpace(version.Version);
-                    _overrides.SetVersion(version.Domain, version.Version);
-                    return new(ClusterCommandStatus.Applied, localMutationApplied: true);
+                    if (_settingsInvalidation is null)
+                    {
+                        _overrides.SetVersion(version.Domain, version.Version);
+                        return new(ClusterCommandStatus.Applied, localMutationApplied: true);
+                    }
+                    DomainSettingsInvalidationPlan previous =
+                        _settingsInvalidation.ApplyVersion(version.Domain, version.Version, _overrides);
+                    execution.Resume = token => FinishPurgeAsync(previous, "version-invalidation-incomplete", token);
+                    return await execution.Resume(cancellationToken).ConfigureAwait(false);
                 case SettingsPatchCommand settings:
                     ArgumentException.ThrowIfNullOrWhiteSpace(settings.Domain);
                     if (_settingsInvalidation is null)
@@ -109,7 +116,7 @@ internal sealed class DefaultClusterCommandHandler : IClusterCommandHandler
                     DomainSettingsInvalidationPlan plan = _settingsInvalidation.ApplyPatch(
                         settings.Domain, settings.Settings, _overrides, _settingsContributors, settings.ApplyImmediately);
                     // Retry only unfinished purges. Never reapply an older patch over a newer mutation.
-                    execution.Resume = token => FinishSettingsAsync(plan, token);
+                    execution.Resume = token => FinishPurgeAsync(plan, "settings-invalidation-incomplete", token);
                     return await execution.Resume(cancellationToken).ConfigureAwait(false);
                 default:
                     return new(ClusterCommandStatus.Rejected, "unsupported-command");
@@ -127,11 +134,12 @@ internal sealed class DefaultClusterCommandHandler : IClusterCommandHandler
         }
     }
 
-    private async Task<ClusterCommandResult> FinishSettingsAsync(DomainSettingsInvalidationPlan plan, CancellationToken cancellationToken)
+    private async Task<ClusterCommandResult> FinishPurgeAsync(
+        DomainSettingsInvalidationPlan plan, string failureReason, CancellationToken cancellationToken)
     {
         IReadOnlyList<string> errors = await _settingsInvalidation!.ApplyAsync(plan, cancellationToken).ConfigureAwait(false);
         return new(errors.Count == 0 ? ClusterCommandStatus.Applied : ClusterCommandStatus.Failed,
-            errors.Count == 0 ? null : "settings-invalidation-incomplete", localMutationApplied: true)
+            errors.Count == 0 ? null : failureReason, localMutationApplied: true)
         { Errors = errors };
     }
 

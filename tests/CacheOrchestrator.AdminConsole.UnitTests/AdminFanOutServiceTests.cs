@@ -10,6 +10,7 @@ using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using System.Net.Http.Json;
+using System.Text.Json;
 using CacheOrchestrator.Configuration;
 using CacheOrchestrator.Invalidation;
 using Microsoft.Extensions.Options;
@@ -78,6 +79,41 @@ public class AdminFanOutServiceTests
         time.Advance(TimeSpan.FromSeconds(16));
         await sut.GetInstancesAsync(TestContext.Current.CancellationToken);
         client.HealthCallCountById.GetValueOrDefault("b").Should().Be(2, "re-probe after DownReprobeSeconds");
+    }
+
+    [Theory]
+    [InlineData("invalidate")]
+    [InlineData("version")]
+    [InlineData("settings")]
+    public async Task Writes_ContactAnInstanceThatWasDownAMomentAgo(string operation)
+    {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        FakeAdminApiClient client = new();
+        client.FailHealth.Add("b");
+        AdminFanOutService sut = CreateSut(client,
+            new AdminInstanceOptions { Id = "a", Url = "http://a" },
+            new AdminInstanceOptions { Id = "b", Url = "http://b" });
+        await sut.GetInstancesAsync(token);
+        client.FailHealth.Clear();
+
+        FanOutResultDto<object?> result = operation switch
+        {
+            "invalidate" => await sut.InvalidateAsync(new() { Scope = "domain", Domain = "catalog" }, token),
+            "version" => await sut.SetVersionAsync("catalog", new() { Version = "v2" }, token),
+            _ => await sut.PatchSettingsAsync("catalog", new()
+            {
+                Settings = new() { ["dataCache.ttlSeconds"] = JsonSerializer.SerializeToElement(30) }
+            }, token)
+        };
+
+        result.Results.Select(r => r.InstanceId).Should().BeEquivalentTo("a", "b");
+        IReadOnlyList<string> contacted = operation switch
+        {
+            "invalidate" => client.InvalidateCalls,
+            "version" => client.VersionCalls,
+            _ => client.SettingsCalls
+        };
+        contacted.Select(c => c.Split(':')[0]).Should().BeEquivalentTo("a", "b");
     }
 
     [Fact]
@@ -852,6 +888,8 @@ public class AdminFanOutServiceTests
             AdminVersionRequest body,
             CancellationToken cancellationToken = default)
         {
+            if (FailHealth.Contains(instance.Id))
+                return Task.FromResult(Fail<AdminDomainMutationResultDto>(instance.Id, "down"));
             VersionCalls.Add(instance.Id + ":" + domain);
             Versions.Add(body.Version);
             LastVersionBody = body;
@@ -874,6 +912,8 @@ public class AdminFanOutServiceTests
             AdminSettingsPatchRequest body,
             CancellationToken cancellationToken = default)
         {
+            if (FailHealth.Contains(instance.Id))
+                return Task.FromResult(Fail<AdminDomainMutationResultDto>(instance.Id, "down"));
             SettingsCalls.Add(instance.Id + ":" + domain);
             LastSettingsBody = body;
             return Task.FromResult(Ok(instance.Id, new AdminDomainMutationResultDto

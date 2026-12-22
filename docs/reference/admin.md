@@ -167,6 +167,8 @@ Send `clientCache.scheduledUpdateUtc` as a complete ISO date and time with `Z` o
 
 An empty **Bump version** field generates one stamp for the entire operation. The Console generates it before sending either a direct fan-out or a single bus-distributed request and verifies the returned stamp. After a partial fan-out, copy `data.effective.version` from the result into the Version field to retry the same stamp.
 
+Writes contact every configured instance, including one that a recent probe reported as down. An instance that has just recovered therefore does not miss the change.
+
 Never combine full Admin Console App fan-out **and** `distribute:true` for the same action — the Admin Console App chooses one path automatically.
 
 Receive path for peers: `MapCacheOrchestratorHttpBus()` (not gated on `Admin:Enabled`).
@@ -243,9 +245,11 @@ Set a specific runtime Version, or omit `version` to generate a fresh `rt-` toke
 { "distribute": true }
 ```
 
-If a local Version observer fails, for example when the Edge queue is full, the stamp remains active. Other observers and requested peer distribution still run. The Admin API returns **503** with `localApplied: true`, `result.effective.version` and sanitized `result.localInvalidationErrors`. Inspect `result.clusterPublish` for concurrent peer failures. A peer-only failure returns **409**. The Console reports a partial write and displays the applied version.
+A changed Version also removes the entries of the previous generation from the Data Cache and Output Cache of every instance that applies the change. If you later restore the earlier Version, clients cannot receive entries from before the change. Sending the current Version again removes nothing.
 
-After repairing the queue, explicitly invalidate the domain or resend the **same stamp** if it is still current. Check each node before retrying so you do not overwrite a newer change. Omitting the stamp generates another version. Successful queue admission leaves delivery to the background worker.
+If a store cannot be cleared or a local Version observer fails, for example when the Edge queue is full, the stamp remains active. Other observers and requested peer distribution still run. The Admin API returns **503** with `localApplied: true`, `result.effective.version` and sanitized `result.localInvalidationErrors`. Inspect `result.clusterPublish` for concurrent peer failures. A peer-only failure returns **409**. The Console reports a partial write and displays the applied version.
+
+After the repair, explicitly invalidate the domain. If only the Edge queue failed, you can resend the **same stamp** while it is still current. Check each node before retrying so you do not overwrite a newer change. Omitting the stamp generates another version. Successful queue admission leaves delivery to the background worker.
 
 Patch settings with a sparse dictionary of catalog IDs:
 
@@ -382,7 +386,8 @@ Section: `AdminConsole` → `AdminConsoleOptions`.
 | `ApiKey` | Sent as `X-CacheOrchestrator-Admin-Key` to every instance (**must match** each app’s `Cache:Admin:ApiKey`) |
 | `RequestTimeoutMs` | Per-instance HTTP timeout in milliseconds (1–120000), including response headers and body. Reported latency includes the body transfer. |
 | `Parallelism` | Max concurrent fan-out (1–64) |
-| `DownReprobeSeconds` | Skip unreachable instances for this many seconds (5–300, default 15), then re-probe. A write rejected with HTTP 4xx or a mismatched receipt remains immediately retryable. |
+| `AllowUnauthenticated` | Default `false`. The Console starts only when it listens on localhost. Set `true` to listen on other addresses, for example in a container behind an authenticating gateway. |
+| `DownReprobeSeconds` | Reads skip unreachable instances for this many seconds (5–300, default 15), then probe them again. Writes always contact every instance. |
 | `AdminApiPathPrefix` | Path on each instance (must match `RoutePrefix`) |
 | `Instances[].id` | Stable UI / filter id |
 | `Instances[].url` | **Base URL only** (scheme + host + port) — no `/cache-admin/...` path |
@@ -506,6 +511,8 @@ Write responses include `distributionMode`, `distribute`, `distributionSummary`,
 
 | Symptom | Likely cause |
 |---------|----------------|
+| The Console stops at startup with a message about `AllowUnauthenticated` | It listens on an address that others can reach. See [who can open the Console](../../deploy/admin/README.md#who-can-open-the-console) |
+| The Console returns HTTP 400 for every page | The host name is missing from `AllowedHosts` (default `localhost;127.0.0.1;[::1]`) |
 | All instances **Down** | Wrong URL/port; Admin API not mapped; firewall; **401** wrong/missing ApiKey |
 | Empty domains/endpoints | No traffic yet; all targets down; filters set to **None** |
 | Version/TTL “didn’t stick” cluster-wide | Overlay is **process-local** without bus; use fan-out to all nodes, or bus-distribute; node down during write |
@@ -534,7 +541,7 @@ API key is the **intended** machine-to-machine credential for Admin API — not 
 | Path | Protected by? |
 |------|---------------------|
 | **Admin Console App → Admin API** on each app | Optional shared secret `X-CacheOrchestrator-Admin-Key` (required in production) |
-| **Browser / user → Admin Console App** | **No built-in login** — operator authentication and authorization at the gateway |
+| **Browser / user → Admin Console App** | **No built-in login** — by default the Console accepts only local connections. Elsewhere operators authenticate at the gateway |
 
 The key stops strangers from calling `/cache-admin/local` on your apps **if** they cannot reach Admin Console App *or* guess the key. It does **not** by itself decide which humans may open the dashboard.
 

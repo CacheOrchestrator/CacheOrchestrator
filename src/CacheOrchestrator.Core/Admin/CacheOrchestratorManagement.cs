@@ -379,15 +379,24 @@ internal sealed class CacheOrchestratorManagement : ICacheOrchestratorManagement
         string? requested = request?.Version;
         string version;
         AdminDomainConfigDto effective;
+        DomainSettingsInvalidationPlan? previousGeneration = null;
         // Capture the result of this operation before another writer can replace its stamp.
         lock (_versionGate)
         {
             version = string.IsNullOrWhiteSpace(requested) ? $"rt-{Guid.NewGuid():N}" : requested.Trim();
-            _overrides.SetVersion(normalizedDomain, version);
+            if (_settingsInvalidation is null)
+                _overrides.SetVersion(normalizedDomain, version);
+            else
+                previousGeneration = _settingsInvalidation.ApplyVersion(normalizedDomain, version, _overrides);
             effective = _domainConfig.GetDomainConfig(normalizedDomain);
         }
 
         List<string> localErrors = [];
+        if (previousGeneration is not null)
+        {
+            localErrors.AddRange(await _settingsInvalidation!.ApplyAsync(previousGeneration, cancellationToken)
+                .ConfigureAwait(false));
+        }
         for (int i = 0; i < _versionChangeObservers.Length; i++)
         {
             IDomainVersionChangeObserver observer = _versionChangeObservers[i];

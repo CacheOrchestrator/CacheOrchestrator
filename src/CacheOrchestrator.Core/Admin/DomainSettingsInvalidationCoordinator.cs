@@ -56,6 +56,27 @@ internal sealed class DomainSettingsInvalidationCoordinator(
         }
     }
 
+    /// <summary>
+    /// Sets the version and plans the removal of the previous generation. Without it, old entries would occupy
+    /// memory until their TTL and return when an operator restores the earlier version.
+    /// </summary>
+    public DomainSettingsInvalidationPlan ApplyVersion(string domain, string version, IDomainRuntimeOverrideStore store)
+    {
+        domain = DomainName.Normalize(domain);
+        MutationGate gate = _mutationGates.GetOrAdd(domain, static _ => new());
+        lock (gate.Sync)
+        {
+            string before = domainOptions.GetOrCreateDomainOptions(domain).Version;
+            store.SetVersion(domain, version);
+            DomainCacheOptions after = domainOptions.GetOrCreateDomainOptions(domain);
+            // Edge purges have their own version observer.
+            DomainSettingsInvalidationTargets targets = before == after.Version
+                ? DomainSettingsInvalidationTargets.None
+                : DomainSettingsInvalidationTargets.DataCache | DomainSettingsInvalidationTargets.OutputCache;
+            return new(domain, after.DataCacheInstanceName, targets, _observers.Length);
+        }
+    }
+
     public string[] CanonicalizeSettingIds(IEnumerable<string> settingIds) =>
         [.. settingIds.Select(id => _catalog.Find(id)?.Id ?? id)
             .Distinct(StringComparer.OrdinalIgnoreCase)];
@@ -101,7 +122,7 @@ internal sealed class DomainSettingsInvalidationCoordinator(
             catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
                 errors.Add($"Data Cache: {ex.Message}");
-                logger.LogWarning(ex, "Failed to apply immediate Data Cache policy change for domain '{Domain}'.", domain);
+                logger.LogWarning(ex, "Failed to clear Data Cache after an administrative change of domain '{Domain}'.", domain);
             }
         }
 
@@ -115,7 +136,7 @@ internal sealed class DomainSettingsInvalidationCoordinator(
             catch (Exception ex) when (ex is not OperationCanceledException || !cancellationToken.IsCancellationRequested)
             {
                 errors.Add($"Output Cache: {ex.Message}");
-                logger.LogWarning(ex, "Failed to apply immediate Output Cache policy change for domain '{Domain}'.", domain);
+                logger.LogWarning(ex, "Failed to clear Output Cache after an administrative change of domain '{Domain}'.", domain);
             }
         }
 

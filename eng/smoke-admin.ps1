@@ -39,7 +39,20 @@ try {
     } | ConvertTo-Json -Depth 6 | Set-Content "$Artifacts/appsettings.smoke.json"
     $containers.Add($admin)
     Invoke-SmokeDocker @('run', '-d', '--name', $admin, '--network', $name, '--mount', "type=bind,source=$Artifacts/appsettings.smoke.json,target=/app/appsettings.Production.json,readonly",
-        '-e', "AdminConsole__ApiKey=$apiKey", 'cacheorchestrator-admin-console:verify') | Out-Null
+        '-e', "AdminConsole__ApiKey=$apiKey", '-e', 'AdminConsole__AllowUnauthenticated=true', '-e', "AllowedHosts=$admin",
+        'cacheorchestrator-admin-console:verify') | Out-Null
+    # Without the explicit flag the image must refuse to listen on all interfaces.
+    $refused = "$name-refused"
+    $containers.Add($refused)
+    Invoke-SmokeDocker @('run', '-d', '--name', $refused, 'cacheorchestrator-admin-console:verify') | Out-Null
+    for ($attempt = 0; $attempt -lt 40; $attempt++) {
+        $state = Invoke-SmokeDocker @('inspect', '--format', '{{.State.Status}} {{.State.ExitCode}}', $refused)
+        if ("$state".StartsWith('exited')) { break }
+        Start-Sleep -Milliseconds 500
+    }
+    if ("$state" -notmatch '^exited [1-9]' -or -not ((& docker logs $refused 2>&1) -match 'AllowUnauthenticated')) {
+        throw "Console started without protection: $state"
+    }
     # Disposable credentials for a real Basic-auth reverse proxy. No product API key
     # reaches the browser; all paths, including static assets/OpenAPI, are protected.
     $hash = [Convert]::ToBase64String([Security.Cryptography.SHA1]::HashData([Text.Encoding]::UTF8.GetBytes('smoke-only')))

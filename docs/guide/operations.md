@@ -178,7 +178,7 @@ See [Topologies](topologies.md) and [Cluster bus](../reference/cluster-bus.md) f
 >
 >  [ ] Keep Admin API and bus endpoints on a private network.
 >  [ ] Set strong API keys through a secret provider; never commit them to configuration files.
->  [ ] Restrict the Admin Console App to authenticated operators through the [production gateway](../../deploy/admin/README.md#production-with-oidc). It has no built-in user login.
+>  [ ] Restrict the Admin Console App to authenticated operators through the [production gateway](../../deploy/admin/README.md#production-with-oidc). It has no built-in user login and by default starts only on localhost.
 >  [ ] Use TLS between operators, Admin Console App, and application instances.
 >  [ ] Restrict Prometheus and diagnostic headers when their labels reveal sensitive deployment details.
 >  [ ] Audit invalidation and settings mutations outside the cache process when required.
