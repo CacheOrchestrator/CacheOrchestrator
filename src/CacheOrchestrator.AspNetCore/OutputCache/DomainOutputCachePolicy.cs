@@ -322,7 +322,7 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
         else if (!serverOnly && identityBinding?.Contract is not CacheIdentityServiceCollectionExtensions.RevisionContract)
             ApplyETag(http, opts, entityKind, resourceId);
 
-        if (!opts.OutputCacheEnabled)
+        if (!opts.OutputCacheEnabled || opts.OutputTtl <= TimeSpan.Zero)
         {
             RegisterResponseHeaders(http, opts, OutputCacheResult.Off, clientPolicy);
             return;

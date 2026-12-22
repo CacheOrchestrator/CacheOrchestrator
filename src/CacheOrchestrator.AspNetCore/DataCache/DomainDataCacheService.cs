@@ -204,7 +204,7 @@ internal sealed class DomainDataCacheService : IDomainDataCache
                 .ConfigureAwait(false);
         }
 
-        if (!opts.DataCacheEnabled)
+        if (!opts.CoreOptions.StoresData)
         {
             return await InvokeFootprintFactoryUncachedAsync(
                     http,
@@ -440,7 +440,7 @@ internal sealed class DomainDataCacheService : IDomainDataCache
         Func<CancellationToken, Task<T>> factory,
         CancellationToken cancellationToken)
     {
-        if (!opts.DataCacheEnabled)
+        if (!opts.CoreOptions.StoresData)
         {
             using Activity? offActivity = CacheOrchestratorActivitySource.Source.StartActivity("cache.dc.get_or_set");
             offActivity?.SetTag("domain", opts.Domain);

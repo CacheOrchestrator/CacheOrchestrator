@@ -32,6 +32,9 @@ public sealed class DomainCacheOptions
     /// <summary>Logical Data Cache TTL used by the selected provider.</summary>
     public TimeSpan DataCacheTtl { get; init; }
 
+    /// <summary>True when the domain stores data. A zero TTL turns the Data Cache off like the switch does.</summary>
+    internal bool StoresData => DataCacheEnabled && DataCacheTtl > TimeSpan.Zero;
+
     /// <summary>Key prefix / namespace for the selected Data Cache instance.</summary>
     public string DataCacheNamespace { get; init; } = string.Empty;
 

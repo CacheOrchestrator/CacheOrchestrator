@@ -86,7 +86,10 @@ internal sealed class FusionDomainSettingsProvider : IFusionDomainSettingsProvid
 
         TimeSpan hardTtl = FromSecondsOrOverlay(overlay?.HardTtl, specific.HardTtlSeconds, defaults.HardTtlSeconds, 43200);
         TimeSpan failSafe = FromSecondsOrOverlay(overlay?.FailSafe, specific.FailSafeSeconds, defaults.FailSafeSeconds, 86400);
-        TimeSpan jitter = FromSecondsOrOverlay(overlay?.Jitter, specific.JitterSeconds, defaults.JitterSeconds, 60);
+        // Without an explicit value the jitter follows each domain's effective TTL (FusionEntryOptionsFactory).
+        TimeSpan? jitter = overlay?.Jitter is null && (specific.JitterSeconds ?? defaults.JitterSeconds) is null
+            ? null
+            : FromSecondsOrOverlay(overlay?.Jitter, specific.JitterSeconds, defaults.JitterSeconds, 0);
         TimeSpan factorySoft = FromSecondsOrOverlay(
             overlay?.FactorySoftTimeout, specific.FactorySoftTimeoutSeconds, defaults.FactorySoftTimeoutSeconds, 1);
         TimeSpan factoryHard = FromSecondsOrOverlay(
@@ -98,7 +101,7 @@ internal sealed class FusionDomainSettingsProvider : IFusionDomainSettingsProvid
             FailSafeSeconds = ToNonNegSeconds(failSafe),
             EagerRefreshRatio = overlay?.EagerRefreshRatio
                 ?? Pick(specific.EagerRefreshRatio, defaults.EagerRefreshRatio, 0d),
-            JitterSeconds = ToNonNegSeconds(jitter),
+            JitterSeconds = jitter is { } j ? ToNonNegSeconds(j) : null,
             FactorySoftTimeoutSeconds = ToNonNegSeconds(factorySoft),
             FactoryHardTimeoutSeconds = ToNonNegSeconds(factoryHard),
             AllowBackgroundDistributed = overlay?.AllowBackgroundDistributed

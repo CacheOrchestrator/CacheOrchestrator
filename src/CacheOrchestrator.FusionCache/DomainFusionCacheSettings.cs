@@ -21,7 +21,9 @@ public sealed class DomainFusionCacheSettings
     [DomainSetting(Kind = DomainSettingValueKind.Double, RuntimeOverlay = true, Group = "Fusion", DisplayName = "Eager refresh ratio")]
     public double? EagerRefreshRatio { get; init; }
 
-    /// <summary>Max jitter added to Fusion duration, in seconds.</summary>
+    /// <summary>
+    /// Max jitter added to Fusion duration, in seconds. When null, 10 % of the effective Data Cache TTL, at most 60 seconds.
+    /// </summary>
     [DomainSetting(Kind = DomainSettingValueKind.Int, RuntimeOverlay = true, Group = "Fusion", DisplayName = "Fusion jitter (seconds)")]
     public int? JitterSeconds { get; init; }
 

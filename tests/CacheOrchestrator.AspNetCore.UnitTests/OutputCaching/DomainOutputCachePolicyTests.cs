@@ -619,6 +619,7 @@ public class DomainOutputCachePolicyTests
             ClientForcePrivateWhenAuthenticated = false,
             ClientCacheability = ClientCacheability.Public,
             ClientTtlSeconds = 120,
+            OutputTtl = TimeSpan.FromMinutes(1),
             ETagMode = ETagMode.Version,
             ETag = "test"
         });

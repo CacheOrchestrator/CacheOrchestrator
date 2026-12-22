@@ -102,6 +102,7 @@ Effective namespaces:
 |----------|-------------|
 | `Provider` | Must match a registered backend (`InMemory` always; `Redis` after `AddRedisBackend()`; `FusionCache` for Output Cache after `AddFusionCacheOutputCacheBackend`; custom via `AddOutputCacheBackend` or `AddFusionCacheBackend`) |
 | `Namespace` | Optional key prefix override |
+| `MaxMemoryEntries` | `DataCacheInstances` with FusionCache only. Maximum number of entries kept in process memory. Default: no limit |
 | `{Backend}.*` | Backend-specific block (read by the backend package, e.g. `Redis`, `SqlServer`) |
 
 ## Edge cache (`CacheOrchestrator.Edge` package)
@@ -273,7 +274,7 @@ If an operator needs stronger semantics than the automatic or optional rules pro
 |----------|----------|-------------|
 | `Enabled` | true | Enable Data Cache for the domain |
 | `Instance` | `default` | Key in `DataCacheInstances` |
-| `TtlSeconds` | `3800` | Logical Data Cache TTL in seconds (Fusion soft/`Duration`; Hybrid expiration) |
+| `TtlSeconds` | `3800` | Logical Data Cache TTL in seconds (Fusion soft/`Duration`; Hybrid expiration). `0` stores nothing |
 
 ### `DataCache` (HTTP-only `CacheOrchestrator.AspNetCore`)
 
@@ -291,7 +292,7 @@ Same JSON object as portable `DataCache`; bound by `CacheOrchestrator.AspNetCore
 | Property | Default* | Description |
 |----------|----------|-------------|
 | `Enabled` | true | Enable Output Cache for the domain |
-| `TtlSeconds` | `3700` | Server-side output entry TTL in seconds |
+| `TtlSeconds` | `3700` | Server-side output entry TTL in seconds. `0` stores nothing |
 | `VaryByHost` | **true** | Output Cache `VaryByHost` (host + port) |
 | `CacheableStatusCodes` | `[200]` | Status codes allowed to store |
 | `EncodingNormalizationList` | `br`, `gzip` | Prefer these Accept-Encoding values |
@@ -319,13 +320,15 @@ Bound from `Cache:DomainDefaults:FusionCache` / `Cache:Domains:{name}:FusionCach
 | `HardTtlSeconds` | `43200` | Caps base `DataCache.TtlSeconds`; 0 disables this cap. It does not cap jitter or fail-safe retention |
 | `FailSafeSeconds` | `86400` | Total fail-safe retention horizon from materialization, not an additional stale duration; 0 disables fail-safe. When enabled, must be at least the capped base Data Cache duration |
 | `EagerRefreshRatio` | 0 | Eager refresh threshold. **`0` = disabled**; values in `(0, 1)` allowed; `>= 1` fails validation |
-| `JitterSeconds` | `60` | Max jitter on duration (seconds) |
+| `JitterSeconds` | 10 % of the effective Data Cache TTL, at most `60` | Max random time added to each entry's duration, so entries filled together do not expire together. An explicit value applies as written, whatever the TTL |
 | `FactorySoftTimeoutSeconds` | `1` | Factory soft timeout (seconds) |
 | `FactoryHardTimeoutSeconds` | `5` | Factory hard timeout (seconds) |
 | `AllowBackgroundDistributed` | true | Fusion may complete L2 I/O in the background |
 | `AllowBackgroundBackplane` | true | Fusion may publish backplane messages in the background |
 
-`MaxItemBytes` and its runtime-overlay key were removed for 3.0. The beta setting assigned a fixed native cache weight; it never measured or limited payload bytes. Remove it from configuration (including a value of `0`); Fusion configuration validation rejects the old key. CacheOrchestrator exposes no replacement size setting or size-limit capability. Applications that require memory budgets must configure and own them through the underlying cache engine. The native [memory-cache size contract](https://learn.microsoft.com/en-us/aspnet/core/performance/caching/memory#use-setsize-size-and-sizelimit-to-limit-cache-size) uses application-defined units.
+`MaxItemBytes` and its runtime-overlay key were removed for 3.0. The beta setting assigned a fixed native cache weight; it never measured or limited payload bytes. Remove it from configuration (including a value of `0`); Fusion configuration validation rejects the old key. CacheOrchestrator has no byte limit. To bound the number of entries a FusionCache instance keeps in process memory, set `Cache:DataCacheInstances:{name}:MaxMemoryEntries`. The default is no limit. Entries above the limit are not kept in memory; Redis L2 still stores them. Invalidation markers do not count. The setting is read at startup and HybridCache ignores it.
+
+Each FusionCache instance owns its memory cache. It does not use the `IMemoryCache` that the application registers, so a `SizeLimit`, `Clear` or `Compact` on one has no effect on the other.
 
 ## Resolved runtime snapshots
 

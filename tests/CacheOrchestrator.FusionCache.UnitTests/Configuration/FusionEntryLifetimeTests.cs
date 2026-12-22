@@ -22,6 +22,21 @@ public class FusionEntryLifetimeTests
         options.FailSafeMaxDuration.Should().Be(TimeSpan.FromDays(1));
     }
 
+    [Theory]
+    [InlineData(2, null, 200)]
+    [InlineData(60, null, 6_000)]
+    [InlineData(600, null, 60_000)]
+    [InlineData(86_400, null, 60_000)]
+    [InlineData(2, 60, 60_000)]
+    [InlineData(600, 0, 0)]
+    public void Jitter_FollowsTheEffectiveTtlUnlessConfigured(int ttlSeconds, int? configured, int expectedMilliseconds)
+    {
+        FusionEntryOptionsFactory.Create(
+                new DomainCacheOptions { DataCacheTtl = TimeSpan.FromSeconds(ttlSeconds) },
+                new DomainFusionCacheSettings { JitterSeconds = configured })
+            .JitterMaxDuration.Should().Be(TimeSpan.FromMilliseconds(expectedMilliseconds));
+    }
+
     [Fact]
     public void ExplicitSnapshotPolicy_AllowsThirtyDaysWithoutJitterStaleRetentionOrEarlyRefresh()
     {

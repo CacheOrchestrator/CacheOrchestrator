@@ -44,7 +44,7 @@ internal sealed class CacheOrchestratorService : ICacheOrchestrator
 
         DomainCacheOptions opts = request.PinnedOptions ?? _domainOptions.GetOrCreateDomainOptions(request.Domain);
 
-        if (!opts.DataCacheEnabled)
+        if (!opts.StoresData)
         {
             if (_logger.IsEnabled(LogLevel.Debug))
                 _logger.LogDebug("Data cache off for domain {Domain}; factory runs uncached.", opts.Domain);
@@ -97,7 +97,7 @@ internal sealed class CacheOrchestratorService : ICacheOrchestrator
 
         DomainCacheOptions opts = request.PinnedOptions ?? _domainOptions.GetOrCreateDomainOptions(request.Domain);
 
-        if (!opts.DataCacheEnabled)
+        if (!opts.StoresData)
         {
             if (_logger.IsEnabled(LogLevel.Debug))
                 _logger.LogDebug("Data cache off for domain {Domain}; factory runs uncached.", opts.Domain);

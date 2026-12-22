@@ -27,6 +27,9 @@ Without the setting, tenants on different hosts can share a cached value. A doma
 
 - **Data Cache key.** `Accept` and `Accept-Encoding` are also out of the default [Data Cache key](../reference/cache-keys.md#what-goes-into-the-hash). An explicit `VaryByAccept: true` keeps separating both caches. If a factory returns different data per media type, set `DataCache.VaryByAccept` to `true`.
 - **ETags.** `Auto` now identifies the stored Output Cache response for every endpoint, including entity details and collections. In 3.1 a domain-only endpoint kept one ETag until the domain version changed, so a client could receive 304 for changed content. Clients download each response once more after the upgrade. For immutable snapshots that should keep one ETag per version, set `OutputCache.ETagMode` to `Version`.
+- **Short TTLs.** Default FusionCache jitter is now 10 % of the Data Cache TTL, at most 60 seconds. In 3.1 it was always up to 60 seconds, so data with a TTL of 2 seconds could live for a minute. An explicit `FusionCache.JitterSeconds` still applies as written.
+- **Zero TTLs.** `DataCache.TtlSeconds: 0` and `OutputCache.TtlSeconds: 0` now turn that server cache off for the domain. Diagnostics report `off`.
+- **Memory cache.** FusionCache no longer shares the application's `IMemoryCache`. A `SizeLimit` on that cache no longer breaks Data Cache writes. If you relied on it to clear or limit cached data, use [invalidation](../reference/invalidation.md) or `MaxMemoryEntries`.
 - **Cache identity contracts.** An unknown contract name now stops startup. In 3.1 the application started and the endpoint returned 500.
 
 ---
