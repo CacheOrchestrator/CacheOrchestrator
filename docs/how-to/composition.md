@@ -462,7 +462,7 @@ This composition is HTTP-free. `AddCacheOrchestratorCore` registers domain optio
 <a id="scenario-7"></a>
 ## 8. EF invalidation in a web app
 
-**Layers:** Same as 1, plus SaveChanges → automatic entity tag purge. Domain and `entityKind` on the GET must match the EF mapping (`[CacheEntity]`, Fluent `CacheInvalidate`, or `Map<T>`). Details: [ef-core-invalidation.md](../reference/ef-core-invalidation.md).
+**Layers:** Same as 1, plus SaveChanges → automatic entity tag purge. Domain and `entityKind` on the GET must match the EF mapping (`[CacheEntity]`, Fluent `CacheInvalidate`, or `Map<T>`). Details: [ef-core-invalidation.md](../reference/ef-core-invalidation.md). Runnable: [EF Core sample](../../samples/CacheOrchestrator.EfCore).
 
 **Packages:** `CacheOrchestrator` + `CacheOrchestrator.EFCore.Invalidation`.
 

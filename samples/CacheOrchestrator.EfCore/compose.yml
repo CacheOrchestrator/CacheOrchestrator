@@ -1,0 +1,16 @@
+# PostgreSQL for the EF Core sample, reachable only from this computer.
+name: co-sample-efcore
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    ports:
+      - "127.0.0.1:5439:5432"
+    environment:
+      POSTGRES_USER: shop
+      POSTGRES_PASSWORD: local-demo-only
+      POSTGRES_DB: shop
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U shop"]
+      interval: 2s
+      retries: 30

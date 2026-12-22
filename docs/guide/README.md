@@ -52,6 +52,7 @@ The guide avoids reproducing the full configuration schema. When you know the de
 | Sample | What it demonstrates |
 |--------|----------------------|
 | [Minimal sample](../../samples/CacheOrchestrator.Minimal) | One-minute Output Cache and Data Cache flow |
+| [EF Core sample](../../samples/CacheOrchestrator.EfCore) | PostgreSQL list and detail that stay current after every save |
 | [Playground](../../samples/CacheOrchestrator.Sample) | Domain TTLs, Client Cache Schedule, CRUD, Redis, Admin, and observability |
 | [Topology labs](../../samples/CacheOrchestrator.Sample/labs/README.md) | Six Docker stages from one in-memory process to shared Redis and HttpBus |
 
