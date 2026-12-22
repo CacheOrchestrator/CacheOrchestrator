@@ -1,4 +1,5 @@
 using CacheOrchestrator.Admin;
+using CacheOrchestrator.Configuration;
 using CacheOrchestrator.Edge.Configuration;
 using CacheOrchestrator.Edge.Invalidation;
 using CacheOrchestrator.Edge.Providers;
@@ -37,6 +38,7 @@ public static class EdgeServiceCollectionExtensions
         services.AddSingleton(new EdgeConfigurationRegistration(configuration, configSection));
         services.AddOptions<CacheOrchestratorEdgeOptions>()
             .Bind(configuration.GetSection(configSection))
+            .KeepLastValid(configuration)
             .ValidateOnStart();
 
         CacheOrchestratorEdgeOptions bound = new();

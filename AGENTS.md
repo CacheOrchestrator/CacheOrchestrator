@@ -24,7 +24,7 @@ Domains are named groups of data that share TTLs, providers, client headers, and
 - Admin Console App: `src/CacheOrchestrator.AdminConsole` (fan-out UI/API; not a NuGet package; **net10.0 only**)  
 - Target frameworks: libraries `net8.0` + `net10.0`; Admin Console App `net10.0` only; samples typically net10  
 - Version: **MinVer** from Git tags `v*` (do not hardcode `<Version>` in Directory.Build.props)  
-- Samples: `samples/CacheOrchestrator.Minimal` (1-minute InMemory), `samples/CacheOrchestrator.Sample` (playground; `CacheOrchestrator.Redis`)  
+- Samples: `samples/CacheOrchestrator.Minimal` (1-minute InMemory), `samples/CacheOrchestrator.EfCore` (PostgreSQL, automatic invalidation), `samples/CacheOrchestrator.Sample` (playground; `CacheOrchestrator.Redis`)  
 - Tests: `tests/CacheOrchestrator.Core.UnitTests`, `tests/CacheOrchestrator.AspNetCore.UnitTests`, `tests/CacheOrchestrator.FusionCache.UnitTests`, `tests/CacheOrchestrator.HybridCache.UnitTests`, `tests/CacheOrchestrator.Redis.UnitTests`, `tests/CacheOrchestrator.HttpBus.UnitTests`, `tests/CacheOrchestrator.EFCore.Invalidation.UnitTests`, `tests/CacheOrchestrator.Edge.UnitTests`, `tests/CacheOrchestrator.Edge.Cloudflare.UnitTests`, `tests/CacheOrchestrator.Edge.Varnish.UnitTests` (net8+net10), `tests/CacheOrchestrator.AdminConsole.UnitTests` (net10 only), `IntegrationTests` (net8+net10 + Testcontainers Redis/Varnish), `Benchmarks`
 
 ## Non-goals
@@ -88,7 +88,7 @@ Pure logic: `ClientCacheHeaderGenerator` + `ClientCacheSchedulePhase`.
 | `ICacheVaryContributor` / `CacheVaryMaterializer` / `ICacheVaryBuilder` | `CacheOrchestrator.Vary` |
 | `AuthBypassMode` / `ETagMode` / `ClientCacheability` / `DomainAuthEvaluator` (AspNetCore) | `CacheOrchestrator.Configuration` |
 | `IDomainCacheOptionsProvider` / `DomainCacheOptions` / `DomainName` (Core); `IRequestDomainCacheOptions` / `DomainHttpCacheOptions` (AspNetCore) | `CacheOrchestrator.Configuration` |
-| `ICacheOrchestratorInvalidator` / `ICacheInvalidationObserver` / `CacheInvalidationResult` | `CacheOrchestrator.Invalidation` |
+| `ICacheOrchestratorInvalidator` / `ICacheInvalidationObserver` / `CacheInvalidationResult` / `CacheInvalidationReach` | `CacheOrchestrator.Invalidation` |
 | `ICacheOrchestratorManagement` / `IAdminDomainConfigProvider` / `IAdminEndpointCatalog` | `CacheOrchestrator.Admin` (Core) |
 | `CacheTags` | `CacheOrchestrator.Configuration` |
 | Health: `AddCacheOrchestrator` on `IHealthChecksBuilder` | `CacheOrchestrator.Diagnostics` |

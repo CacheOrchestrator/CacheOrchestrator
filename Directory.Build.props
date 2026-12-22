@@ -18,7 +18,8 @@
       Release process: CONTRIBUTING.md / docs/contributor/releasing.md
     -->
     <MinVerTagPrefix>v</MinVerTagPrefix>
-    <MinVerMinimumMajorMinor>1.0</MinVerMinimumMajorMinor>
+    <!-- Raise this when work on a new major or minor version starts. -->
+    <MinVerMinimumMajorMinor>3.2</MinVerMinimumMajorMinor>
     <MinVerDefaultPreReleaseIdentifiers>rc.0</MinVerDefaultPreReleaseIdentifiers>
 
     <!--

@@ -300,15 +300,25 @@ public class DomainOutputCachePolicyTests
     }
 
     [Fact]
-    public async Task CacheRequestAsync_SetsETag()
+    public async Task AutoETag_IsUniquePerStoredResponse_AndAppliedOnlyAfterAMiss()
     {
         var policy = new DomainOutputCachePolicy("products");
-        (OutputCacheContext? context, DefaultHttpContext? http) = CreateContext(version: "v1");
+        string versionHash = XxHash3.HashToUInt64(Encoding.UTF8.GetBytes("v1")).ToString("x16");
+        HashSet<string> tags = [];
 
-        await policy.CacheRequestAsync(context, CancellationToken.None);
+        for (int i = 0; i < 50; i++)
+        {
+            (OutputCacheContext? context, DefaultHttpContext? http) = CreateContext(version: "v1");
+            await policy.CacheRequestAsync(context, CancellationToken.None);
+            http.Response.Headers.ETag.Should().BeEmpty("a lookup hit must keep the stored validator");
 
-        ulong versionHash = XxHash3.HashToUInt64(Encoding.UTF8.GetBytes("v1"));
-        http.Response.Headers.ETag.ToString().Should().Be($"W/\"{versionHash:x16}\"");
+            DomainOutputCachePolicy.ApplyStoredResponseETag(http);
+            string tag = http.Response.Headers.ETag.ToString();
+            tag.Should().MatchRegex($"^W/\"{versionHash}-[0-9a-f]+-[0-9a-f]{{8}}\"$");
+            tags.Add(tag);
+        }
+
+        tags.Should().HaveCount(50);
     }
 
     [Fact]
@@ -609,6 +619,7 @@ public class DomainOutputCachePolicyTests
             ClientForcePrivateWhenAuthenticated = false,
             ClientCacheability = ClientCacheability.Public,
             ClientTtlSeconds = 120,
+            OutputTtl = TimeSpan.FromMinutes(1),
             ETagMode = ETagMode.Version,
             ETag = "test"
         });

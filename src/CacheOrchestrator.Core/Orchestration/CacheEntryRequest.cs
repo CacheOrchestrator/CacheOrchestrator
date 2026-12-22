@@ -28,8 +28,11 @@ public sealed class CacheEntryRequest
     /// <summary>Policy used by the HTTP adapter to construct the physical key.</summary>
     internal DomainCacheOptions? PinnedOptions { get; init; }
 
-    /// <summary>Receives the provider's result for trusted adapters that expose cache disposition.</summary>
-    internal Action<DataCacheProviderOutcome>? OutcomeObserver { get; init; }
+    /// <summary>
+    /// Receives the provider's result for trusted adapters that expose cache disposition.
+    /// The second argument tells whether the value is a fail-safe fallback.
+    /// </summary>
+    internal Action<DataCacheProviderOutcome, bool>? OutcomeObserver { get; init; }
 
     /// <summary>
     /// Invalidation footprint. When null, only the domain tag is applied.

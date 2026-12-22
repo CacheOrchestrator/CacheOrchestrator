@@ -23,7 +23,7 @@ All under `Cache:Domains:{name}:` (and `DomainDefaults`).
 
 | Setting | Default | Output Cache | Data Cache | Notes |
 |---------|---------|--------------|------------|-------|
-| `VaryByAccept` | `true` | ✓ | ✓ | Separates negotiated representations such as JSON and XML. Disable it only when the endpoint always produces the same representation. |
+| `VaryByAccept` | `true` | ✓ | if set explicitly | Separates negotiated representations such as JSON and XML. The Data Cache follows only an explicit value; `DataCache.VaryByAccept` overrides it. Disable it only when the endpoint always produces the same representation. |
 | `AcceptNormalizationList` | `null` | normalize | normalize | Canonical spellings for single, parameter-free tokens. Default is raw `Accept` (no list). Composite headers, quality factors, wildcards, and parameters remain intact. |
 | `VaryByAcceptLanguage` | `false` | ✓ | ✓ | Locale. Stays off — most JSON APIs are language-agnostic; enabling fragments the cache. |
 | `AcceptLanguageNormalizationList` | `null` | normalize | normalize | Canonical spellings, e.g. `en`, `sl`, when you opt into language vary. Regional subtags and composite preferences remain distinct. |
@@ -33,7 +33,7 @@ All under `Cache:Domains:{name}:` (and `DomainDefaults`).
 | `VaryByCookies` | `null` | ✓ | ✓ | Cookie **names** only; values always hashed. Opt-in only (CSRF / session risks). |
 | `EmitResponseVary` | **`true`** | ✓ | — | Emits HTTP response `Vary` for non-secret headers included in the key. Set `false` to omit the response header without changing server-side key material. |
 
-The layer-specific dimensions live in their nested sections: `DataCache.VaryOnEncoding`, `DataCache.VaryOnPublicAddress`, `OutputCache.EncodingNormalizationList`, and `OutputCache.VaryByHost`.
+The layer-specific dimensions live in their nested sections: `DataCache.VaryByAccept`, `DataCache.VaryOnEncoding`, `DataCache.VaryOnPublicAddress`, `OutputCache.EncodingNormalizationList`, and `OutputCache.VaryByHost`.
 
 Configured cookie and sensitive header dimensions force client `no-store` and Edge bypass on every variant, including missing values. Declaring a sensitive header via `AddHeader` also blocks downstream storage. Declare it unconditionally. These dimensions still partition server caches. Both Output Cache and Data Cache hash sensitive header values with their original order and boundaries. A single value containing a comma differs from two separate values.
 

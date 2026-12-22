@@ -1,4 +1,5 @@
 using CacheOrchestrator.Configuration;
+using CacheOrchestrator.Invalidation;
 using CacheOrchestrator.Orchestration;
 using Microsoft.Extensions.Caching.Hybrid;
 using Microsoft.Extensions.Logging;
@@ -31,6 +32,9 @@ internal sealed class HybridDataCacheProvider :
     private readonly IOptionsMonitor<CacheOrchestratorOptions> _options;
     private readonly ConcurrentDictionary<string, PreparedDomainOptions> _preparedOptions = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, TaskCompletionSource> _evictions = new(StringComparer.Ordinal);
+
+    // HybridCache gives a value invalidated during its factory a new creation time and keeps it.
+    private readonly InvalidationJournal _journal = new();
     private static readonly HybridCacheEntryOptions RecheckOptions = new()
     {
         Flags = HybridCacheEntryFlags.DisableLocalCacheWrite | HybridCacheEntryFlags.DisableDistributedCacheWrite
@@ -99,13 +103,22 @@ internal sealed class HybridDataCacheProvider :
         // Prefer the (key, state, factory) overload — a bare Func<CancellationToken, ValueTask<T>>
         // can bind to the state overload with the factory as TState.
         var materializationId = Guid.NewGuid();
+        long position = _journal.Position;
         HybridProviderCacheEntry<T> entry = await _cache.GetOrCreateAsync(
                 physicalKey,
                 factory,
-                async (f, cancel) => new HybridProviderCacheEntry<T>
+                async (f, cancel) =>
                 {
-                    Value = await f(cancel).ConfigureAwait(false),
-                    MaterializationId = materializationId
+                    T value = await f(cancel).ConfigureAwait(false);
+                    bool late = _journal.IsInvalidatedSince(position, tags);
+                    return new HybridProviderCacheEntry<T>
+                    {
+                        Value = value,
+                        MaterializationId = materializationId,
+                        // A marker that is never written makes every later reader reject the entry.
+                        ValidationKey = late ? NewValidationKey(prepared) : null,
+                        ValidationTags = late ? tags : null
+                    };
                 },
                 prepared.EntryOptions,
                 tags,
@@ -115,16 +128,19 @@ internal sealed class HybridDataCacheProvider :
         if (_logger.IsEnabled(LogLevel.Debug))
             _logger.LogDebug("HybridDataCacheProvider GetOrCreate Key={Key}", physicalKey);
 
+        if (entry.MaterializationId == materializationId)
+        {
+            await RemoveIfInvalidatedAsync(physicalKey, position, tags, cancellationToken).ConfigureAwait(false);
+            return new DataCacheProviderResult<T>(entry.Value, DataCacheProviderOutcome.Materialized);
+        }
+
         if (entry.ValidationKey is not null && !await IsValidAsync(entry, prepared, cancellationToken).ConfigureAwait(false))
         {
             await EvictIfCurrentAsync(physicalKey, entry, tags, cancellationToken).ConfigureAwait(false);
             return await GetOrCreateWithTagsAsync(request, factory, SelectTags<T>(request.Tags), cancellationToken).ConfigureAwait(false);
         }
 
-        DataCacheProviderOutcome outcome = entry.MaterializationId == materializationId
-            ? DataCacheProviderOutcome.Materialized
-            : DataCacheProviderOutcome.Cached;
-        return new DataCacheProviderResult<T>(entry.Value, outcome);
+        return new DataCacheProviderResult<T>(entry.Value, DataCacheProviderOutcome.Cached);
     }
 
     /// <inheritdoc />
@@ -148,6 +164,8 @@ internal sealed class HybridDataCacheProvider :
         for (int attempt = 0; attempt < 3; attempt++)
         {
             cancellationToken.ThrowIfCancellationRequested();
+            long position = _journal.Position;
+            string[] storedTags = tags;
             HybridProviderCacheEntry<T> entry = await _cache.GetOrCreateAsync(
                 physicalKey,
                 factory,
@@ -156,11 +174,17 @@ internal sealed class HybridDataCacheProvider :
                     T value = await f(token).ConfigureAwait(false);
                     IReadOnlyList<string> finalTags = tagSelector(value);
                     ArgumentNullException.ThrowIfNull(finalTags);
-                    string validationKey = Prefix(prepared.NamespacePrefix, "co3.1:footprint-tags:" + Guid.NewGuid().ToString("N"));
+                    string validationKey = NewValidationKey(prepared);
                     string[] validationTags = PrefixTags(prepared.NamespacePrefix, finalTags);
-                    await _cache.SetAsync(
-                        validationKey, true, prepared.EntryOptions,
-                        validationTags, token).ConfigureAwait(false);
+                    storedTags = validationTags;
+                    // Without the marker every later reader rejects the entry.
+                    if (!_journal.IsInvalidatedSince(position, validationTags))
+                    {
+                        await _cache.SetAsync(
+                            validationKey, true, prepared.EntryOptions,
+                            validationTags, token).ConfigureAwait(false);
+                    }
+
                     return new HybridProviderCacheEntry<T>
                     {
                         Value = value,
@@ -174,7 +198,10 @@ internal sealed class HybridDataCacheProvider :
                 cancellationToken).ConfigureAwait(false);
 
             if (entry.MaterializationId == materializationId)
+            {
+                await RemoveIfInvalidatedAsync(physicalKey, position, storedTags, cancellationToken).ConfigureAwait(false);
                 return new DataCacheProviderResult<T>(entry.Value, DataCacheProviderOutcome.Materialized);
+            }
 
             // SetAsync and ordinary factories already attach their complete tags directly.
             if (entry.ValidationKey is null)
@@ -192,6 +219,16 @@ internal sealed class HybridDataCacheProvider :
         return new DataCacheProviderResult<T>(
             await factory(cancellationToken).ConfigureAwait(false), DataCacheProviderOutcome.Materialized);
     }
+
+    private static string NewValidationKey(PreparedDomainOptions prepared) =>
+        Prefix(prepared.NamespacePrefix, "co3.2:footprint-tags:" + Guid.NewGuid().ToString("N"));
+
+    // Covers an eviction between the check in the factory and the moment HybridCache stores the value.
+    private ValueTask RemoveIfInvalidatedAsync(
+        string physicalKey, long position, string[] tags, CancellationToken cancellationToken) =>
+        _journal.IsInvalidatedSince(position, tags)
+            ? _cache.RemoveAsync(physicalKey, cancellationToken)
+            : ValueTask.CompletedTask;
 
     // Only coordinate invalid entries. HybridCache coalesces the subsequent factory calls.
     private async ValueTask EvictIfCurrentAsync<T>(
@@ -310,6 +347,9 @@ internal sealed class HybridDataCacheProvider :
 
         if (tags.Count == 0)
             return;
+
+        foreach (string tag in tags)
+            _journal.Mark(tag);
 
         if (tags.Count == 1)
         {

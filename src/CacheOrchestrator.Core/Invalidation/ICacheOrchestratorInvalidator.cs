@@ -1,3 +1,5 @@
+using CacheOrchestrator.Configuration;
+
 namespace CacheOrchestrator.Invalidation;
 
 /// <summary>
@@ -91,6 +93,30 @@ public interface ICacheOrchestratorInvalidator
         string domain,
         string entityKind,
         CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Invalidates lists of an entity kind (<c>entityset:{domain}:{entityKind}</c>) and keeps single-entity entries.
+    /// Use it after a write that can change which rows a list contains or how they are ordered.
+    /// Reads in progress can cache older values after eviction.
+    /// </summary>
+    /// <remarks>
+    /// Covers endpoints bound with an entity kind and no resource id, and entries written by the entity-set helpers.
+    /// <see cref="InvalidateEntityKindAsync"/> already includes them.
+    /// </remarks>
+    /// <param name="domain">Cache domain name.</param>
+    /// <param name="entityKind">Resource type within the domain.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>Structured outcome.</returns>
+    ValueTask<CacheInvalidationResult> InvalidateEntitySetsAsync(
+        string domain,
+        string entityKind,
+        CancellationToken cancellationToken = default)
+    {
+        string normalizedKind = DomainName.NormalizeEntityKind(entityKind);
+        return string.IsNullOrWhiteSpace(domain) || string.IsNullOrEmpty(normalizedKind)
+            ? ValueTask.FromResult(CacheInvalidationResult.Skipped("Domain or entityKind was null or whitespace."))
+            : InvalidateTagsAsync([CacheTags.EntitySet(DomainName.Normalize(domain), normalizedKind)], cancellationToken);
+    }
 
     /// <summary>
     /// Evicts the given tags from every registered data-cache instance and from Output Cache.

@@ -44,6 +44,7 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
     private static readonly object EndpointStorageBlockedKey = new();
     private static readonly object OutputOptionsKey = new();
     private static readonly object PendingRestrictionKey = new();
+    private static readonly object StoredResponseETagKey = new();
     private readonly Func<HttpContext, string> _domainProvider;
 
     /// <summary>
@@ -229,6 +230,8 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
         return logger;
     }
 
+    private static readonly object LateResponseKey = new();
+
     /// <summary>
     /// Decides whether the request is cacheable and configures vary rules, tags, and TTL for the domain.
     /// </summary>
@@ -315,10 +318,13 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
         }
 
         // A domain version and resource ID can outlive many revisions, even with OC disabled.
-        if (!serverOnly && identityBinding?.Contract is not CacheIdentityServiceCollectionExtensions.RevisionContract)
+        // Auto is bound to the stored response instead and is applied after a lookup miss.
+        if (opts.ETagMode == ETagMode.Auto)
+            http.Response.Headers.Remove(HeaderNames.ETag);
+        else if (!serverOnly && identityBinding?.Contract is not CacheIdentityServiceCollectionExtensions.RevisionContract)
             ApplyETag(http, opts, entityKind, resourceId);
 
-        if (!opts.OutputCacheEnabled)
+        if (!opts.OutputCacheEnabled || opts.OutputTtl <= TimeSpan.Zero)
         {
             RegisterResponseHeaders(http, opts, OutputCacheResult.Off, clientPolicy);
             return;
@@ -353,12 +359,18 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
             return;
         }
 
+        // Before the lookup, so that every read of this request happens later.
+        if (http.RequestServices.GetService<OutputCacheLateResponseGuard>() is { } guard)
+            http.Items[LateResponseKey] = guard.Begin();
+
         // A handler may switch its Data Cache domain. Keep the OC decision tied to the endpoint.
         context.EnableOutputCaching = true;
         context.AllowCacheLookup = true;
         context.AllowCacheStorage = true;
         context.AllowLocking = true;
         context.ResponseExpirationTimeSpan = opts.OutputTtl;
+        if (opts.ETagMode == ETagMode.Auto && !serverOnly)
+            http.Items[StoredResponseETagKey] = opts;
 
         context.CacheVaryByRules.VaryByHost = opts.OutputCacheVaryByHost;
         ApplyQueryVary(context, vary.QueryKeys);
@@ -414,6 +426,7 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
         {
             // Kind-scoped list / collection endpoints: no single resource id yet.
             context.Tags.Add(CacheTags.EntityKind(opts.Domain, entityKind));
+            context.Tags.Add(CacheTags.EntitySet(opts.Domain, entityKind));
         }
 
         RegisterResponseHeaders(http, opts, OutputCacheResult.Miss, clientPolicy, vary);
@@ -584,11 +597,23 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
         return text;
     }
 
+    /// <summary>
+    /// Stamps the response that Output Cache is about to store. Call it after a lookup miss and before the endpoint,
+    /// so an endpoint can replace the value and every replay carries the stored one.
+    /// </summary>
+    internal static void ApplyStoredResponseETag(HttpContext http)
+    {
+        if (!http.Items.TryGetValue(StoredResponseETagKey, out object? value) || value is not DomainHttpCacheOptions opts)
+            return;
+
+        TimeProvider timeProvider = http.RequestServices.GetService<TimeProvider>() ?? TimeProvider.System;
+        http.Response.Headers.ETag = CacheETagFactory.ForStoredResponse(opts.VersionHex, timeProvider.GetUtcNow());
+    }
+
     private static void ApplyETag(HttpContext http, DomainHttpCacheOptions opts, string? entityKind, string? resourceId)
     {
         switch (opts.ETagMode)
         {
-            case ETagMode.Auto when entityKind is not null:
             case ETagMode.None:
                 http.Response.Headers.Remove(HeaderNames.ETag);
                 break;
@@ -682,12 +707,33 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
         {
             context.AllowCacheStorage = false;
         }
+        else if (UsedFallbackValue(http))
+        {
+            // Data Cache replaces a fallback after the next successful read. Output Cache would keep it for its whole TTL.
+            context.AllowCacheStorage = false;
+            ILogger<DomainOutputCachePolicy> logger = GetLogger(http);
+            if (logger.IsEnabled(LogLevel.Debug))
+                logger.LogDebug("OutputCache not stored, fail-safe value: [{Method}] {Path}", http.Request.Method, http.Request.Path);
+        }
         else
         {
             MergePendingFootprintTags(context, opts.Domain);
+
+            // An eviction during this request could not remove a response that was not stored yet.
+            if (http.Items.TryGetValue(LateResponseKey, out object? late)
+                && !((OutputCacheLateResponseGuard.Fill)late!).TryAccept(http, context.Tags))
+            {
+                context.AllowCacheStorage = false;
+                ILogger<DomainOutputCachePolicy> logger = GetLogger(http);
+                if (logger.IsEnabled(LogLevel.Debug))
+                    logger.LogDebug("OutputCache not stored, invalidated meanwhile: [{Method}] {Path}", http.Request.Method, http.Request.Path);
+            }
         }
         return ValueTask.CompletedTask;
     }
+
+    private static bool UsedFallbackValue(HttpContext http) =>
+        http.Features.Get<CacheFactoryExecutionFeature>() is { UsedFallbackValue: true };
 
     private static void MergePendingFootprintTags(OutputCacheContext context, string domain)
     {
@@ -866,6 +912,7 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
 
         ClientCacheClass client;
         ClientCacheSchedulePhase phase = ClientCacheSchedulePhase.NotApplicable;
+        DateTimeOffset? filled = null;
         bool cacheableStatus = IsCacheableStatusCode(sc, config.CacheableStatusCodesArray)
             || sc == StatusCodes.Status304NotModified;
 
@@ -915,6 +962,7 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
             {
                 // The origin issues a new downstream lifetime on every replay. The age
                 // of our internal OC entry would otherwise consume that lifetime twice.
+                filled = StoredAt(response, now);
                 response.Headers.Date = now.ToString("R", System.Globalization.CultureInfo.InvariantCulture);
                 response.Headers.Remove(HeaderNames.Age);
             }
@@ -938,14 +986,15 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
         // Metrics always; client-visible diagnostic headers are optional (Cache:EmitDiagnosticsHeaders).
         if (ShouldEmitDiagnosticsHeaders(httpContext))
         {
-            response.Headers["X-CacheOrchestrator"] = CacheOrchestratorHeaderFormatter.Format(
+            response.Headers["X-CacheOrchestrator"] = CacheOrchestratorHeaderFormatter.FormatCore(
                 config.Domain,
                 client,
                 output,
                 data: output == OutputCacheResult.Hit ? null : disp.Data,
                 ms: output == OutputCacheResult.Hit ? null : disp.ElapsedMs,
                 version: config.Version,
-                phase: phase);
+                phase: phase,
+                filled: filled);
         }
         else
         {
@@ -955,14 +1004,28 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
 
         // A shared edge key cannot be assumed to include a template selector.
         bool selectedByHeader = httpContext.GetEndpoint()?.Metadata.GetMetadata<DomainTemplateCompiler.HeaderSelection>() is not null;
+        // Edge would keep a fail-safe value for its own TTL, after the purge that made it obsolete.
+        bool sharedCacheEligible = client == ClientCacheClass.Public
+            && !(hit && missingSnapshot)
+            && !selectedByHeader
+            && !UsedFallbackValue(httpContext);
         await ContributeResponseAsync(
             httpContext,
             config,
-            client == ClientCacheClass.Public && !(hit && missingSnapshot) && !selectedByHeader,
+            sharedCacheEligible,
             output,
             httpContext.RequestAborted,
             storedResponseTags).ConfigureAwait(false);
     }
+
+    private static DateTimeOffset? StoredAt(HttpResponse response, DateTimeOffset now) =>
+        long.TryParse(
+            response.Headers.Age.ToString(),
+            System.Globalization.NumberStyles.None,
+            System.Globalization.CultureInfo.InvariantCulture,
+            out long age)
+            ? now.AddSeconds(-age)
+            : null;
 
     private static async ValueTask ContributeResponseAsync(
         HttpContext httpContext,

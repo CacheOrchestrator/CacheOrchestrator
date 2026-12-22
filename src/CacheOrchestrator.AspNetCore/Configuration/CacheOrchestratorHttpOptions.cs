@@ -118,6 +118,9 @@ public sealed class DomainHttpDataCacheSettings
 
     [DomainSetting(Kind = DomainSettingValueKind.Bool, RuntimeOverlay = true, Group = "Data", DisplayName = "Vary on encoding")]
     public bool? VaryOnEncoding { get; set; }
+
+    [DomainSetting(Kind = DomainSettingValueKind.Bool, RuntimeOverlay = true, Group = "Data", DisplayName = "Vary Data Cache by Accept")]
+    public bool? VaryByAccept { get; set; }
 }
 
 /// <summary>Output Cache policy bound from <c>OutputCache</c> under a domain.</summary>

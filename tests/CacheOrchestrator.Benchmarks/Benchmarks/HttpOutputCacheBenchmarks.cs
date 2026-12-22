@@ -19,6 +19,7 @@ public class HttpOutputCacheBenchmarks
     private WebApplication _app = null!;
     private HttpClient _client = null!;
     private int _factories;
+    private int _requests;
 
     [Params(true, false)]
     public bool Hit { get; set; }
@@ -31,7 +32,7 @@ public class HttpOutputCacheBenchmarks
         builder.WebHost.UseTestServer();
         builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
         {
-            ["Cache:Domains:catalog:OutputCache:TtlSeconds"] = Hit ? "3600" : "0",
+            ["Cache:Domains:catalog:OutputCache:TtlSeconds"] = "3600",
             ["Cache:Domains:catalog:ClientCache:Cacheability"] = "Public"
         });
         builder.Services.AddCacheOrchestratorAspNetCore(builder.Configuration, enableMvcConvention: false);
@@ -57,7 +58,8 @@ public class HttpOutputCacheBenchmarks
     [Benchmark]
     public async Task Get()
     {
-        using HttpResponseMessage response = await _client.GetAsync("/catalog");
+        using HttpResponseMessage response = await _client.GetAsync(
+            Hit ? "/catalog" : "/catalog?n=" + (++_requests).ToString(System.Globalization.CultureInfo.InvariantCulture));
         response.EnsureSuccessStatusCode();
     }
 }

@@ -11,7 +11,7 @@ internal sealed class InMemoryFusionCacheBackendRegistrar : IFusionCacheBackendR
     /// <inheritdoc />
     public void RegisterFusionCache(FusionCacheRegistrationContext context)
     {
-        // FusionCache already uses the registered IMemoryCache as L1.
+        // Each FusionCache instance owns its L1 memory cache.
         // No L2 or backplane for InMemory.
     }
 

@@ -51,7 +51,7 @@ Almost all of the table is **domain configuration**. The endpoint names the doma
 }
 ```
 
-Default auth bypass keeps authenticated / `Authorization` traffic out of the shared Output Cache unless you opt into caching it. Vary and Accept normalization apply to **both** Output Cache and Data Cache keys. Client Cache Schedule drives `max-age`. This example enables diagnostics to show `phase=` on `X-CacheOrchestrator`.
+Default auth bypass keeps authenticated / `Authorization` traffic out of the shared Output Cache unless you opt into caching it. The explicit `VaryByAccept`, its normalization and the query list apply to **both** Output Cache and Data Cache keys. Client Cache Schedule drives `max-age`. This example enables diagnostics to show `phase=` on `X-CacheOrchestrator`.
 
 ### Endpoint
 

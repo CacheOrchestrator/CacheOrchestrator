@@ -1,4 +1,5 @@
 using CacheOrchestrator.DependencyInjection;
+using CacheOrchestrator.FusionCache.Backends;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
@@ -45,6 +46,32 @@ public class FusionCacheKeyPrefixRegistrationTests
             .CacheKeyPrefix.Should().Be("custom-dc:");
     }
 
+    [Fact]
+    public void RegisterNamedInstances_AppliesDistributedLimitsToValuesAndTags()
+    {
+        using ServiceProvider sp = BuildProvider(new Dictionary<string, string?>
+        {
+            ["Cache:DataCacheInstances:default:Provider"] = "Fake",
+            ["Cache:Distributed:SoftTimeoutSeconds"] = "3",
+            ["Cache:Distributed:HardTimeoutSeconds"] = "4",
+        });
+        _ = sp.GetRequiredService<IFusionCacheProvider>().GetCache("default");
+
+        FusionCacheOptions options = sp.GetRequiredService<IOptionsMonitor<FusionCacheOptions>>().Get("default");
+        foreach (FusionCacheEntryOptions entry in new[] { options.DefaultEntryOptions, options.TagsDefaultEntryOptions })
+        {
+            entry.DistributedCacheSoftTimeout.Should().Be(TimeSpan.FromSeconds(3));
+            entry.DistributedCacheHardTimeout.Should().Be(TimeSpan.FromSeconds(4));
+        }
+    }
+
+    private sealed class FakeRegistrar : IFusionCacheBackendRegistrar
+    {
+        public string Name => "Fake";
+
+        public void RegisterFusionCache(FusionCacheRegistrationContext context) { }
+    }
+
     private static ServiceProvider BuildProvider(Dictionary<string, string?> settings)
     {
         IConfigurationRoot config = new ConfigurationBuilder()
@@ -53,6 +80,7 @@ public class FusionCacheKeyPrefixRegistrationTests
 
         ServiceCollection services = new();
         services.AddLogging();
+        services.AddFusionCacheBackend(new FakeRegistrar());
         services.AddCacheOrchestratorFusionCache(config);
         return services.BuildServiceProvider();
     }

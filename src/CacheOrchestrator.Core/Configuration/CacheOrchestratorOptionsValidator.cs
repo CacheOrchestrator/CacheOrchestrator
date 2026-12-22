@@ -43,6 +43,12 @@ internal sealed class CacheOrchestratorOptionsValidator : IValidateOptions<Cache
                     failures.Add(
                         $"DataCacheInstances['{instanceName}'].Provider is required.");
                 }
+
+                if (instanceOpts.MaxMemoryEntries is <= 0)
+                {
+                    failures.Add(
+                        $"DataCacheInstances['{instanceName}'].MaxMemoryEntries must be > 0. Omit it for no limit.");
+                }
             }
         }
 

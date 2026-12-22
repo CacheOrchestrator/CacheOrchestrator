@@ -10,7 +10,7 @@
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
     <link rel="stylesheet" href="/styles.css" />
 
-    <!-- CodeMirror 6 via CDN (JSON editor) -->
+    <!-- CodeMirror 6 via CDN. Loaded when the settings editor opens; a plain text field is the offline fallback. -->
     <script type="importmap">
     {
       "imports": {
@@ -68,25 +68,45 @@
                     Follow the same example as
                     <a href="https://github.com/CacheOrchestrator/CacheOrchestrator/blob/main/docs/guide/getting-started.md" target="_blank" rel="noopener noreferrer"><code>getting-started.md</code></a>:
                     cache a promotions response, then cache a product and invalidate it when its price changes.
+                    TTLs are shorter than in the guide, so you can see entries expire.
                 </p>
+                <details class="legend">
+                    <summary>What do OC, DC and FACTORY mean?</summary>
+                    <dl>
+                        <dt><span class="tag browser">BROWSER</span></dt>
+                        <dd>The browser reused its own copy and did not contact the server.</dd>
+                        <div id="legendEdge" class="legend-row" hidden>
+                            <dt><span class="tag">EDGE</span></dt>
+                            <dd>Varnish, in front of the application, stores whole HTTP responses.</dd>
+                        </div>
+                        <dt><span class="tag">OC</span></dt>
+                        <dd>Output Cache stores the whole HTTP response. On a hit, the endpoint does not run.</dd>
+                        <dt><span class="tag">DC</span></dt>
+                        <dd>Data Cache stores the data the endpoint loads. On a hit, the endpoint runs, but the database is not read.</dd>
+                        <dt><span class="tag factory">FACTORY</span></dt>
+                        <dd>No cache had a fresh copy, so the application did the work: it read the database or built the response.</dd>
+                    </dl>
+                </details>
                 <div class="guide-steps">
                     <div class="guide-step">
                         <div class="guide-step-heading">
                             <span class="guide-step-number">1</span>
                             <div>
                                 <strong>Cache a promotions response</strong>
-                                <p>Fetch twice to see the second request served by Output Cache.</p>
+                                <p>Output Cache stores the whole HTTP response.</p>
+                                <p id="promotionsTry" class="try"></p>
                             </div>
                         </div>
                         <div class="crud-bar">
                             <div class="crud-route">
                                 <span class="crud-method">GET</span>
                                 <code class="crud-path">/api/promotions</code>
-                                <span class="domain-hint">Domain: <strong>promotions</strong> <span id="promotionsBackend" class="status-pill compact-status">…</span></span>
+                                <span class="domain-hint">Domain: <strong>promotions</strong> <span id="promotionsLayers" class="status-pill compact-status layer-pill">…</span></span>
                             </div>
                             <div class="btn-group">
                                 <button id="btnPromotionsFetch" class="btn">Fetch</button>
                                 <button id="btnPromotionsFetchTwice" class="btn primary">Fetch twice</button>
+                                <button id="btnPromotionsInvalidate" class="btn danger">Invalidate domain</button>
                             </div>
                         </div>
                     </div>
@@ -97,13 +117,14 @@
                             <div>
                                 <strong>Cache a product response</strong>
                                 <p>The GET caches the product in Data Cache and its HTTP response in Output Cache.</p>
+                                <p id="crudTry" class="try"></p>
                             </div>
                         </div>
                         <div class="crud-bar">
                             <div class="crud-route">
                                 <span class="crud-method">GET</span>
                                 <code class="crud-path" id="crudPath">/api/products/42</code>
-                                <span class="domain-hint">Domain: <strong>catalog</strong> <span id="crudBackend" class="status-pill compact-status">…</span></span>
+                                <span class="domain-hint">Domain: <strong>catalog</strong> <span id="crudLayers" class="status-pill compact-status layer-pill">…</span></span>
                             </div>
                             <div class="btn-group">
                                 <button id="btnCrudFetch" class="btn">Fetch</button>
@@ -168,7 +189,7 @@
                                 <span class="crud-method">GET</span>
                                 <code>/api/vary-demo</code>
                                 Domain: <strong>vary-demo</strong>
-                                <span id="varyBackend" class="status-pill compact-status">…</span>
+                                <span id="varyLayers" class="status-pill compact-status layer-pill">…</span>
                             </p>
                             <button id="btnVaryOnce" class="btn">Fetch once</button>
                             <button id="btnVaryTwice" class="btn primary">Fetch twice</button>
@@ -219,7 +240,7 @@
                                 <span class="crud-method">POST</span>
                                 <code>/api/demo/search</code>
                                 Domain: <strong>product-search</strong>
-                                <span id="postBackend" class="status-pill" style="margin-left:8px; padding:3px 8px; font-size:10px;">…</span>
+                                <span id="postLayers" class="status-pill compact-status layer-pill">…</span>
                             </p>
                             <button id="btnPostSearchOnce" type="button" class="btn">Search once</button>
                             <button id="btnPostSearchTwice" type="button" class="btn primary">Search twice</button>

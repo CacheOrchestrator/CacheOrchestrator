@@ -147,6 +147,8 @@ app.MapGet(...).CacheOutputWithDomainAttribute();
 | Enabled | Lookup and store, locking, TTL from the domain |
 | Status not in `CacheableStatusCodes` | No store |
 | `Set-Cookie` or response `Authorization` | No store; client blocked |
+| One of the response tags was invalidated while the response was prepared | No store. See [concurrent reads](invalidation.md#isolating-concurrent-entity-reads). |
+| `IDomainDataCache` returned a fail-safe value | Skip OC and shared Edge storage. Data Cache serves the value until the source answers again. The client header does not change. |
 | Endpoint returns `Cache-Control: no-store` or `private` | Skip Output Cache storage and mark the response ineligible for shared Edge caching. Preserve the endpoint restriction or apply a stricter domain or bypass rule. |
 | Endpoint returns `no-cache`, `max-age=0` or `s-maxage=0` | Skip OC and shared Edge storage. A public response becomes `no-store` because OC cannot revalidate it with the handler. |
 | Endpoint returns `Vary: *` or names a header outside the cache key | Skip OC and shared Edge storage and send `no-store`. |
@@ -160,11 +162,11 @@ Edge metadata is finalized in the response-start callback. If Output Cache reach
 
 Declare representation headers in `VaryByHeaders` or call `AddHeader` in a contributor on every request, including requests where the header is absent. The policy checks the endpoint's original `Vary` before merging its own names. With `EmitResponseVary: false`, an explicit endpoint `Vary` prevents OC storage even for covered names. ASP.NET Core can snapshot the response before the endpoint's final callback and OC could lose that header on replay. Data Cache reads occur before the response is finalized, so configure both layers consistently.
 
-**Tags.** All entries carry `domain:{name}`. When `resourceRouteKey` and `entityKind` resolve, the policy adds `entity:{domain}:{entityKind}:{id}` and `entitykind:{domain}:{entityKind}`. The entity tag also partitions the Output Cache key so opaque IDs that differ in case remain distinct.
+**Tags.** All entries carry `domain:{name}`. When `resourceRouteKey` and `entityKind` resolve, the policy adds `entity:{domain}:{entityKind}:{id}` and `entitykind:{domain}:{entityKind}`. An endpoint with a kind and no resource id is a list and gets `entitykind` and `entityset:{domain}:{entityKind}`. The entity tag also partitions the Output Cache key so opaque IDs that differ in case remain distinct.
 
 **Upgrading from 3.0.** The new Output Cache policy generation makes existing OC entries unreachable to upgraded instances. Expect cold OC reads during rollout. Data Cache keys change for contributions using [reserved materializer names](vary.md#reserved-vary-names). Drain old instances and purge affected Edge copies when tightening visibility. Previously delivered browser copies follow their original freshness policy.
 
-**ETag** defaults to `Auto`. A domain-only endpoint uses `Version` (generation). An endpoint with an entity kind uses `None`, including collections. Explicit `Version`, `Resource` (per URL or ID) and `None` override this selection. [Revision-bound methods](invalidation.md#isolating-concurrent-entity-reads), [content-hash bindings](cache-identity.md) and strict domains suppress generated ETags. See [domain-profiles.md](../guide/domain-profiles.md).
+**ETag** defaults to `Auto`. Each stored response gets its own weak ETag built from the domain `Version`, the storage time and a random part. ASP.NET Core answers a matching `If-None-Match` with 304 on an Output Cache hit. Invalidation, expiration or a new `Version` produces a new ETag. An ETag set by the endpoint is kept. Responses that bypass Output Cache get no generated ETag. Explicit `Version`, `Resource` (per URL or ID) and `None` override this selection. [Content-hash bindings](cache-identity.md) and strict domains suppress generated ETags. [Revision-bound methods](invalidation.md#isolating-concurrent-entity-reads) suppress only the generation-based `Version` and `Resource` values. See [domain-profiles.md](../guide/domain-profiles.md).
 
 **Request lifetime.** Route identity is available to entity helpers even when authentication or a request directive bypasses caching. An explicit Data Cache domain changes subsequent data operations. The endpoint keeps its original Output Cache status policy, response tags and client headers. Each HTTP data operation passes the snapshot used to build its key through to Core, including when configuration reloads during the request.
 

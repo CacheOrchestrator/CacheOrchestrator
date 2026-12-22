@@ -21,6 +21,13 @@ public sealed class EfCoreInvalidationOptions
     public EfCoreOnBulk OnBulk { get; set; } = EfCoreOnBulk.Kind;
 
     /// <summary>
+    /// When true, every committed change of a mapped entity also clears cached lists of its kind, because an insert,
+    /// a delete or a changed sort or filter value can alter lists that do not contain the row. Entries of other
+    /// single entities stay cached. Default true.
+    /// </summary>
+    public bool InvalidateEntitySets { get; set; } = true;
+
+    /// <summary>
     /// Maps <typeparamref name="TEntity"/> to a cache domain and entity kind (composition-root catalog).
     /// Fluent model annotations and <see cref="CacheEntityAttribute"/> take precedence.
     /// </summary>

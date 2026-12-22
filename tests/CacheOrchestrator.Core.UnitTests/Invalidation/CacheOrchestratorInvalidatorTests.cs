@@ -48,6 +48,37 @@ public class CacheOrchestratorInvalidatorTests
             NullLogger<CacheOrchestratorInvalidator>.Instance);
     }
 
+    [Fact]
+    public async Task Observer_warnings_reach_the_result_without_becoming_errors()
+    {
+        ICacheInvalidationObserver observer = Substitute.For<ICacheInvalidationObserver>();
+        observer.OnAfterInvalidateAsync(default!, default!, Arg.Any<CancellationToken>()).ReturnsForAnyArgs(call =>
+        {
+            call.Arg<CacheInvalidationContext>().Warnings.Add("not matched");
+            return ValueTask.CompletedTask;
+        });
+        _observers.Add(observer);
+
+        CacheInvalidationResult result = await _sut.InvalidateTagsAsync(["custom:1"], TestContext.Current.CancellationToken);
+
+        result.Warnings.Should().Equal("not matched");
+        result.Errors.Should().BeEmpty();
+        result.Succeeded.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(CacheInvalidationReach.Distributed, CacheInvalidationReach.Distributed, CacheInvalidationReach.Distributed)]
+    [InlineData(CacheInvalidationReach.LocalOnly, CacheInvalidationReach.LocalOnly, CacheInvalidationReach.LocalOnly)]
+    [InlineData(CacheInvalidationReach.LocalOnly, CacheInvalidationReach.Distributed, CacheInvalidationReach.Degraded)]
+    public void Aggregate_combines_reach_and_ignores_skipped_parts(
+        CacheInvalidationReach first, CacheInvalidationReach second, CacheInvalidationReach expected) =>
+        CacheInvalidationResult.Aggregate(
+        [
+            new CacheInvalidationResult("a", ["domain:a"], true, true) { Reach = first },
+            CacheInvalidationResult.Skipped("empty"),
+            new CacheInvalidationResult("b", ["domain:b"], true, true) { Reach = second }
+        ]).Reach.Should().Be(expected);
+
     // =========================
     // Input validation / skip
     // =========================
@@ -523,6 +554,28 @@ public class CacheOrchestratorInvalidatorTests
     }
 
     [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task Slow_data_cache_does_not_prevent_eviction_of_the_in_memory_output_cache(bool shared, bool expected)
+    {
+        var output = new ReachSink(shared);
+        using var source = CancellationTokenSource.CreateLinkedTokenSource(TestContext.Current.CancellationToken);
+        _dataCache.InvalidateAsync(Arg.Any<DataCacheInvalidationRequest>(), Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            source.Cancel();
+            return ValueTask.FromCanceled(source.Token);
+        });
+        var sut = new CacheOrchestratorInvalidator(_dataCache, _domainOptionsProvider, output, _options,
+            _observers, NullLogger<CacheOrchestratorInvalidator>.Instance);
+
+        CacheInvalidationResult result = await sut.InvalidateEntityAsync("store", "products", "42", source.Token);
+
+        result.DataCacheSucceeded.Should().BeFalse();
+        result.OutputSucceeded.Should().Be(expected);
+        output.Evicted.Should().Equal(expected ? ["entity:store:products:42"] : Array.Empty<string>());
+    }
+
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public async Task Bulk_output_cancellation_stops_new_work_and_summarizes_outstanding_tags(bool before)
@@ -563,6 +616,20 @@ public class CacheOrchestratorInvalidatorTests
         result.OutputSucceeded.Should().BeFalse();
         result.Errors.Should().Equal("OutputCache tag 'one': failed", "OutputCache eviction canceled: 0 interrupted, 1 not started.");
         await _httpCache.DidNotReceive().EvictByTagAsync("three", Arg.Any<CancellationToken>());
+    }
+
+    private sealed class ReachSink(bool shared) : IHttpCacheReach
+    {
+        public List<string> Evicted { get; } = [];
+
+        public bool? IsShared(string? domain) => shared;
+
+        public ValueTask EvictByTagAsync(string tag, CancellationToken cancellationToken = default)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            Evicted.Add(tag);
+            return ValueTask.CompletedTask;
+        }
     }
 
     private sealed class ConcurrentSink : IConcurrentHttpCacheInvalidationSink

@@ -21,11 +21,13 @@ Start with the [root README](../README.md) for the product overview and quick st
 ### Learn by running
 
 - [Minimal sample](../samples/CacheOrchestrator.Minimal) — a miss, then a hit
+- [EF Core sample](../samples/CacheOrchestrator.EfCore) — PostgreSQL list and detail that stay current without invalidation code
 - [Playground sample](../samples/CacheOrchestrator.Sample) — TTLs, schedule, Redis, CRUD
 - [Topology labs](../samples/CacheOrchestrator.Sample/labs/README.md) — Docker Compose stages (not part of NuGet)
 
 ## How-to
 
+- [Upgrade from 3.1 to 3.2](guide/upgrading-to-3.md#moving-from-31-to-32) — host in the Data Cache key, changed defaults and Admin Console in a container
 - [Upgrade from 3.0 to 3.1](guide/upgrading-to-3.md#moving-from-30-to-31) — cold reads, rollout precautions and opt-in features
 - [Upgrade to 3.x](guide/upgrading-to-3.md) — application and implementer changes, cache isolation, rollout and rollback
 

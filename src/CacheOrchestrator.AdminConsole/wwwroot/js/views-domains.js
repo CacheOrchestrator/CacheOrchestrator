@@ -247,6 +247,7 @@ export function domainDetailHeadHtml(name, domain, cfg) {
         <div class="kv">
           <span${tipAttr("version")}>Version</span>${currentValueHtml(esc(ver))}${verRt ? " *" : ""}
           ${cfg ? `
+          <span${tipAttr("lastInvalidation")}>Last invalidation</span>${currentValueHtml(esc(cfg.lastInvalidationUtc ? new Date(cfg.lastInvalidationUtc).toLocaleString() : "—"))}
           <span${tipAttr("outputTtl")}>Output TTL</span>${currentValueHtml(fmtUnit(cfg.outputCacheTtlSeconds, "s"))}
           <span${tipAttr("softTtl")}>Data soft TTL</span>${currentValueHtml(fmtUnit(cfg.dataCacheTtlSeconds, "s"))}
           <span${tipAttr("hardTtl")}>Data hard TTL</span>${currentValueHtml(fmtUnit(cfg.hardTtlSeconds, "s"))}

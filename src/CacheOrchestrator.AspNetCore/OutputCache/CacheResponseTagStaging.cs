@@ -47,7 +47,11 @@ internal static class CacheResponseTagStaging
         if (http.Response.Headers.TryGetValue(HeaderName, out StringValues values))
         {
             http.Response.Headers.Remove(HeaderName);
-            return values.Where(static tag => !string.IsNullOrEmpty(tag)).Select(static tag => tag!).ToArray();
+            // The header is gone, so the array is not shared. An endpoint can still have put blanks into it.
+            string[] stored = values.ToArray()!;
+            return Array.TrueForAll(stored, static tag => !string.IsNullOrEmpty(tag))
+                ? stored
+                : [.. stored.Where(static tag => !string.IsNullOrEmpty(tag))];
         }
 
         if (value is not Origin origin)
@@ -65,11 +69,14 @@ internal static class CacheResponseTagStaging
         string? routeKind = null, string? routeId = null)
     {
         List<string> tags = [CacheTags.Domain(domain)];
-        HashSet<string> seen = new(tags, StringComparer.Ordinal);
+        // Most responses have a few tags. A set pays off only for long footprints.
+        HashSet<string>? seen = null;
 
         void Add(string tag)
         {
-            if (seen.Add(tag))
+            if (seen is null && tags.Count == 16)
+                seen = new(tags, StringComparer.Ordinal);
+            if (seen?.Add(tag) ?? !tags.Contains(tag))
                 tags.Add(tag);
         }
 
@@ -78,8 +85,9 @@ internal static class CacheResponseTagStaging
             if (string.IsNullOrEmpty(kind))
                 return;
             Add(CacheTags.EntityKind(domain, kind));
-            if (!string.IsNullOrEmpty(id))
-                Add(CacheTags.Entity(domain, kind, id));
+            Add(string.IsNullOrEmpty(id)
+                ? CacheTags.EntitySet(domain, kind)
+                : CacheTags.Entity(domain, kind, id));
         }
 
         // The data helper may already point at a related entity on its first call.

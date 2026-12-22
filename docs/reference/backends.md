@@ -119,6 +119,13 @@ Use `context.BackendSection` on the registration context. The Fusion path always
 | Setting | Config | Applied when |
 |---------|--------|----------------|
 | Soft / hard timeout, circuit breaker | `Cache:Distributed:*` (core) | Data Cache provider ≠ `InMemory` |
+| Circuit breaker duration | `Cache:Distributed:CircuitBreakerSeconds` | Also Redis Output Cache |
+
+### When Redis is unavailable
+
+- **Reads.** Requests are answered from the remaining layers or the source. While the connection is down, Output Cache in Redis is skipped at once. If Redis accepts connections but does not answer, a request waits up to `SyncTimeout`. The others then skip Redis for `CircuitBreakerSeconds`, after which one request tests it again.
+- **Invalidation.** An in-memory Output Cache is always cleared, even if Redis has used all the time of the call. Clearing Output Cache in Redis is always attempted, so it can wait for `SyncTimeout`. When it fails, the [result](invalidation.md) is not successful. Pass a cancellation token with a time limit to bound the wait.
+- **Log.** One warning is written when Redis Output Cache becomes unavailable and one message when it returns.
 
 ---
 

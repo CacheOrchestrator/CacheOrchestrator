@@ -390,6 +390,7 @@ public class CacheVaryMaterializerTests
             VaryOutputCacheByUser = varyByUser,
             DataCacheVaryOnEncoding = varyEncoding,
             VaryByAccept = varyByAccept,
+            DataCacheVaryByAccept = varyByAccept,
             VaryByAcceptLanguage = varyByAcceptLanguage,
             VaryByQueryKeys = varyByQueryKeys,
             IgnoreQueryKeys = ignoreQueryKeys,

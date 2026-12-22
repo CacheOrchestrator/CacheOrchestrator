@@ -66,7 +66,11 @@ await app.Services.GetRequiredService<PlaygroundProductStore>()
     .ConfigureAwait(false);
 
 app.UseDefaultFiles();
-app.UseStaticFiles();
+app.UseStaticFiles(new StaticFileOptions
+{
+    // Browsers check for a new version of the UI, so a rebuilt sample never shows an old page.
+    OnPrepareResponse = context => context.Context.Response.Headers.CacheControl = "no-cache",
+});
 
 // The UI uses this echo to distinguish a real server request from a response
 // replayed by the browser HTTP cache. Register outside Output Cache so every
@@ -97,6 +101,7 @@ app.MapCacheOrchestratorHttpBus(); // no-op when Cache:Cluster:Bus:Enabled is fa
 app.MapPrometheusScrapingEndpoint() // GET /metrics
     .WithMetadata(new Microsoft.AspNetCore.OutputCaching.OutputCacheAttribute { NoStore = true });
 
+app.MapControllers();
 app.MapGettingStartedEndpoints();
 app.MapGet("/api/revisioned-products/{id:int}", async (
     int id, HttpContext http, IDomainDataCache cache, PlaygroundProductStore store, CancellationToken cancellationToken) =>

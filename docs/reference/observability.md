@@ -57,12 +57,13 @@ X-CacheOrchestrator: domain=products; version=v1; client=public; phase=approachi
 | `phase` | `calm` / `approaching` / `hold` / `n/a` | Always present. Same wire values as metrics `phase` tags. |
 | `oc` | `hit` / `miss` / `bypass` / `off` | Always present. Output Cache outcome. |
 | `dc` | `hit` / `miss` / `stale` / `bypass` / `off` / `unresolved` / `n/a` | Present unless `oc=hit`. `n/a` when no Data Cache operation ran. |
+| `filled` | UTC time, for example `2026-05-01T10:30:05Z` | Present on a client-cacheable `oc=hit` that returns a body. When Output Cache stored the response. Compare it with the last invalidation in Admin Console. |
 | `fa` | `run` | Present when application/origin work produced the result: direct generation (`dc=n/a`) and every non-hit Data Cache disposition (`miss` / `stale` / `bypass` / `off` / `unresolved`). Omitted on `oc=hit` and on `dc=hit`. Matches Admin FA run. |
 | `ms` | integer milliseconds | Wall-clock of the timed server path when measured: Data Cache get-or-set (including L1/L2 `dc=hit`), or direct origin when `dc=n/a`. Omitted on Output Cache `oc=hit`. Use metric `cache_orchestrator.factory.duration` for factory/origin cost. |
 
 A hard factory throw is recorded by factory failure telemetry (`result=fail` on metrics) and the exception propagates;
 
-`dc=stale` has a deliberately narrow meaning: CacheOrchestrator observed a factory failure in this request and the provider returned its fail-safe value. `dc=hit` does not promise that provider-specific eager-refresh or timeout metadata says the value is fresh; the current provider contract does not expose a reliable stale signal for every background-refresh path.
+`dc=stale` has a deliberately narrow meaning: the factory of this request failed or exceeded the soft timeout, and the provider returned its fail-safe value. `dc=hit` does not promise a fresh value. FusionCache returns the same fail-safe value to other requests as an ordinary hit until its throttle period ends. Output Cache and Edge store neither of them.
 
 An empty or unconfigured **domain name template** / resolver result fails closed with `Cache-Control: no-store`. When diagnostics are enabled, `X-CacheOrchestrator` uses `domain=_; version=-; client=no-store; phase=n/a; oc=bypass; dc=n/a; fa=run` and never echoes the unresolved value.
 

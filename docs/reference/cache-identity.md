@@ -54,7 +54,7 @@ Contract   → reusable named extractor (DI); instance stored on endpoint metada
 2. At most **one** binding per HTTP method (case-insensitive) per endpoint.
 3. Content-hash is a dedicated API — not `.WithCacheIdentity("ContentHash")`.
 4. Oversized body under content-hash → **do not cache** (no silent truncation); logged at **Warning**. Default limit: **65_536** bytes. Named-contract `null` material stays **Debug**.
-5. Named contracts are resolved onto endpoint metadata at host start (and lazily if needed) — **not** looked up by name on each request. Unknown contract names fail at resolve time.
+5. Named contracts are resolved onto endpoint metadata at host start (and lazily if needed) — **not** looked up by name on each request. An unknown contract name stops host startup.
 6. **Duplicates** fail early: Roslyn analyzer **COIDENTITY001** on attributes; `InvalidOperationException` on fluent registration. Not first/last wins.
 7. Create / webhook / mutating POSTs: keep the domain if you need Data Cache or Client Cache headers, but **omit** identity helpers so those methods stay uncached for Output Cache.
 
@@ -71,7 +71,7 @@ Identity bindings apply to **both** layers when each layer is in use:
 
 Identity does **not** call the Data Cache by itself. Without `GetOrSet*`, only Output Cache (if enabled) stores the HTTP response.
 
-The Data Cache provider-key shape is `co3.1:{escapedDomain}:{versionHex}:u:{hash}` (URL) or `…:e:{hash}` (entity); identity adds sorted `co-id:{name}` segments into the hash (named contract / content-hash). `CacheIdentities.Url` adds no extra segments. `null` material / content-hash oversize → Data Cache bypass for that request. Details: [cache-keys.md](cache-keys.md). Example wiring: [With Data Cache (GetOrSet)](#with-data-cache-getorset).
+The Data Cache provider-key shape is `co3.2:{escapedDomain}:{versionHex}:u:{hash}` (URL) or `…:e:{hash}` (entity); identity adds sorted `co-id:{name}` segments into the hash (named contract / content-hash). `CacheIdentities.Url` adds no extra segments. `null` material / content-hash oversize → Data Cache bypass for that request. Details: [cache-keys.md](cache-keys.md). Example wiring: [With Data Cache (GetOrSet)](#with-data-cache-getorset).
 
 ---
 

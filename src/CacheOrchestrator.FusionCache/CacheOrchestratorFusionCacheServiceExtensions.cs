@@ -3,6 +3,7 @@ using CacheOrchestrator.Configuration;
 using CacheOrchestrator.FusionCache;
 using CacheOrchestrator.FusionCache.Backends;
 using CacheOrchestrator.Orchestration;
+using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -107,6 +108,7 @@ public static class CacheOrchestratorFusionCacheServiceExtensions
         // a second Bind would append Cluster:Bus:Static:Instances.
         CacheOrchestratorOptionsBinding.EnsureBound(services, configuration, configSection);
 
+        // Not used by FusionCache. Applications may already resolve IMemoryCache without registering it themselves.
         services.AddMemoryCache();
 
         foreach ((string? instanceName, CacheOrchestratorOptions.DataCacheInstanceOptions? instanceOptions) in rootOpts.DataCacheInstances)
@@ -151,15 +153,34 @@ public static class CacheOrchestratorFusionCacheServiceExtensions
                 {
                     o.DistributedCacheCircuitBreakerDuration =
                         TimeSpan.FromSeconds(Math.Max(0, resilience.CircuitBreakerSeconds));
-                    o.DefaultEntryOptions.DistributedCacheSoftTimeout =
-                        TimeSpan.FromSeconds(Math.Max(0, resilience.SoftTimeoutSeconds));
-                    o.DefaultEntryOptions.DistributedCacheHardTimeout =
-                        TimeSpan.FromSeconds(Math.Max(0, resilience.HardTimeoutSeconds));
+                    // FusionCache keeps separate options for invalidation markers. Without the same limits,
+                    // reads and invalidations wait for the Redis client timeout while Redis is down.
+                    foreach (FusionCacheEntryOptions entry in new[] { o.DefaultEntryOptions, o.TagsDefaultEntryOptions })
+                    {
+                        entry.DistributedCacheSoftTimeout =
+                            TimeSpan.FromSeconds(Math.Max(0, resilience.SoftTimeoutSeconds));
+                        entry.DistributedCacheHardTimeout =
+                            TimeSpan.FromSeconds(Math.Max(0, resilience.HardTimeoutSeconds));
+                    }
                     o.DefaultEntryOptions.AllowBackgroundDistributedCacheOperations = true;
                 }
             })
-            .WithSystemTextJsonSerializer()
-            .TryWithRegisteredMemoryCache();
+            .WithSystemTextJsonSerializer();
+
+        // Without a limit FusionCache creates its own unbounded memory cache. The application's IMemoryCache is
+        // never used: its SizeLimit would make every write fail and its Clear or Compact would drop entries here.
+        if (instanceOpts.MaxMemoryEntries is int maxEntries)
+        {
+            fusionBuilder
+                .WithMemoryCache(_ => new MemoryCache(new MemoryCacheOptions { SizeLimit = maxEntries }))
+                .WithOptions(static o =>
+                {
+                    o.DefaultEntryOptions.Size = 1;
+                    // Invalidation markers must never be rejected or evicted because the cache is full.
+                    o.TagsDefaultEntryOptions.Size = 0;
+                    o.TagsDefaultEntryOptions.Priority = CacheItemPriority.NeverRemove;
+                });
+        }
 
         FusionCacheRegistrationContext context = new(
             services,

@@ -4,7 +4,7 @@ The Admin Console App gives operators one place to inspect multiple CacheOrchest
 
 > [!IMPORTANT]
 > The console has no built-in user login. Anyone who can reach it directly can use its configured credentials to change cache state across application instances.
-> Keep local runs on loopback. In shared environments, expose only an HTTPS gateway that authenticates users and requires membership in the operator group. Keep the console and the instance Admin APIs on private networks. [Production deployment with OIDC](../../deploy/admin/README.md#production-with-oidc)
+> By default it therefore starts only on localhost. Listening elsewhere requires `AdminConsole:AllowUnauthenticated: true` and, for other host names, `AllowedHosts`. In shared environments, expose only an HTTPS gateway that authenticates users and requires membership in the operator group. Keep the console and the instance Admin APIs on private networks. [Production deployment with OIDC](../../deploy/admin/README.md#production-with-oidc)
 
 <img src="../../docs/assets/admin-overview.png" alt="CacheOrchestrator Admin Console overview with instance health and cache statistics" width="800" />
 
@@ -107,6 +107,7 @@ app.MapCacheOrchestratorAdmin();
 
 - **ApiKey** is sent as `X-CacheOrchestrator-Admin-Key` (must match each instance).
 - **Instances[].url** is the application base URL only.  
+- **AllowUnauthenticated** permits listening on addresses other than localhost. A container needs it because it listens on all its interfaces.
 - **AdminApiPathPrefix** must match `Cache:Admin:RoutePrefix`.  
 - **Restart required** after changing `Instances`, `ApiKey`, timeouts, or `Metrics` (bound via `IOptions` snapshot). Hint packs (`Hints`) reload without restart.  
 - Production keys belong in a secret store; restrict access through the [OIDC gateway](../../deploy/admin/README.md#production-with-oidc).
@@ -169,6 +170,7 @@ docker build -f src/CacheOrchestrator.AdminConsole/Dockerfile -t cacheorchestrat
 
 docker run --rm -p 127.0.0.1:5188:8080 \
   -e AdminConsole__ApiKey=dev-admin-key \
+  -e AdminConsole__AllowUnauthenticated=true \
   -v "$PWD/deploy/admin/appsettings.example.json:/app/appsettings.Production.json:ro" \
   -v "$PWD/deploy/admin/data:/app/data" \
   cacheorchestrator-admin-console:local

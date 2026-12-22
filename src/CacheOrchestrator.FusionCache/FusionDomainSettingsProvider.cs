@@ -1,7 +1,6 @@
 using CacheOrchestrator.Configuration;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Options;
-using Microsoft.Extensions.Primitives;
 using System.Collections.Concurrent;
 
 namespace CacheOrchestrator.FusionCache;
@@ -9,14 +8,15 @@ namespace CacheOrchestrator.FusionCache;
 /// <summary>
 /// Reads <c>Cache:DomainDefaults:FusionCache</c> and <c>Cache:Domains:{name}:FusionCache</c>,
 /// then merges Admin runtime overlays from <see cref="IFusionDomainRuntimeOverrideStore"/>.
+/// The values are copied when the validated root options change, so a rejected reload does not reach them.
 /// </summary>
-internal sealed class FusionDomainSettingsProvider : IFusionDomainSettingsProvider, IDisposable
+internal sealed class FusionDomainSettingsProvider : IFusionDomainSettingsProvider
 {
     private readonly IConfiguration _configuration;
     private readonly IFusionDomainRuntimeOverrideStore _runtimeOverrides;
     private readonly string _configSection;
-    private ConcurrentDictionary<string, CachedSettings> _cache = new(StringComparer.Ordinal);
-    private readonly IDisposable _reloadRegistration;
+    private readonly IOptionsMonitor<CacheOrchestratorOptions> _options;
+    private Generation _generation;
 
     public FusionDomainSettingsProvider(
         IConfiguration configuration,
@@ -30,10 +30,33 @@ internal sealed class FusionDomainSettingsProvider : IFusionDomainSettingsProvid
         _configuration = configuration;
         _runtimeOverrides = runtimeOverrides ?? NullFusionDomainRuntimeOverrideStore.Instance;
         _configSection = string.IsNullOrWhiteSpace(configSection) ? "Cache" : configSection;
-        _reloadRegistration = ChangeToken.OnChange(
-            _configuration.GetReloadToken,
-            () => Interlocked.Exchange(ref _cache, new(StringComparer.Ordinal)));
+        _options = options;
+        _generation = Capture(options.CurrentValue);
     }
+
+    /// <summary>FusionCache settings that belong to one accepted root configuration.</summary>
+    private sealed record Generation(CacheOrchestratorOptions Accepted, IConfiguration Settings)
+    {
+        public ConcurrentDictionary<string, CachedSettings> Cache { get; } = new(StringComparer.Ordinal);
+    }
+
+    private Generation Current()
+    {
+        CacheOrchestratorOptions accepted = _options.CurrentValue;
+        Generation generation = Volatile.Read(ref _generation);
+        if (ReferenceEquals(generation.Accepted, accepted))
+            return generation;
+        generation = Capture(accepted);
+        Volatile.Write(ref _generation, generation);
+        return generation;
+    }
+
+    private Generation Capture(CacheOrchestratorOptions accepted) =>
+        new(accepted, new ConfigurationBuilder()
+            .AddInMemoryCollection(_configuration.GetSection(_configSection).AsEnumerable()
+                .Where(static pair => pair.Value is not null
+                    && pair.Key.Contains(":FusionCache:", StringComparison.OrdinalIgnoreCase)))
+            .Build());
 
     private sealed class CachedSettings
     {
@@ -41,22 +64,20 @@ internal sealed class FusionDomainSettingsProvider : IFusionDomainSettingsProvid
         public required int OverrideStamp { get; init; }
     }
 
-    public void Dispose() => _reloadRegistration.Dispose();
-
     /// <inheritdoc />
     public DomainFusionCacheSettings Get(string domain)
     {
         domain = DomainName.Normalize(domain);
         int overrideStamp = _runtimeOverrides.GetStamp(domain);
-        ConcurrentDictionary<string, CachedSettings> generation = Volatile.Read(ref _cache);
-        if (generation.TryGetValue(domain, out CachedSettings? cached)
+        Generation generation = Current();
+        if (generation.Cache.TryGetValue(domain, out CachedSettings? cached)
             && cached.OverrideStamp == overrideStamp)
         {
             return cached.Settings;
         }
 
-        DomainFusionCacheSettings settings = CreateSettings(domain);
-        generation[domain] = new CachedSettings
+        DomainFusionCacheSettings settings = CreateSettings(domain, generation.Settings);
+        generation.Cache[domain] = new CachedSettings
         {
             Settings = settings,
             OverrideStamp = overrideStamp
@@ -64,11 +85,10 @@ internal sealed class FusionDomainSettingsProvider : IFusionDomainSettingsProvid
         return settings;
     }
 
-    private DomainFusionCacheSettings CreateSettings(string domain)
+    private DomainFusionCacheSettings CreateSettings(string domain, IConfiguration configuration)
     {
-
-        DomainFusionCacheSettings defaults = BindSection($"{_configSection}:DomainDefaults:FusionCache");
-        DomainFusionCacheSettings specific = BindSection($"{_configSection}:Domains:{domain}:FusionCache");
+        DomainFusionCacheSettings defaults = BindSection(configuration, $"{_configSection}:DomainDefaults:FusionCache");
+        DomainFusionCacheSettings specific = BindSection(configuration, $"{_configSection}:Domains:{domain}:FusionCache");
         FusionDomainRuntimeOverride? overlay = _runtimeOverrides.Get(domain);
 
         static T Pick<T>(T? specific, T? global, T fallback) where T : struct =>
@@ -86,7 +106,10 @@ internal sealed class FusionDomainSettingsProvider : IFusionDomainSettingsProvid
 
         TimeSpan hardTtl = FromSecondsOrOverlay(overlay?.HardTtl, specific.HardTtlSeconds, defaults.HardTtlSeconds, 43200);
         TimeSpan failSafe = FromSecondsOrOverlay(overlay?.FailSafe, specific.FailSafeSeconds, defaults.FailSafeSeconds, 86400);
-        TimeSpan jitter = FromSecondsOrOverlay(overlay?.Jitter, specific.JitterSeconds, defaults.JitterSeconds, 60);
+        // Without an explicit value the jitter follows each domain's effective TTL (FusionEntryOptionsFactory).
+        TimeSpan? jitter = overlay?.Jitter is null && (specific.JitterSeconds ?? defaults.JitterSeconds) is null
+            ? null
+            : FromSecondsOrOverlay(overlay?.Jitter, specific.JitterSeconds, defaults.JitterSeconds, 0);
         TimeSpan factorySoft = FromSecondsOrOverlay(
             overlay?.FactorySoftTimeout, specific.FactorySoftTimeoutSeconds, defaults.FactorySoftTimeoutSeconds, 1);
         TimeSpan factoryHard = FromSecondsOrOverlay(
@@ -98,7 +121,7 @@ internal sealed class FusionDomainSettingsProvider : IFusionDomainSettingsProvid
             FailSafeSeconds = ToNonNegSeconds(failSafe),
             EagerRefreshRatio = overlay?.EagerRefreshRatio
                 ?? Pick(specific.EagerRefreshRatio, defaults.EagerRefreshRatio, 0d),
-            JitterSeconds = ToNonNegSeconds(jitter),
+            JitterSeconds = jitter is { } j ? ToNonNegSeconds(j) : null,
             FactorySoftTimeoutSeconds = ToNonNegSeconds(factorySoft),
             FactoryHardTimeoutSeconds = ToNonNegSeconds(factoryHard),
             AllowBackgroundDistributed = overlay?.AllowBackgroundDistributed
@@ -108,10 +131,10 @@ internal sealed class FusionDomainSettingsProvider : IFusionDomainSettingsProvid
         };
     }
 
-    private DomainFusionCacheSettings BindSection(string path)
+    private static DomainFusionCacheSettings BindSection(IConfiguration configuration, string path)
     {
         DomainFusionCacheSettings settings = new();
-        _configuration.GetSection(path).Bind(settings);
+        configuration.GetSection(path).Bind(settings);
         return settings;
     }
 

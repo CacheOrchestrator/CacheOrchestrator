@@ -293,17 +293,26 @@ internal sealed class CacheOrchestratorManagement : ICacheOrchestratorManagement
                 names.Add(ep.ConfiguredDomain);
         }
 
-        foreach (AdminDomainCountersDto d in _stats.GetRawSnapshot().Domains)
+        IReadOnlyList<AdminDomainCountersDto> counters = _stats.GetRawSnapshot().Domains;
+        foreach (AdminDomainCountersDto d in counters)
             names.Add(d.Name);
 
-        return [.. names.OrderBy(n => n, StringComparer.Ordinal).Select(_domainConfig.GetDomainConfig)];
+        return [.. names.OrderBy(n => n, StringComparer.Ordinal).Select(n => DescribeDomain(n, counters))];
+    }
+
+    private AdminDomainConfigDto DescribeDomain(string name, IReadOnlyList<AdminDomainCountersDto> counters)
+    {
+        AdminDomainConfigDto config = _domainConfig.GetDomainConfig(name);
+        config.LastInvalidationUtc = counters
+            .FirstOrDefault(c => string.Equals(c.Name, name, StringComparison.Ordinal))?.LastInvalidationUtc;
+        return config;
     }
 
     public AdminDomainConfigDto? GetDomain(string domain)
     {
         if (string.IsNullOrWhiteSpace(domain))
             return null;
-        return _domainConfig.GetDomainConfig(DomainName.Normalize(domain));
+        return DescribeDomain(DomainName.Normalize(domain), _stats.GetRawSnapshot().Domains);
     }
 
     public AdminDomainSettingsCatalogDto GetDomainSettingsCatalog() =>
@@ -370,15 +379,24 @@ internal sealed class CacheOrchestratorManagement : ICacheOrchestratorManagement
         string? requested = request?.Version;
         string version;
         AdminDomainConfigDto effective;
+        DomainSettingsInvalidationPlan? previousGeneration = null;
         // Capture the result of this operation before another writer can replace its stamp.
         lock (_versionGate)
         {
             version = string.IsNullOrWhiteSpace(requested) ? $"rt-{Guid.NewGuid():N}" : requested.Trim();
-            _overrides.SetVersion(normalizedDomain, version);
+            if (_settingsInvalidation is null)
+                _overrides.SetVersion(normalizedDomain, version);
+            else
+                previousGeneration = _settingsInvalidation.ApplyVersion(normalizedDomain, version, _overrides);
             effective = _domainConfig.GetDomainConfig(normalizedDomain);
         }
 
         List<string> localErrors = [];
+        if (previousGeneration is not null)
+        {
+            localErrors.AddRange(await _settingsInvalidation!.ApplyAsync(previousGeneration, cancellationToken)
+                .ConfigureAwait(false));
+        }
         for (int i = 0; i < _versionChangeObservers.Length; i++)
         {
             IDomainVersionChangeObserver observer = _versionChangeObservers[i];

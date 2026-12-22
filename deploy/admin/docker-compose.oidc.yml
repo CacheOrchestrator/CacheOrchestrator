@@ -12,6 +12,11 @@ services:
     networks: [gateway, console]
   admin:
     image: ${ADMIN_IMAGE:?set the versioned Admin Console image}
+    environment:
+      # The gateway signs users in. No other service may join the console network.
+      AdminConsole__AllowUnauthenticated: "true"
+      # Host name that the gateway uses for this service.
+      AllowedHosts: admin
     volumes:
       - ./admin-appsettings.json:/app/appsettings.Production.json:ro
       - admin-data:/app/data

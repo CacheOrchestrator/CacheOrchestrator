@@ -2,7 +2,9 @@ using CacheOrchestrator.Admin;
 using CacheOrchestrator.Edge.DependencyInjection;
 using CacheOrchestrator.Edge.Providers;
 using CacheOrchestrator.Edge.Varnish;
+using CacheOrchestrator.DataCache;
 using CacheOrchestrator.DependencyInjection;
+using CacheOrchestrator.Invalidation;
 using CacheOrchestrator.IntegrationTests.Infrastructure;
 using CacheOrchestrator.OutputCache;
 using Microsoft.Extensions.Configuration;
@@ -125,6 +127,70 @@ public sealed class VarnishEdgeDockerTests(VarnishFixture varnish)
         GetOriginEdgeTtl(rescheduled).Should().Be(4);
         rescheduled.Headers.GetValues("X-CacheOrchestrator").Single().Should().Contain("phase=calm");
         (await rescheduled.Content.ReadAsStringAsync(TestContext.Current.CancellationToken)).Should().Be("5");
+    }
+
+    [Fact]
+    public async Task FailSafeValueAfterAPurge_IsNotStoredByVarnish()
+    {
+        CancellationToken token = TestContext.Current.CancellationToken;
+        int originPort = GetFreePort();
+        await using KestrelVarnishProxy proxy = await KestrelVarnishProxy.StartAsync(originPort, token);
+        WebApplicationBuilder builder = WebApplication.CreateBuilder();
+        builder.Logging.ClearProviders();
+        builder.WebHost.UseUrls($"http://0.0.0.0:{originPort}");
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Cache:EdgeQueue:FlushIntervalSeconds"] = "0",
+            ["Cache:EdgeInstances:edge:Provider"] = "Varnish",
+            ["Cache:EdgeInstances:edge:Varnish:PurgeUrl"] =
+                new Uri(proxy.Address, "/cache-orchestrator/purge").AbsoluteUri,
+            ["Cache:EdgeInstances:edge:Varnish:ApiKey"] = "integration-secret",
+            ["Cache:Domains:catalog:Version"] = "1",
+            ["Cache:Domains:catalog:DataCache:TtlSeconds"] = "300",
+            ["Cache:Domains:catalog:Edge:Enabled"] = "true",
+            ["Cache:Domains:catalog:Edge:Instance"] = "edge",
+            ["Cache:Domains:catalog:Edge:TtlSeconds"] = "300"
+        });
+        builder.Services.AddCacheOrchestrator(builder.Configuration);
+        builder.Services.AddCacheOrchestratorEdge(builder.Configuration, edge => edge.AddVarnish());
+        var purge = new TaskCompletionSource<HttpStatusCode>(TaskCreationOptions.RunContinuationsAsynchronously);
+        builder.Services.AddHttpClient("CacheOrchestrator.Edge.Varnish")
+            .AddHttpMessageHandler(() => new PurgeCompletionHandler(purge));
+
+        string? source = "1";
+        await using WebApplication app = builder.Build();
+        app.UseCacheOrchestrator();
+        app.MapGet("/item", (HttpContext http, IDomainDataCache cache) => cache.GetOrSetAsync(
+                http,
+                _ => Volatile.Read(ref source) is { } value
+                    ? Task.FromResult(value)
+                    : Task.FromException<string>(new InvalidOperationException("source down")),
+                http.RequestAborted))
+            .CacheOutputWithDomain("catalog");
+        await app.StartAsync(token);
+        using var client = new HttpClient { BaseAddress = proxy.Address };
+
+        (await ReadAsync()).Should().Be(("1", false));
+        (await ReadAsync()).Should().Be(("1", true));
+
+        Volatile.Write(ref source, null);
+        await app.Services.GetRequiredService<ICacheOrchestratorInvalidator>().InvalidateDomainAsync("catalog", token);
+        (await purge.Task.WaitAsync(TimeSpan.FromSeconds(10), token)).Should().Be(HttpStatusCode.OK);
+        (await ReadAsync()).Should().Be(("1", false));
+        (await ReadAsync()).Should().Be(("1", false), "Varnish must ask the origin again");
+
+        Volatile.Write(ref source, "2");
+        (await ReadAsync()).Should().Be(("2", false));
+        (await ReadAsync()).Should().Be(("2", true), "a fresh value is stored again");
+
+        async Task<(string Value, bool Hit)> ReadAsync()
+        {
+            using HttpResponseMessage response = await client.GetAsync("/item", token);
+            response.EnsureSuccessStatusCode();
+            return (
+                await response.Content.ReadAsStringAsync(token),
+                response.Headers.GetValues("Cache-Status").Single().Contains("hit", StringComparison.Ordinal));
+        }
     }
 
     [Fact]

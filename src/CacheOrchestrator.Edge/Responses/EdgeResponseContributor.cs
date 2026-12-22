@@ -86,15 +86,8 @@ internal sealed class EdgeResponseContributor : ICacheResponseContributor
         ResolvedEdgeInstance instance,
         out IReadOnlyList<string> projectedTags)
     {
-        string[] projected = new string[context.Tags.Count];
-        int bytes = 0;
-        for (int i = 0; i < context.Tags.Count; i++)
-        {
-            projected[i] = _projector.Project(instance.TagNamespace, context.Tags[i]);
-            bytes += projected[i].Length + (i == 0 ? 0 : 1);
-        }
-
-        if (bytes <= instance.ResponseProvider.Capabilities.MaxResponseTagBytes)
+        EdgeTagList projected = _projector.ProjectAll(instance.TagNamespace, context.Tags);
+        if (projected.HeaderBytes <= instance.ResponseProvider.Capabilities.MaxResponseTagBytes)
         {
             projectedTags = projected;
             return true;

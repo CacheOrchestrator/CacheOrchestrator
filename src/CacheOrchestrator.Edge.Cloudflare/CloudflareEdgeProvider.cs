@@ -1,4 +1,5 @@
 using CacheOrchestrator.Edge.Providers;
+using CacheOrchestrator.Edge.Tags;
 using Microsoft.Extensions.Configuration;
 using System.Net;
 using System.Net.Http.Headers;
@@ -54,7 +55,7 @@ internal sealed class CloudflareEdgeProvider : IEdgeResponseProvider, IEdgeInval
             directives.Add($"stale-if-error={ToSeconds(staleIfError)}");
 
         response.Headers[CacheControlHeader] = string.Join(", ", directives);
-        response.Headers[TagHeader] = string.Join(',', metadata.Tags);
+        response.Headers[TagHeader] = EdgeTagList.Join(metadata.Tags, ',');
     }
 
     public EdgeInvalidationTarget CaptureTarget(string instanceName, IConfigurationSection instanceConfiguration)

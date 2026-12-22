@@ -30,6 +30,7 @@ If you cannot pull the GHCR image, use a **local image name** instead (see [Loca
 - [Production with OIDC](#production-with-oidc)
 - [Environment variables](#environment-variables)
 - [Logs](#logs)
+- [Who can open the console](#who-can-open-the-console)
 - [Security](#security)
 - [Custom hint rules](#custom-hint-rules)
 - [Local image name](#local-image-name)
@@ -168,6 +169,7 @@ From the folder that contains `admin-appsettings.json` and `data/`:
 ```bash
 docker run --rm -p 127.0.0.1:5188:8080 \
   -e AdminConsole__ApiKey=dev-admin-key \
+  -e AdminConsole__AllowUnauthenticated=true \
   -v "$PWD/admin-appsettings.json:/app/appsettings.Production.json:ro" \
   -v "$PWD/data:/app/data" \
   --add-host=host.docker.internal:host-gateway \
@@ -175,6 +177,7 @@ docker run --rm -p 127.0.0.1:5188:8080 \
 ```
 
 - Playground: keep `dev-admin-key` and start the sample on port 5289. For your apps, change the env key to match their `Cache:Admin:ApiKey` (overrides the file if both are set).  
+- `AllowUnauthenticated` is required because the process inside a container listens on all its interfaces. The `127.0.0.1:` prefix of the published port keeps other computers out.
 - `$PWD` = current folder in the terminal (or use a full path to the files).  
 - `--add-host=host.docker.internal:host-gateway` helps Linux Docker resolve the host; Docker Desktop usually works without it.  
 - If you cannot pull from GHCR, replace the last line with `cacheorchestrator-admin-console:local` (see below).
@@ -199,6 +202,8 @@ services:
       ASPNETCORE_ENVIRONMENT: Production
       # Playground: dev-admin-key. Custom env: same as each app's Cache:Admin:ApiKey.
       AdminConsole__ApiKey: ${ADMIN_API_KEY:-dev-admin-key}
+      # The console has no login. The port above is published only on this computer.
+      AdminConsole__AllowUnauthenticated: "true"
     volumes:
       - ./admin-appsettings.json:/app/appsettings.Production.json:ro
       - ./data:/app/data
@@ -222,6 +227,8 @@ ASP.NET Core `__` nesting works for scalars and secrets:
 
 ```text
 AdminConsole__ApiKey=...          # same as Cache:Admin:ApiKey on app instances
+AdminConsole__AllowUnauthenticated=true  # required in a container
+AllowedHosts=console.internal     # host names besides localhost, separated by semicolons
 AdminConsole__Metrics__Enabled=true
 AdminConsole__Metrics__BaseUrl=http://prometheus:9090
 AdminConsole__Metrics__BearerToken=...
@@ -248,6 +255,19 @@ Logging__Console__FormatterName=json
 ```
 
 Attach Loki, Fluent Bit, Datadog, etc. at the host/cluster level (Docker logging driver or sidecar), not inside this image.
+
+---
+
+## Who can open the console
+
+The console has no login, so two settings limit who can use it:
+
+| Setting | Default | Change it when |
+|---------|---------|----------------|
+| `AdminConsole:AllowUnauthenticated` | `false`. The console stops at startup if it listens on anything other than localhost. | The console runs in a container or behind a gateway. Publish the port only on `127.0.0.1`, or let only an authenticating gateway reach it. |
+| `AllowedHosts` | `localhost;127.0.0.1;[::1]`. Requests with another host name receive HTTP 400. | A proxy passes a different host name to the console. List that name. |
+
+The host name check also stops a foreign web page from reaching a local console by pointing its own domain at `127.0.0.1`.
 
 ---
 

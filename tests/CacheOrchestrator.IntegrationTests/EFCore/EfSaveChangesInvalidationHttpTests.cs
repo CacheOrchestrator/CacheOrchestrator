@@ -1,6 +1,7 @@
 using CacheOrchestrator.DataCache;
 using CacheOrchestrator.DependencyInjection;
 using CacheOrchestrator.EFCore;
+using CacheOrchestrator.Entity;
 using CacheOrchestrator.Invalidation;
 using CacheOrchestrator.OutputCache;
 using Microsoft.AspNetCore.Builder;
@@ -149,6 +150,76 @@ public class EfSaveChangesInvalidationHttpTests
             bodyAfter2.Should().Contain("Other");
             factories.Count.Should().Be(3);
         }
+    }
+
+    [Theory]
+    [InlineData("insert", true)]
+    [InlineData("sort", true)]
+    [InlineData("delete", true)]
+    [InlineData("insert", false)]
+    public async Task SaveChanges_RefreshesListsOfTheKind_AndKeepsOtherDetails(string change, bool clearLists)
+    {
+        string domain = "store-" + Guid.NewGuid().ToString("N")[..8];
+        Dictionary<string, string?> values = BaseConfig(domain);
+        values["Cache:EFCore:Invalidation:InvalidateEntitySets"] = clearLists.ToString();
+        IConfigurationRoot config = new ConfigurationBuilder().AddInMemoryCollection(values).Build();
+        string dbName = "ef-it-lists-" + Guid.NewGuid().ToString("N");
+        WebApplicationBuilder builder = CreateBuilder();
+        builder.Services.AddCacheOrchestratorAspNetCore(config);
+        builder.Services.AddCacheOrchestratorFusionCache(config);
+        builder.Services.AddCacheOrchestratorEfCoreInvalidation(config, o => o.Map<Product>(domain, "products"));
+        builder.Services.AddDbContext<CatalogDbContext>((sp, opt) =>
+        {
+            opt.UseInMemoryDatabase(dbName);
+            opt.AddCacheOrchestratorInvalidation(sp);
+        });
+
+        await using WebApplication app = builder.Build();
+        app.UseRouting();
+        app.UseCacheOrchestrator();
+        // The first page holds one row, so a row outside it can still change its content.
+        static IQueryable<string> FirstPage(CatalogDbContext db) =>
+            db.Products.AsNoTracking().OrderBy(p => p.Name).Take(1).Select(p => p.Name);
+        app.MapGet("/output", async (CatalogDbContext db) =>
+                string.Join(",", await FirstPage(db).ToListAsync()))
+            .CacheOutputWithDomain(domain, "products");
+        app.MapGet("/data", (HttpContext http, IDomainDataCache cache, CatalogDbContext db) =>
+                cache.GetOrSetAsync(http, async ct => string.Join(",", await FirstPage(db).ToListAsync(ct))))
+            .CacheOutputWithDomain(domain, "products");
+        app.MapGet("/set", async (HttpContext http, IDomainDataCache cache, CatalogDbContext db) =>
+                string.Join(",", await cache.GetOrSetEntitySetAsync(http, async ct =>
+                    EntitySet.Create(await FirstPage(db).ToListAsync(ct), name => name))))
+            .CacheOutputWithDomain(domain, "products");
+        app.MapGet("/detail/{id:int}", (int id) => "detail-" + id)
+            .CacheOutputWithDomain(domain, resourceRouteKey: "id", entityKind: "products");
+        app.MapGet("/brands", () => "brands").CacheOutputWithDomain(domain, "brands");
+
+        await SeedAsync(app);
+        await app.StartAsync(TestContext.Current.CancellationToken);
+        HttpClient client = app.GetTestClient();
+        string[] lists = ["/output", "/data", "/set"];
+        foreach (string path in lists)
+            (await GetAsync(client, path)).Body.Should().Be("Other");
+        await GetAsync(client, "/detail/77");
+        await GetAsync(client, "/brands");
+
+        await using (AsyncServiceScope scope = app.Services.CreateAsyncScope())
+        {
+            CatalogDbContext db = scope.ServiceProvider.GetRequiredService<CatalogDbContext>();
+            if (change == "insert")
+                db.Products.Add(new Product { Id = 50, Name = "Aardvark" });
+            else if (change == "sort")
+                (await db.Products.SingleAsync(p => p.Name == "Widget", TestContext.Current.CancellationToken)).Name = "Aardvark";
+            else
+                db.Products.Remove(await db.Products.SingleAsync(p => p.Name == "Other", TestContext.Current.CancellationToken));
+            await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+        }
+
+        string expected = !clearLists ? "Other" : change == "delete" ? "Widget" : "Aardvark";
+        foreach (string path in lists)
+            (await GetAsync(client, path)).Body.Should().Be(expected, path);
+        (await GetAsync(client, "/detail/77")).Item2.Should().Contain("oc=hit", "other details stay cached");
+        (await GetAsync(client, "/brands")).Item2.Should().Contain("oc=hit", "other kinds stay cached");
     }
 
     [Fact]

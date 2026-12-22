@@ -102,6 +102,7 @@ export const METRIC_TITLES = {
   inv: "Inv - Successful invalidations in the selected time range.",
   invShare: "Inv share - Invalidations relative to request volume in the selected time range.",
   version: "Version - Domain version stamp used in cache keys. Change it to cut over to new keys.",
+  lastInvalidation: "Last invalidation - Latest successful invalidation since the app processes started. Data can change without a new Version, so check both.",
   uptime: "Uptime - How long this app process has been running.",
   latency: "Latency - Round-trip time of the last health check to this instance.",
   status: "Status - Instance health: Healthy, Degraded, or Down.",

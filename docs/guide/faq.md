@@ -67,7 +67,7 @@ First identify the layer:
 - an Edge purge may still be queued, retrying, or failed, or the CDN may not have a configured CO Edge integration;
 - another application instance may have local Output Cache without HttpBus;
 - the invalidated entry may lack the expected entity footprint;
-- a conditional request may receive `304 Not Modified` from a generation-bound ETag;
+- a conditional request may receive `304 Not Modified` from a generated ETag;
 - the write may have invalidated before the database transaction committed, allowing old data to refill the cache.
 
 Reproduce with Client Cache disabled, inspect `X-CacheOrchestrator` if enabled, and verify the topology and invalidation result. See [Operations](operations.md#use-a-short-incident-checklist) and [Invalidation](../reference/invalidation.md).
@@ -120,7 +120,7 @@ Do not disable auth bypass merely to improve hit rate. Confirm the security boun
 
 ### JSON and XML share one URL. How do I keep them separate?
 
-Enable `VaryByAccept: true`, optionally with `AcceptNormalizationList`. Output Cache and Data Cache then use the complete Accept negotiation material as vary input. An optional normalization list canonicalizes single, parameter-free tokens; composite headers and quality values remain distinct.
+Output Cache already keeps them apart, because `VaryByAccept` is on by default. The Data Cache shares one object between both formats, which is right when the factory returns the same object. If the factory itself returns a different value per format, set `VaryByAccept: true` explicitly. Both layers then use the complete Accept negotiation material as vary input. You can add `AcceptNormalizationList`. An optional normalization list canonicalizes single, parameter-free tokens; composite headers and quality values remain distinct.
 
 ### How do I vary by tenant claim?
 
@@ -144,16 +144,16 @@ Invalidate an entity when one logical record changes under the same generation. 
 
 See [Domain profiles](domain-profiles.md).
 
-### ETag stays the same after entity invalidation. Is that a bug?
+### When does the ETag change?
 
-No. CacheOrchestrator-generated ETags are generation-bound, not body hashes.
+That depends on `ETagMode`. CacheOrchestrator never hashes the response body.
 
-- `ETagMode: Auto` (default since 3.1) uses `Version` for domain-only endpoints and `None` for entity details and collections.
-- `ETagMode: Version` changes when the domain `Version` changes.
+- `ETagMode: Auto` (default) gives each response stored in Output Cache its own ETag. It changes after invalidation, expiration or a new domain `Version`. Clients receive 304 while the same stored response is served.
+- `ETagMode: Version` changes only when the domain `Version` changes. Entity invalidation does not change it.
 - `ETagMode: Resource` is distinct per resource but is still derived from domain `Version`.
 - `ETagMode: None` emits no CacheOrchestrator ETag.
 
-For dynamic resources changing under a stable version, use `None` or implement an application-owned ETag and conditional request flow based on a row version or timestamp.
+With `Auto`, instances that each keep their own in-memory Output Cache issue different ETags for the same content. A client that moves between instances receives a full 200 instead of a 304. Share Output Cache through Redis, or set an application-owned ETag from a row version, when that matters.
 
 See [Domain profiles — ETag policy](domain-profiles.md#choose-an-etag-policy-deliberately).
 
@@ -291,7 +291,7 @@ No. It configures and scopes those engines through domains. Engine-specific feat
 
 ### Does it guarantee consistency across instances?
 
-Shared stores, backplanes and the command bus distribute changes. Delivery can fail and an earlier read can finish after invalidation. Check per-store and per-peer results. When new reads must exclude earlier fills, use a shared domain generation or an [authoritative entity revision](../reference/invalidation.md#isolating-concurrent-entity-reads).
+Shared stores, backplanes and the command bus distribute changes. Delivery can fail, and an earlier read on an instance that has not yet received the invalidation can store the old value. Check per-store and per-peer results. When new reads must exclude earlier fills, use a shared domain generation or an [authoritative entity revision](../reference/invalidation.md#isolating-concurrent-entity-reads).
 
 ### Does it operate Redis for me?
 

@@ -23,6 +23,8 @@ services:
       # Must match Cache:Admin:ApiKey on every monitored application instance.
       # Playground default: dev-admin-key. Env overrides ApiKey from the mounted JSON.
       AdminConsole__ApiKey: ${ADMIN_API_KEY:-dev-admin-key}
+      # The console has no login. The port above is published only on this computer.
+      AdminConsole__AllowUnauthenticated: "true"
       # Optional metrics (or set in admin-appsettings.json):
       # AdminConsole__Metrics__Enabled: "true"
       # AdminConsole__Metrics__BaseUrl: http://host.docker.internal:9090

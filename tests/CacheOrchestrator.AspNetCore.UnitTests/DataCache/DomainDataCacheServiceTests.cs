@@ -115,7 +115,7 @@ public class DomainDataCacheServiceTests
         var http = new DefaultHttpContext();
         DomainHttpCacheOptions cfg = CreateConfig();
         _domainConfig.GetDomainOptions(http).Returns(cfg);
-        StubKey(cfg, http, DomainCacheKeyShape.Url, "co3.1:products:abc:u:hash");
+        StubKey(cfg, http, DomainCacheKeyShape.Url, "co3.2:products:abc:u:hash");
 
         CacheEntryRequest? captured = null;
         _orchestrator
@@ -126,7 +126,7 @@ public class DomainDataCacheServiceTests
             .Returns(callInfo =>
             {
                 captured = callInfo.ArgAt<CacheEntryRequest>(0);
-                captured.OutcomeObserver?.Invoke(DataCacheProviderOutcome.Cached);
+                captured.OutcomeObserver?.Invoke(DataCacheProviderOutcome.Cached, false);
                 return ValueTask.FromResult<string?>("ok");
             });
 
@@ -134,7 +134,7 @@ public class DomainDataCacheServiceTests
 
         result.Should().Be("ok");
         captured.Should().NotBeNull();
-        captured.Key.Should().Be("co3.1:products:abc:u:hash");
+        captured.Key.Should().Be("co3.2:products:abc:u:hash");
         captured.KeyIsPhysical.Should().BeTrue();
         captured.Domain.Should().Be("products");
     }
@@ -150,7 +150,7 @@ public class DomainDataCacheServiceTests
             EntityKind = "products",
             ResourceId = "42"
         });
-        StubKey(cfg, http, DomainCacheKeyShape.Entity, "co3.1:products:v:e:hash");
+        StubKey(cfg, http, DomainCacheKeyShape.Entity, "co3.2:products:v:e:hash");
 
         _orchestrator
             .GetOrCreateWithFootprintAsync(
@@ -161,7 +161,7 @@ public class DomainDataCacheServiceTests
             {
                 CacheEntryRequest request = callInfo.ArgAt<CacheEntryRequest>(0);
                 Func<CancellationToken, ValueTask<FootprintCacheBox<string?>>> factory = callInfo.ArgAt<Func<CancellationToken, ValueTask<FootprintCacheBox<string?>>>>(1);
-                request.OutcomeObserver?.Invoke(DataCacheProviderOutcome.Materialized);
+                request.OutcomeObserver?.Invoke(DataCacheProviderOutcome.Materialized, false);
                 return factory(CancellationToken.None);
             });
 
@@ -289,7 +289,7 @@ public class DomainDataCacheServiceTests
         var http = new DefaultHttpContext();
         DomainHttpCacheOptions cfg = CreateConfig();
         _domainConfig.GetDomainOptions(http).Returns(cfg);
-        StubKey(cfg, http, DomainCacheKeyShape.Url, "co3.1:products:abc:u:key");
+        StubKey(cfg, http, DomainCacheKeyShape.Url, "co3.2:products:abc:u:key");
         _orchestrator
             .GetOrCreateAsync(
                 Arg.Any<CacheEntryRequest>(),
@@ -298,7 +298,7 @@ public class DomainDataCacheServiceTests
             .Returns(callInfo =>
             {
                 CacheEntryRequest request = callInfo.ArgAt<CacheEntryRequest>(0);
-                request.OutcomeObserver?.Invoke(DataCacheProviderOutcome.Stale);
+                request.OutcomeObserver?.Invoke(DataCacheProviderOutcome.Stale, true);
                 return ValueTask.FromResult<string?>("stale-value");
             });
 
@@ -321,7 +321,7 @@ public class DomainDataCacheServiceTests
                 Arg.Any<CancellationToken>())
             .Returns(callInfo =>
             {
-                callInfo.ArgAt<CacheEntryRequest>(0).OutcomeObserver?.Invoke(DataCacheProviderOutcome.Cached);
+                callInfo.ArgAt<CacheEntryRequest>(0).OutcomeObserver?.Invoke(DataCacheProviderOutcome.Cached, false);
                 return ValueTask.FromResult<T?>(value);
             });
     }

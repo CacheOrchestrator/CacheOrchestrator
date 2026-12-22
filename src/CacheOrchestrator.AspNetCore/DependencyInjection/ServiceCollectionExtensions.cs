@@ -80,6 +80,7 @@ public static class ServiceCollectionExtensions
             registerCoreValidator: false);
         services.AddOptions<CacheOrchestratorHttpOptions>()
             .Bind(configuration.GetSection(configSection))
+            .KeepLastValid(configuration)
             .ValidateOnStart();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<CacheOrchestratorHttpOptions>>(
             new CacheOrchestratorHttpOptionsValidator(builder.GetRegisteredProviderNames())));
@@ -128,6 +129,7 @@ public static class ServiceCollectionExtensions
         services.RemoveAll<IAdminDomainConfigProvider>();
         services.AddSingleton<IAdminDomainConfigProvider, HttpAdminDomainConfigProvider>();
         services.TryAddSingleton<IDomainDataCache, DomainDataCacheService>();
+        services.TryAddSingleton<OutputCacheLateResponseGuard>();
         services.RemoveAll<IHttpCacheInvalidationSink>();
         services.AddSingleton<IHttpCacheInvalidationSink, OutputCacheInvalidationSink>();
         services.TryAddSingleton<Vary.CacheVaryMaterializer>(sp =>
@@ -138,6 +140,7 @@ public static class ServiceCollectionExtensions
             new CacheIdentityContractCatalog(sp.GetServices<ICacheIdentityContract>()));
         services.AddHostedService<CacheIdentityResolutionHostedService>();
         services.AddHostedService<DomainAuthStartupDiagnostics>();
+        services.AddHostedService<MultiInstanceStartupDiagnostics>();
     }
 
     private static void RegisterHttpDomainSettingCatalog(IServiceCollection services)
@@ -222,5 +225,10 @@ public static class ServiceCollectionExtensions
         });
 
         context.RunStoreRegistrations();
+
+        // A provider other than the built-in one is expected to be an external store. A registrar that can tell
+        // whether its store is shared registers its own answer first.
+        bool isShared = registrar is not InMemoryCacheBackendRegistrar;
+        services.TryAddSingleton(new OutputCacheStoreReach(() => isShared));
     }
 }

@@ -231,7 +231,7 @@ Capture immutable inputs such as `id` before entering the factory. A FusionCache
 
 The dictionary stands in for a database so the example remains self-contained. In an application, the factory passed to `GetOrSetEntityAsync` would query your database or call another service.
 
-The default `ETagMode: Auto` omits generated ETags for product details and collections. A price change can leave the domain version unchanged, so a version-based ETag could validate an old price. See [domain profiles](domain-profiles.md#choose-an-etag-policy-deliberately).
+The default `ETagMode: Auto` gives each stored response its own ETag. A client gets 304 while that response is served and the new price after an invalidation. See [domain profiles](domain-profiles.md#choose-an-etag-policy-deliberately).
 
 - `GetOrSetEntityAsync` caches the `Product` object in the `catalog` Data Cache. It runs the factory only on a Data Cache miss.
 - The `{id:int}` constraint makes `/042` and `/42` share the integer identity used by the write. Use `{id}` for codes where leading zeroes matter.
@@ -273,7 +273,7 @@ curl -i http://localhost:5000/api/products/42
 In this sequential example, the GET misses both server-side layers, runs the factory, and caches the updated price of `12.50`.
 
 > [!IMPORTANT]
-> A GET that read `10.00` before the PUT can finish after invalidation and cache `10.00` again, even when `Succeeded` is true. If subsequent GETs must ignore that late result, [include the product revision in both server cache keys](../reference/invalidation.md#isolating-concurrent-entity-reads). Update the revision in the same transaction as the price.
+> A GET that read `10.00` before the PUT can still return `10.00` after it. This application does not keep that late response in its caches. With several instances or an Edge cache there are [exceptions](../reference/invalidation.md#isolating-concurrent-entity-reads). If no new GET may ever return the old price, [include the product revision in both server cache keys](../reference/invalidation.md#isolating-concurrent-entity-reads). Update the revision in the same transaction as the price.
 
 You have now used one domain definition to coordinate Client Cache, Output Cache, and Data Cache, then invalidated one logical entity across the server-side layers.
 

@@ -5,7 +5,7 @@
 # Admin http://localhost:5188  · Prometheus http://localhost:9090
 #
 # Domain policy: Docker named volume mounted as a *directory* at /shared (not a file subpath).
-# Seed: config/03/appsettings.seed.json · Reset policy only: docker compose ... down -v
+# Seed: config/shared/appsettings.seed.json · Reset policy only: docker compose ... down -v
 
 name: co-lab-03
 
@@ -19,7 +19,7 @@ services:
   appsettings-init:
     image: busybox:1.36
     volumes:
-      - ../config/03/appsettings.seed.json:/seed/appsettings.json:ro
+      - ../config/shared/appsettings.seed.json:/seed/appsettings.json:ro
       - playground-appsettings:/shared
     command:
       - sh
@@ -96,6 +96,8 @@ services:
       - "127.0.0.1:5188:8080"
     environment:
       AdminConsole__ApiKey: ${CO_LAB_ADMIN_KEY:-local-lab-only}
+      # The console has no login. The port above is published only on this computer.
+      AdminConsole__AllowUnauthenticated: "true"
     volumes:
       - ../config/03/admin.Production.json:/app/appsettings.Production.json:ro
     depends_on:

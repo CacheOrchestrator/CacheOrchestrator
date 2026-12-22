@@ -14,6 +14,7 @@ public static class CacheOrchestratorHeaderFormatter
     private const string PFa = "; fa=";
     private const string FaRun = "run";
     private const string PMs = "; ms=";
+    private const string PFilled = "; filled=";
 
     /// <summary>Formats the coordinated HTTP cache result for one request.</summary>
     public static string Format(
@@ -23,7 +24,19 @@ public static class CacheOrchestratorHeaderFormatter
         DataCacheResult? data,
         long? ms,
         string version,
-        ClientCacheSchedulePhase phase = ClientCacheSchedulePhase.NotApplicable)
+        ClientCacheSchedulePhase phase = ClientCacheSchedulePhase.NotApplicable) =>
+        FormatCore(domain, client, output, data, ms, version, phase, filled: null);
+
+    // Includes when Output Cache stored the replayed response.
+    internal static string FormatCore(
+        string domain,
+        ClientCacheClass client,
+        OutputCacheResult output,
+        DataCacheResult? data,
+        long? ms,
+        string version,
+        ClientCacheSchedulePhase phase,
+        DateTimeOffset? filled)
     {
         domain ??= string.Empty;
         version ??= string.Empty;
@@ -39,6 +52,7 @@ public static class CacheOrchestratorHeaderFormatter
         string? msStr = ms is not null && output != OutputCacheResult.Hit
             ? ms.Value.ToString(CultureInfo.InvariantCulture)
             : null;
+        string? filledStr = filled?.UtcDateTime.ToString("yyyy-MM-dd'T'HH:mm:ss'Z'", CultureInfo.InvariantCulture);
 
         int length = PDomain.Length + domain.Length
             + PVersion.Length + version.Length
@@ -52,10 +66,12 @@ public static class CacheOrchestratorHeaderFormatter
             length += PFa.Length + FaRun.Length;
         if (msStr is not null)
             length += PMs.Length + msStr.Length;
+        if (filledStr is not null)
+            length += PFilled.Length + filledStr.Length;
 
         return string.Create(
             length,
-            (domain, version, clientStr, phaseStr, ocStr, dcStr, includeFa, msStr),
+            (domain, version, clientStr, phaseStr, ocStr, dcStr, includeFa, msStr, filledStr),
             static (span, state) =>
             {
                 int index = 0;
@@ -85,7 +101,13 @@ public static class CacheOrchestratorHeaderFormatter
                 if (state.msStr is not null)
                 {
                     index = Write(span, index, PMs);
-                    Write(span, index, state.msStr);
+                    index = Write(span, index, state.msStr);
+                }
+
+                if (state.filledStr is not null)
+                {
+                    index = Write(span, index, PFilled);
+                    Write(span, index, state.filledStr);
                 }
             });
     }

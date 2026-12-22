@@ -72,6 +72,10 @@ CacheInvalidationResult r4 = await invalidator.InvalidateEntitiesAsync(
 CacheInvalidationResult r5 = await invalidator.InvalidateEntityKindAsync(
     "store", "products", cancellationToken);
 
+// Lists of a kind only; details stay cached
+CacheInvalidationResult lists = await invalidator.InvalidateEntitySetsAsync(
+    "store", "products", cancellationToken);
+
 // Custom or multiple tags (all Data Cache instances + Output Cache)
 CacheInvalidationResult r6 = await invalidator.InvalidateTagsAsync(
     ["domain:store", "entity:store:products:42", "custom:batch-7"], cancellationToken);
@@ -88,26 +92,65 @@ Use the generic entity overloads with the ID's natural type, as above. `int`, `l
 | `DataCacheSucceeded` | All Data Cache removals for this call succeeded |
 | `OutputSucceeded` | All Output Cache evictions succeeded |
 | `IsSkipped` | No-op (empty domain/tags); nothing was evicted |
-| `Succeeded` | Both layers succeeded **and** the call was not skipped. Cluster publish failures do not flip this. |
+| `Succeeded` | Both layers of **this instance** succeeded and the call was not skipped. Cluster publish failures do not flip this. |
+| `Reach` | Which instances were covered: `LocalOnly`, `Distributed` or `Degraded`. See [below](#which-instances-were-covered). |
+| `Warnings` | Parts of the request that could not have an effect, such as a custom tag that Edge does not know. Not a failure. |
 | `ClusterPublish` | Per-peer bus outcomes for one invalidation operation; `null` when publish was skipped. For a batch, inspect each entry in `Parts`. |
 | `Errors` | Non-fatal messages (partial failure or skip reason) |
 | `Parts` | Ordered per-domain results represented by `InvalidateDomainsAsync`; empty for a single operation |
 
 Empty input (null domain, no tags) → `CacheInvalidationResult.Skipped(...)` with `IsSkipped == true`, `Succeeded == false`, and no store calls.
 
+#### Which instances were covered
+
+`Succeeded` answers only for the instance that ran the call. Check `Reach` before you assume that other instances serve fresh data:
+
+| `Reach` | Meaning | Typical setup |
+|---|---|---|
+| `LocalOnly` | Only this instance was cleared. | One instance, or in-memory caches without HttpBus. Fine for a single instance. |
+| `Distributed` | Every layer that the domain uses was cleared for all known instances. | Redis for both layers, or HttpBus with every peer confirming. |
+| `Degraded` | Other instances can still serve the old value from at least one layer. | Redis Data Cache with in-memory Output Cache, a failed peer, or a failed shared store. |
+
+```csharp
+var result = await invalidator.InvalidateEntityAsync("store", "products", 42, cancellationToken);
+if (result.Reach == CacheInvalidationReach.Degraded)
+    logger.LogWarning("Other instances may serve the old product: {Errors}", string.Join("; ", result.Errors));
+```
+
+- A call with bus distribution turned off, such as an Admin API request without `distribute`, reports only the shared stores.
+- FusionCache handles a Redis outage itself: it retries in the background and does not report the failure. During an outage the result can therefore say `Distributed` while other instances still hold the old value. Watch the [health check](observability.md) and the entry TTL limits the delay.
+- `Reach` does not include Edge. Edge purges run from a queue after the call returns.
+- A custom Output Cache provider counts as shared. A custom Data Cache provider counts as local.
+
+At startup the host logs a warning when a Data Cache instance uses a shared provider while Output Cache is in memory and no bus is registered.
+
 `ICacheInvalidationObserver` receives exactly one before/after pair per public invalidation call. `InvalidateDomainsAsync` reports `CacheInvalidationKind.Domains`; inspect `result.Parts` in the after callback for individual domain, store, and cluster outcomes. Call `InvalidateDomainAsync` separately only when separate observer operations are intentional.
 
 ### Isolating concurrent entity reads
 
-Successful invalidation evicts matching entries. A read already in progress can still cache an older value under the same key after eviction.
+Successful invalidation evicts matching entries. A read that started before the invalidation may still hold the old value. Its caller receives that value, but it does not stay in the server caches:
+
+- **Output Cache** does not store a response when one of its tags was invalidated while the response was prepared. If the invalidation arrives during the write, the tag is evicted again.
+- **Data Cache** rejects such a value. FusionCache does this itself for values loaded within a request. The provider adds the same rule for refreshes that finish in the background and for HybridCache.
+
+Requests that waited for the rejected response read the source themselves, so expect a few more source reads after a write.
+
+The rule has limits:
+
+- Output Cache and HybridCache follow the invalidations that reach the instance: its own calls and those delivered by the [HTTP bus](cluster-bus.md). When instances share a Redis Output Cache without the bus, a slow read on another instance can still store the old response.
+- Eviction directly through `IOutputCacheStore` or the native cache API is not followed.
+- Browsers and Edge can keep the old response that was already sent, up to its client or Edge TTL.
+- FusionCache can lose an invalidation that coincides with its own check of the same tag ([known issue](https://github.com/ZiggyCreatures/FusionCache/issues/659)). After a background refresh ends, a very short moment before the value is stored also remains.
+
+Use an entity revision when old values are not acceptable at all.
 
 | What the application needs | What to use |
 |---|---|
-| Evict a product after a write when a late result is acceptable | Call `InvalidateEntityAsync` after commit or use [EF Core invalidation](ef-core-invalidation.md). |
-| Keep a late read of the previous price out of subsequent HTTP reads | Bind `AddEntityRevisionContract` to the product route and update the revision with the price. |
+| Evict a product after a write | Call `InvalidateEntityAsync` after commit or use [EF Core invalidation](ef-core-invalidation.md). |
+| Never serve the previous price to a new read, on any instance | Bind `AddEntityRevisionContract` to the product route and update the revision with the price. |
 | Isolate an entire release of a catalog | Switch every host to a new domain `Version`. Readers using the new version use different keys for the whole domain. |
 
-For frequently updated detail routes, register a named `AddEntityRevisionContract` and bind it with `.WithCacheIdentity(["GET", "HEAD"], "product-revision")`. See the [runnable registration and endpoint](../../samples/CacheOrchestrator.Sample/Program.cs). OC and DC share the revision while the domain, entity kind and resource ID stay unchanged. Switching any of them triggers another read, including after a missing revision. Both OC and HTTP DC include the revision and the contract name. A late fill under the old revision remains unreachable to readers that see the new one. Tag invalidation still helps reclaim entries.
+For frequently updated detail routes, register a named `AddEntityRevisionContract` and bind it with `.WithCacheIdentity(["GET", "HEAD"], "product-revision")`. See the [runnable registration and endpoint](../../samples/CacheOrchestrator.Sample/Program.cs). OC and DC share the revision while the domain, entity kind and resource ID stay unchanged. Switching any of them triggers another read, including after a missing revision. Both OC and HTTP DC include the revision and the contract name. A late fill under the old revision is always unreachable to readers that see the new one. Tag invalidation still helps reclaim entries.
 
 - Use an authoritative revision that changes atomically with every relevant write, including deletion and recreation. All hosts need the same view. A stale replica, a local counter or a timestamp with insufficient precision can defeat this guarantee.
 - The resolver runs even on OC hits. Prefer a cheap row version. Return null or blank to bypass both server caches when no revision is available. Exceptions propagate. The contract is a singleton, so resolve request-scoped services from the current context.
@@ -120,8 +163,9 @@ For frequently updated detail routes, register a named `AddEntityRevisionContrac
 |-----|----------------|
 | `domain:{name}` | Every Output Cache policy entry and every Data Cache get-or-set entry |
 | `entity:{domain}:{entityKind}:{resourceId}` | Data Cache when using `GetOrSetEntityAsync`; Output Cache when `resourceRouteKey` **and** `entityKind` are set on the policy |
-| `entitykind:{domain}:{entityKind}` | Same writes; purge all entries of that kind with `InvalidateEntityKindAsync` |
-| Custom | Your tags — purge with `InvalidateTagsAsync` |
+| `entitykind:{domain}:{entityKind}` | Same writes, plus entries of collection endpoints; purge all entries of that kind with `InvalidateEntityKindAsync` |
+| `entityset:{domain}:{entityKind}` | Collection endpoints (`entityKind` without a resource id) and the entity-set helpers; purge with `InvalidateEntitySetsAsync` |
+| Custom | Your tags — purge with `InvalidateTagsAsync`. Edge responses do not carry them, so the result contains a warning when Edge is enabled. |
 
 ### Wiring entity tags
 

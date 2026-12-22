@@ -71,7 +71,7 @@ public sealed class DomainHttpCacheOptions
     /// <summary>Whether a public client policy becomes private on an authentication signal, including configured Authorization headers.</summary>
     public bool ClientForcePrivateWhenAuthenticated { get; init; } = true;
 
-    /// <summary>Whether HTTP cache identity varies by Accept.</summary>
+    /// <summary>Whether Output Cache identity varies by Accept. Data Cache uses <see cref="DataCacheVaryByAccept"/>.</summary>
     public bool VaryByAccept { get; init; }
 
     /// <summary>
@@ -203,11 +203,24 @@ public sealed class DomainHttpCacheOptions
     /// <summary>Whether HTTP Data Cache calls bypass on Cache-Control: no-store.</summary>
     public bool DataCacheRespectNoStore { get; init; } = true;
 
-    /// <summary>Whether HTTP Data Cache keys include Accept-Encoding.</summary>
-    public bool DataCacheVaryOnEncoding { get; init; } = true;
+    /// <summary>
+    /// Whether HTTP Data Cache keys include Accept. Enable it when the factory itself returns a different value per media type.
+    /// </summary>
+    public bool DataCacheVaryByAccept { get; init; }
 
-    /// <summary>Whether HTTP Data Cache keys include scheme and host.</summary>
-    public bool DataCacheVaryOnPublicAddress { get; init; } = true;
+    /// <summary>
+    /// Whether HTTP Data Cache keys include Accept-Encoding. Enable it when the factory itself returns encoded content.
+    /// </summary>
+    public bool DataCacheVaryOnEncoding { get; init; }
+
+    /// <summary>
+    /// Whether HTTP Data Cache keys include scheme and host. Enable it when the cached value depends on the
+    /// request host, for example a tenant selected by host name or absolute links built from the request.
+    /// </summary>
+    public bool DataCacheVaryOnPublicAddress { get; init; }
+
+    /// <summary>Whether configuration selects <see cref="DataCacheVaryOnPublicAddress"/> explicitly.</summary>
+    internal bool DataCacheVaryOnPublicAddressConfigured { get; init; }
 
     /// <summary>Whether Output Cache keys vary by request host.</summary>
     public bool OutputCacheVaryByHost { get; init; } = true;

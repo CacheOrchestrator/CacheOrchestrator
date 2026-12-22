@@ -34,4 +34,7 @@ public readonly struct DataCacheProviderResult<T>
 
     /// <summary>How the provider satisfied the request.</summary>
     public DataCacheProviderOutcome Outcome { get; }
+
+    /// <summary>The value is a fail-safe fallback, also when this call did not run the factory itself.</summary>
+    internal bool IsFallback { get => field || Outcome == DataCacheProviderOutcome.Stale; init; }
 }

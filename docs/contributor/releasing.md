@@ -23,8 +23,13 @@ Package version is **not** hardcoded. [MinVer](https://github.com/adamralph/minv
 | Tag `v3.0.0` on the commit you build | `3.0.0` |
 | Commits after `v3.0.0` without a new tag | `3.0.1-rc.0.N` |
 | Tag `v3.0.1` | `3.0.1` |
+| Commits after `v3.0.1` with `MinVerMinimumMajorMinor` raised to `3.1` | `3.1.0-rc.0.N` |
 
 Tag prefix is **`v`** (`MinVerTagPrefix` in `Directory.Build.props`).
+
+When work on a new major or minor version starts, raise `MinVerMinimumMajorMinor` in `Directory.Build.props`. Local builds then show the coming version instead of a patch of the last release. A tag still decides the released version.
+
+The Admin Console image uses the same versions. CI passes the release version, and a local `docker build` reads the Git tags. Without Git history, for example in a ZIP download, the version is `MinVerMinimumMajorMinor` with `.0-rc.0`.
 
 ```bash
 dotnet build src/CacheOrchestrator/CacheOrchestrator.csproj -c Release -v:m

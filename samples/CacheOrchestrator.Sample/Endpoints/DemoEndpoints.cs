@@ -1,5 +1,6 @@
 using CacheOrchestrator.Configuration;
 using CacheOrchestrator.DataCache;
+using CacheOrchestrator.Edge.Configuration;
 using CacheOrchestrator.Entity;
 using CacheOrchestrator.Identity;
 using CacheOrchestrator.Invalidation;
@@ -125,15 +126,42 @@ public static class DemoEndpoints
             where TBuilder : IEndpointConventionBuilder
             => builder.WithMetadata(new Microsoft.AspNetCore.OutputCaching.OutputCacheAttribute { NoStore = true });
 
-        NoOutputCache(app.MapGet("/api/demo/endpoints", (IConfiguration config, IRequestDomainCacheOptions provider) =>
+        NoOutputCache(app.MapGet("/api/demo/endpoints", (
+            IConfiguration config,
+            IRequestDomainCacheOptions provider,
+            IServiceProvider services) =>
         {
-            string BackendFor(string domain)
+            // Registered only when Cache:EdgeInstances is configured (Lab 06).
+            IDomainEdgeOptionsProvider? edgeProvider = services.GetService<IDomainEdgeOptionsProvider>();
+
+            // Effective settings behind the labels and hints in the UI. A TTL of 0 means the layer is off.
+            object CacheFor(string domain, bool usesDataCache = true, bool usesEdge = true)
             {
-                DomainHttpCacheOptions opts = provider.GetOrCreateDomainOptions(domain);
-                string fcName = opts.DataCacheInstanceName ?? "default";
-                string fcProvider = config[$"Cache:DataCacheInstances:{fcName}:Provider"] ?? "InMemory";
-                string ocProvider = config["Cache:OutputCache:Provider"] ?? "InMemory";
-                return $"{ocProvider} / {fcProvider}";
+                DomainHttpCacheOptions options = provider.GetOrCreateDomainOptions(domain);
+                DomainEdgeOptions? edge = usesEdge ? edgeProvider?.GetDomainOptions(domain) : null;
+                string instance = options.DataCacheInstanceName ?? "default";
+                return new
+                {
+                    outputCache = new
+                    {
+                        provider = config["Cache:OutputCache:Provider"] ?? "InMemory",
+                        ttlSeconds = options.OutputCacheEnabled ? options.OutputTtl.TotalSeconds : 0,
+                    },
+                    dataCache = usesDataCache
+                        ? new
+                        {
+                            provider = config[$"Cache:DataCacheInstances:{instance}:Provider"] ?? "InMemory",
+                            ttlSeconds = options.DataCacheEnabled ? options.DataCacheTtl.TotalSeconds : 0,
+                        }
+                        : null,
+                    edge = edge is { Enabled: true }
+                        ? new
+                        {
+                            ttlSeconds = edge.Ttl.TotalSeconds,
+                            staleSeconds = (edge.StaleWhileRevalidate ?? TimeSpan.Zero).TotalSeconds,
+                        }
+                        : null,
+                };
             }
 
             var endpoints = new[]
@@ -143,7 +171,7 @@ public static class DemoEndpoints
                     url = "/api/promotions",
                     domain = "promotions",
                     label = "Promotions (Getting started)",
-                    backend = BackendFor("promotions"),
+                    cache = CacheFor("promotions", usesDataCache: false),
                     method = "GET",
                     group = "getting-started",
                 },
@@ -152,7 +180,7 @@ public static class DemoEndpoints
                     url = "/api/vary-demo",
                     domain = "vary-demo",
                     label = "Vary demo (Accept + ?lang=)",
-                    backend = BackendFor("vary-demo"),
+                    cache = CacheFor("vary-demo"),
                     method = "GET",
                     group = "vary",
                 },
@@ -161,7 +189,7 @@ public static class DemoEndpoints
                     url = "/api/products/{id:int}",
                     domain = "catalog",
                     label = "Product GET/PUT (Getting started)",
-                    backend = BackendFor("catalog"),
+                    cache = CacheFor("catalog"),
                     method = "GET",
                     group = "getting-started",
                 },
@@ -170,7 +198,7 @@ public static class DemoEndpoints
                     url = "/api/demo/search",
                     domain = "product-search",
                     label = "POST search (identity contract)",
-                    backend = BackendFor("product-search"),
+                    cache = CacheFor("product-search", usesEdge: false),
                     method = "POST",
                     group = "post",
                 },
@@ -179,7 +207,7 @@ public static class DemoEndpoints
                     url = "/api/demo/products",
                     domain = "product-search",
                     label = "POST create (no identity)",
-                    backend = BackendFor("product-search"),
+                    cache = CacheFor("product-search", usesDataCache: false, usesEdge: false),
                     method = "POST",
                     group = "post",
                 },
@@ -188,7 +216,7 @@ public static class DemoEndpoints
                     url = "/api/crud/products/{id}",
                     domain = "product-crud",
                     label = "Additional CRUD product",
-                    backend = BackendFor("product-crud"),
+                    cache = CacheFor("product-crud"),
                     method = "GET",
                     group = "extra",
                 },

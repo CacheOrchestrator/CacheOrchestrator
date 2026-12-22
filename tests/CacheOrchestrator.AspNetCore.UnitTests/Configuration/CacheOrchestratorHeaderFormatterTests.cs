@@ -22,6 +22,15 @@ public class CacheOrchestratorHeaderFormatterTests
     }
 
     [Fact]
+    public void FormatCore_OutputHit_ReportsWhenTheResponseWasStored()
+    {
+        CacheOrchestratorHeaderFormatter.FormatCore(
+            "catalog", ClientCacheClass.Public, OutputCacheResult.Hit, data: null, ms: null, "v1",
+            ClientCacheSchedulePhase.Calm, new DateTimeOffset(2026, 5, 1, 12, 30, 5, TimeSpan.FromHours(2)))
+            .Should().Be("domain=catalog; version=v1; client=public; phase=calm; oc=hit; filled=2026-05-01T10:30:05Z");
+    }
+
+    [Fact]
     public void Format_IncludesPhase_AfterClient()
     {
         string header = CacheOrchestratorHeaderFormatter.Format(

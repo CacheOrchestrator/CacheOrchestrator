@@ -16,6 +16,11 @@ public class CacheTagsTests
     }
 
     [Fact]
+    public void EntitySet_DiffersFromKindAndEncodesSegments() =>
+        CacheTags.EntitySet("a:b", "products").Should().Be("entityset:a%3Ab:products")
+            .And.NotBe(CacheTags.EntityKind("a:b", "products"));
+
+    [Fact]
     public void Entity_PreservesOpaqueResourceIdentity()
     {
         CacheTags.Entity("store", "products", "A/B")

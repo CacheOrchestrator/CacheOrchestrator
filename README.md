@@ -208,7 +208,7 @@ A domain is a named set of cache rules: lifetimes, which layers to use, and how 
 
 - **Map tiles and batched datasets** change on a published schedule. Client and enabled Edge lifetimes can stay long during the calm period and automatically shorten as the cutover approaches. The [Client Cache Schedule](docs/guide/client-cache-schedule.md) coordinates that countdown without changing Output Cache or Data Cache TTLs.
 
-- **Fleet telemetry** ages in minutes. A short lifetime, in-memory Output Cache, and a shared Redis Data Cache with a backplane keep several instances consistent.
+- **Fleet telemetry** ages in minutes. A short lifetime and Redis with a backplane for both Data Cache and Output Cache keep several instances consistent. An in-memory Output Cache also works when `HttpBus` clears it on every instance.
 
 - **Live vehicle positions** age in seconds. FusionCache locking and fail-safe stop a stampede when many callers miss at once; Output Cache stays off or very short.
 

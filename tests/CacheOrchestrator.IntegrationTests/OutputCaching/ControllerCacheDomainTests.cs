@@ -106,7 +106,7 @@ public class ControllerCacheDomainTests
         {
             using var response = await client.GetAsync(path, cancellationToken);
             response.EnsureSuccessStatusCode();
-            response.Headers.ETag.Should().BeNull();
+            response.Headers.ETag.Should().NotBeNull();
             (await response.Content.ReadAsStringAsync(cancellationToken)).Should().Be("004");
         }
 

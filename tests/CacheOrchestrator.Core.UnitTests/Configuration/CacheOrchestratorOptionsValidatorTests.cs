@@ -201,6 +201,19 @@ public class CacheOrchestratorOptionsValidatorTests
         result.Failures.Should().Contain(f => f.Contains("dataCache.ttlSeconds", StringComparison.OrdinalIgnoreCase));
     }
 
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(-1, false)]
+    [InlineData(1, true)]
+    [InlineData(null, true)]
+    public void Validate_MaxMemoryEntries_MustBePositive(int? limit, bool valid)
+    {
+        CacheOrchestratorOptions options = CreateValidOptions();
+        options.DataCacheInstances["default"].MaxMemoryEntries = limit;
+
+        _sut.Validate(null, options).Succeeded.Should().Be(valid);
+    }
+
     [Fact]
     public void Validate_ZeroTtls_AreAllowed()
     {

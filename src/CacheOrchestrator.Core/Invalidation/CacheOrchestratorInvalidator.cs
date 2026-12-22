@@ -253,6 +253,33 @@ internal sealed class CacheOrchestratorInvalidator : ICacheOrchestratorInvalidat
     }
 
     /// <inheritdoc />
+    public ValueTask<CacheInvalidationResult> InvalidateEntitySetsAsync(
+        string domain,
+        string entityKind,
+        CancellationToken cancellationToken = default)
+    {
+        string normalizedKind = DomainName.NormalizeEntityKind(entityKind);
+        if (string.IsNullOrWhiteSpace(domain) || string.IsNullOrEmpty(normalizedKind))
+        {
+            return ValueTask.FromResult(
+                CacheInvalidationResult.Skipped("Domain or entityKind was null or whitespace."));
+        }
+
+        string normalizedDomain = DomainName.Normalize(domain);
+        string tag = CacheTags.EntitySet(normalizedDomain, normalizedKind);
+        // A tag command keeps the wire format that 3.1 peers understand, so its scope is the tag.
+        return InvalidateScopedAsync(
+            kind: CacheInvalidationKind.Tags,
+            scopeLabel: tag,
+            tags: [tag],
+            dataCacheInstanceName: ResolveDataCacheInstance(normalizedDomain),
+            allDataCacheInstances: false,
+            cancellationToken,
+            domain: normalizedDomain,
+            entityKind: normalizedKind);
+    }
+
+    /// <inheritdoc />
     public ValueTask<CacheInvalidationResult> InvalidateTagsAsync(
         IEnumerable<string> tags,
         CancellationToken cancellationToken = default)
@@ -371,24 +398,30 @@ internal sealed class CacheOrchestratorInvalidator : ICacheOrchestratorInvalidat
             }
         }
 
+        // An in-memory Output Cache answers at once. A slow Data Cache may already have used the caller's time,
+        // and skipping this step would leave this instance serving the old response.
+        CancellationToken evictionToken = _httpCache is IHttpCacheReach store && store.IsShared(logDomain) == false
+            ? CancellationToken.None
+            : cancellationToken;
+
         Exception?[]? failures = null;
-        int started = cancellationToken.IsCancellationRequested ? 0 : tags.Count;
+        int started = evictionToken.IsCancellationRequested ? 0 : tags.Count;
         if (started > 1 && _httpCache is IConcurrentHttpCacheInvalidationSink)
-            (failures, started) = await EvictConcurrentAsync(tags, cancellationToken).ConfigureAwait(false);
+            (failures, started) = await EvictConcurrentAsync(tags, evictionToken).ConfigureAwait(false);
 
         int canceled = 0;
         for (int i = 0; i < started; i++)
         {
-            if (failures is null && cancellationToken.IsCancellationRequested)
+            if (failures is null && evictionToken.IsCancellationRequested)
             {
                 started = i;
                 break;
             }
             string tag = tags[i];
             Exception? error = failures is null
-                ? await TryEvictAsync(tag, cancellationToken).ConfigureAwait(false)
+                ? await TryEvictAsync(tag, evictionToken).ConfigureAwait(false)
                 : failures[i];
-            if (error is OperationCanceledException && cancellationToken.IsCancellationRequested)
+            if (error is OperationCanceledException && evictionToken.IsCancellationRequested)
             {
                 canceled++;
                 continue;
@@ -425,7 +458,7 @@ internal sealed class CacheOrchestratorInvalidator : ICacheOrchestratorInvalidat
             string? metricsDomain = ResolveMetricsDomain(kind, scopeLabel, domain);
             if (metricsDomain is not null)
                 CacheOrchestratorMetrics.RecordInvalidate(metricsDomain, kind);
-            RecordAdminInvalidation(kind, scopeLabel);
+            RecordAdminInvalidation(kind, scopeLabel, domain);
         }
 
         ClusterPublishResult? clusterPublish = await TryPublishClusterAsync(
@@ -447,16 +480,40 @@ internal sealed class CacheOrchestratorInvalidator : ICacheOrchestratorInvalidat
             }
         }
 
-        CacheInvalidationResult result = new(scopeLabel, tags, dataOk, outputOk, errors, clusterPublish);
+        CacheInvalidationReach reach = ResolveReach(dataOk && outputOk, instanceNames, logDomain, clusterPublish);
+        CacheInvalidationResult result = new(scopeLabel, tags, dataOk, outputOk, errors, clusterPublish) { Reach = reach };
         if (_logger.IsEnabled(LogLevel.Information))
         {
             _logger.LogInformation(
-                "Cache invalidation domain={Domain} kind={Kind} entity_kind={EntityKind} tags={TagCount} dc_ok={DataOk} oc_ok={OutputOk} cluster_ok={ClusterOk}",
-                logDomain, kind, entityKind, tags.Count, dataOk, outputOk, clusterPublish?.AllSucceeded);
+                "Cache invalidation domain={Domain} kind={Kind} entity_kind={EntityKind} tags={TagCount} dc_ok={DataOk} oc_ok={OutputOk} cluster_ok={ClusterOk} reach={Reach}",
+                logDomain, kind, entityKind, tags.Count, dataOk, outputOk, clusterPublish?.AllSucceeded, reach);
         }
         if (notifyObservers)
             return await NotifyAfterAsync(observerContext, result, cancellationToken).ConfigureAwait(false);
         return result;
+    }
+
+    private CacheInvalidationReach ResolveReach(
+        bool localSucceeded, string[] instanceNames, string? domain, ClusterPublishResult? clusterPublish)
+    {
+        if (clusterPublish is { Peers.Count: > 0 })
+        {
+            return localSucceeded && clusterPublish.AllSucceeded
+                ? CacheInvalidationReach.Distributed
+                : CacheInvalidationReach.Degraded;
+        }
+
+        // Null means that the target does not use the layer.
+        bool? data = _dataCache is NullDataCacheProvider
+            || (domain is not null && !_domainOptionsProvider.GetOrCreateDomainOptions(domain).DataCacheEnabled)
+                ? null
+                : _dataCache is IDataCacheReach dataReach && instanceNames.All(dataReach.IsShared);
+        bool? output = _httpCache is IHttpCacheReach httpReach ? httpReach.IsShared(domain) : null;
+        if (data != true && output != true)
+            return CacheInvalidationReach.LocalOnly;
+        return localSucceeded && data != false && output != false
+            ? CacheInvalidationReach.Distributed
+            : CacheInvalidationReach.Degraded;
     }
 
     private async ValueTask<Exception?> TryEvictAsync(string tag, CancellationToken cancellationToken)
@@ -547,7 +604,7 @@ internal sealed class CacheOrchestratorInvalidator : ICacheOrchestratorInvalidat
         }
     }
 
-    private void RecordAdminInvalidation(CacheInvalidationKind kind, string scopeLabel)
+    private void RecordAdminInvalidation(CacheInvalidationKind kind, string scopeLabel, string? domain)
     {
         if (!_adminStats.IsEnabled)
             return;
@@ -565,7 +622,9 @@ internal sealed class CacheOrchestratorInvalidator : ICacheOrchestratorInvalidat
                 _adminStats.RecordInvalidation(scopeLabel[..slash]);
         }
 
-        // Tag-only invalidations are not attributed to a single domain.
+        // Lists of one kind use a tag command but still belong to a domain. Raw tags do not.
+        if (kind == CacheInvalidationKind.Tags && domain is not null)
+            _adminStats.RecordInvalidation(domain);
     }
 
     /// <summary>
@@ -626,14 +685,13 @@ internal sealed class CacheOrchestratorInvalidator : ICacheOrchestratorInvalidat
                 // Keep provider details out of the public result. Local eviction succeeded
                 // independently of observer delivery.
                 string error = $"Invalidation observer {observer.GetType().Name} failed ({ex.GetType().Name}).";
-                result = new CacheInvalidationResult(result.Scope, result.Tags, result.DataCacheSucceeded,
-                    result.OutputSucceeded, [.. result.Errors, error], result.ClusterPublish, result.IsSkipped)
-                {
-                    BeforeObserverFailures = result.BeforeObserverFailures ?? result,
-                    Parts = result.Parts
-                };
+                CacheInvalidationResult original = result.BeforeObserverFailures ?? result;
+                result = result.WithMessages([.. result.Errors, error], result.Warnings);
+                result.BeforeObserverFailures = original;
             }
         }
-        return result;
+        return context.Warnings.Count == 0
+            ? result
+            : result.WithMessages(result.Errors, [.. result.Warnings, .. context.Warnings]);
     }
 }

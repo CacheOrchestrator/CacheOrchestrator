@@ -20,12 +20,12 @@
 
 	<ItemGroup>
 		<ProjectReference Include="..\CacheOrchestrator.Core\CacheOrchestrator.Core.csproj" />
-		<PackageReference Include="Microsoft.Extensions.Caching.Hybrid" Version="10.0.0" />
+		<!-- Versions up to 10.3 can reject valid L2 entries that have several tags. -->
+		<PackageReference Include="Microsoft.Extensions.Caching.Hybrid" Version="10.11.1" />
 		<PackageReference Include="Microsoft.Extensions.DependencyInjection" Version="10.0.0" />
 	</ItemGroup>
 
 	<ItemGroup Condition="'$(TargetFramework)' == 'net8.0'">
-		<PackageReference Update="Microsoft.Extensions.Caching.Hybrid" Version="9.4.0" />
 		<PackageReference Update="Microsoft.Extensions.DependencyInjection" Version="8.0.1" />
 	</ItemGroup>
 

@@ -1,8 +1,10 @@
 using CacheOrchestrator.Configuration;
+using CacheOrchestrator.Invalidation;
 using CacheOrchestrator.Orchestration;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using System.Collections.Concurrent;
+using System.Runtime.ExceptionServices;
 using ZiggyCreatures.Caching.Fusion;
 
 namespace CacheOrchestrator.FusionCache;
@@ -13,7 +15,8 @@ namespace CacheOrchestrator.FusionCache;
 internal sealed class FusionDataCacheProvider :
     IDataCacheProvider,
     IDataCacheBatchInvalidator,
-    IDataCacheProviderCapabilities
+    IDataCacheProviderCapabilities,
+    IDataCacheReach
 {
     private const int InvalidationParallelism = 8;
     private static readonly DataCacheProviderCapabilities ProviderCapabilities = new()
@@ -24,6 +27,18 @@ internal sealed class FusionDataCacheProvider :
         SupportsBackplane = true,
         SupportsBatchInvalidation = true
     };
+
+    // Size 0 keeps the probe out of MaxMemoryEntries.
+    private static readonly FusionCacheEntryOptions RefreshProbeOptions = new FusionCacheEntryOptions(TimeSpan.FromMinutes(1)) { Size = 0 }
+        .SetSkipDistributedCache(true, true)
+        .SetSkipDistributedLocker();
+
+    // FusionCache passes this call's token to a factory that the caller waits for, and CancellationToken.None to an
+    // eager refresh. A token that can be canceled therefore tells the two apart.
+    private static readonly CancellationTokenSource NeverCanceled = new();
+
+    // Values that are being refreshed, by MaterializationId. True when the value is no longer valid.
+    private readonly ConcurrentDictionary<Guid, bool> _refreshing = new();
     private readonly IFusionCacheProvider _fusionProvider;
     private readonly IOptionsMonitor<CacheOrchestratorOptions> _options;
     private readonly IFusionDomainSettingsProvider _fusionDomainSettings;
@@ -52,6 +67,9 @@ internal sealed class FusionDataCacheProvider :
 
     /// <inheritdoc />
     public DataCacheProviderCapabilities Capabilities => ProviderCapabilities;
+
+    // Without a backplane other instances keep the removed entry in memory even when they share the second level.
+    bool IDataCacheReach.IsShared(string instanceName) => _fusionProvider.GetCache(instanceName).HasBackplane;
 
     private sealed class CachedEntryOptions
     {
@@ -92,21 +110,42 @@ internal sealed class FusionDataCacheProvider :
         string[] tags = request.Tags as string[] ?? [.. request.Tags];
 
         var materializationId = Guid.NewGuid();
-        int factoryHadStaleValue = 0;
-        FusionProviderCacheEntry<T> entry = await fusion.GetOrSetAsync<FusionProviderCacheEntry<T>>(
+        Guid? replaced = null;
+        CancellationToken callToken = cancellationToken.CanBeCanceled ? cancellationToken : NeverCanceled.Token;
+        ValueTask<FusionProviderCacheEntry<T>> pending = fusion.GetOrSetAsync<FusionProviderCacheEntry<T>>(
                 request.Key,
                 async (context, token) =>
                 {
+                    T value;
+                    string[] finalTags;
+                    bool invalidated = false;
                     if (context.HasStaleValue)
-                        Interlocked.Exchange(ref factoryHadStaleValue, 1);
-
-                    T value = await factory(token).ConfigureAwait(false);
-                    if (tagSelector is not null)
                     {
-                        IReadOnlyList<string> finalTags = tagSelector(value);
-                        ArgumentNullException.ThrowIfNull(finalTags);
-                        context.Tags = finalTags as string[] ?? [.. finalTags];
+                        // Only a refresh of an existing value can finish in the background.
+                        Guid previous = context.StaleValue.Value.MaterializationId;
+                        bool eager = !token.CanBeCanceled;
+                        _refreshing[previous] = !eager;
+                        if (!eager)
+                            replaced = previous;
+                        try
+                        {
+                            (value, finalTags, invalidated) = await RefreshAsync(fusion, factory, tagSelector, tags, token)
+                                .ConfigureAwait(false);
+                        }
+                        finally
+                        {
+                            if (eager)
+                                _refreshing.TryRemove(previous, out _);
+                        }
                     }
+                    else
+                    {
+                        (value, finalTags) = await ProduceAsync(factory, tagSelector, tags, token).ConfigureAwait(false);
+                    }
+
+                    context.Tags = finalTags;
+                    if (invalidated)
+                        context.Options.SetSkipMemoryCacheWrite().SetSkipDistributedCacheWrite(true, true);
 
                     return new FusionProviderCacheEntry<T>
                     {
@@ -116,18 +155,106 @@ internal sealed class FusionDataCacheProvider :
                 },
                 entryOptions,
                 tags: tags,
-                token: cancellationToken)
-            .ConfigureAwait(false);
+                token: callToken);
+        bool waited = !pending.IsCompleted;
+        try
+        {
+            FusionProviderCacheEntry<T> entry = await pending.ConfigureAwait(false);
 
-        if (_logger.IsEnabled(LogLevel.Debug))
-            _logger.LogDebug("FusionDataCacheProvider GetOrCreate Key={Key}", request.Key);
+            if (_logger.IsEnabled(LogLevel.Debug))
+                _logger.LogDebug("FusionDataCacheProvider GetOrCreate Key={Key}", request.Key);
 
-        DataCacheProviderOutcome outcome = entry.MaterializationId == materializationId
-            ? DataCacheProviderOutcome.Materialized
-            : Volatile.Read(ref factoryHadStaleValue) != 0
-                ? DataCacheProviderOutcome.Stale
-                : DataCacheProviderOutcome.Cached;
-        return new DataCacheProviderResult<T>(entry.Value, outcome);
+            if (entry.MaterializationId == materializationId)
+                return new DataCacheProviderResult<T>(entry.Value, DataCacheProviderOutcome.Materialized);
+
+            // This call ran the factory and still received another value.
+            bool stale = replaced is not null;
+            if (stale)
+                entry.ServedAsFallback = true;
+
+            return new DataCacheProviderResult<T>(
+                entry.Value,
+                stale ? DataCacheProviderOutcome.Stale : DataCacheProviderOutcome.Cached)
+            {
+                // Another call can return the previous value while its refresh is running. During an eager refresh
+                // that value is valid, unless this call had to wait for the refresh.
+                IsFallback = entry.ServedAsFallback
+                    || (_refreshing.TryGetValue(entry.MaterializationId, out bool expired) && (expired || waited))
+            };
+        }
+        finally
+        {
+            // The mark on the entry comes first, so concurrent calls always see one of the two.
+            if (replaced is { } id)
+                _refreshing.TryRemove(id, out _);
+        }
+    }
+
+    private static async Task<(T Value, string[] Tags)> ProduceAsync<T>(
+        Func<CancellationToken, ValueTask<T>> factory,
+        Func<T, IReadOnlyList<string>>? tagSelector,
+        string[] tags,
+        CancellationToken cancellationToken)
+    {
+        T value = await factory(cancellationToken).ConfigureAwait(false);
+        if (tagSelector is null)
+            return (value, tags);
+
+        IReadOnlyList<string> finalTags = tagSelector(value);
+        ArgumentNullException.ThrowIfNull(finalTags);
+        string[] stored = finalTags as string[] ?? [.. finalTags];
+        return (value, stored);
+    }
+
+    /// <summary>
+    /// FusionCache dates a value from a background factory by its end, so an invalidation during the factory
+    /// is lost (https://github.com/ZiggyCreatures/FusionCache/issues/628). A probe entry produced by a normal
+    /// factory call is dated by its start. It becomes invalid by the same tags, including those invalidated
+    /// by other instances through the backplane.
+    /// </summary>
+    private static async Task<(T Value, string[] Tags, bool Invalidated)> RefreshAsync<T>(
+        IFusionCache fusion,
+        Func<CancellationToken, ValueTask<T>> factory,
+        Func<T, IReadOnlyList<string>>? tagSelector,
+        string[] tags,
+        CancellationToken cancellationToken)
+    {
+        string probeKey = "co3.2:refresh:" + Guid.NewGuid().ToString("N");
+        (T Value, string[] Tags) produced = (default!, tags);
+        ExceptionDispatchInfo? failure = null;
+        try
+        {
+            await fusion.GetOrSetAsync<bool>(
+                    probeKey,
+                    async (probe, token) =>
+                    {
+                        try
+                        {
+                            produced = await ProduceAsync(factory, tagSelector, tags, token).ConfigureAwait(false);
+                            probe.Tags = produced.Tags;
+                        }
+                        catch (Exception ex)
+                        {
+                            // Reported once, by the entry that is being refreshed.
+                            failure = ExceptionDispatchInfo.Capture(ex);
+                        }
+
+                        return true;
+                    },
+                    RefreshProbeOptions,
+                    tags,
+                    cancellationToken)
+                .ConfigureAwait(false);
+            failure?.Throw();
+
+            MaybeValue<bool> valid = await fusion.TryGetAsync<bool>(probeKey, RefreshProbeOptions, cancellationToken)
+                .ConfigureAwait(false);
+            return (produced.Value, produced.Tags, !valid.HasValue);
+        }
+        finally
+        {
+            await fusion.RemoveAsync(probeKey, RefreshProbeOptions, CancellationToken.None).ConfigureAwait(false);
+        }
     }
 
     /// <inheritdoc />

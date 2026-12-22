@@ -24,8 +24,6 @@ internal static class FusionEntryOptionsFactory
             ?? SecondsOrDefault(fusion?.HardTtlSeconds, 43200);
         TimeSpan failSafe = overlay?.FailSafe
             ?? SecondsOrDefault(fusion?.FailSafeSeconds, 86400);
-        TimeSpan jitter = overlay?.Jitter
-            ?? SecondsOrDefault(fusion?.JitterSeconds, 60);
         TimeSpan factorySoftTimeout = overlay?.FactorySoftTimeout
             ?? SecondsOrDefault(fusion?.FactorySoftTimeoutSeconds, 1);
         TimeSpan factoryHardTimeout = overlay?.FactoryHardTimeout
@@ -41,15 +39,17 @@ internal static class FusionEntryOptionsFactory
             ?? true;
 
         // Soft/data duration; cap by hard TTL when hard is shorter (defensive).
-        TimeSpan duration = opts.DataCacheTtl;
-        if (hardTtl > TimeSpan.Zero && duration > hardTtl)
-            duration = hardTtl;
+        TimeSpan duration = EffectiveDuration(opts.DataCacheTtl, hardTtl);
+        TimeSpan jitter = overlay?.Jitter
+            ?? (fusion?.JitterSeconds is int seconds ? SecondsOrDefault(seconds, 0) : DefaultJitter(duration));
 
         // Fail-safe must be explicitly enabled; FailSafeMaxDuration alone is ignored by FusionCache.
         bool failSafeEnabled = failSafe > TimeSpan.Zero;
 
         FusionCacheEntryOptions o = new()
         {
+            // One unit per entry, so an instance can limit its number of entries in memory.
+            Size = 1,
             Duration = duration,
             JitterMaxDuration = jitter < TimeSpan.Zero ? TimeSpan.Zero : jitter,
             IsFailSafeEnabled = failSafeEnabled,
@@ -75,6 +75,15 @@ internal static class FusionEntryOptionsFactory
 
         return o;
     }
+
+    internal static TimeSpan EffectiveDuration(TimeSpan dataTtl, TimeSpan hardTtl) =>
+        hardTtl > TimeSpan.Zero && dataTtl > hardTtl ? hardTtl : dataTtl;
+
+    /// <summary>10 % of the effective TTL, at most one minute. A fixed minute would multiply short TTLs.</summary>
+    internal static TimeSpan DefaultJitter(TimeSpan duration) =>
+        duration <= TimeSpan.Zero
+            ? TimeSpan.Zero
+            : TimeSpan.FromTicks(Math.Min(duration.Ticks / 10, TimeSpan.TicksPerMinute));
 
     private static TimeSpan SecondsOrDefault(int? seconds, int fallback)
     {

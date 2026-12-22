@@ -44,11 +44,15 @@ internal sealed class EdgeInvalidationObserver : ICacheInvalidationObserver
 
         var groups = new Dictionary<EdgeInvalidationTarget, HashSet<string>>();
         var captured = new Dictionary<string, (ResolvedEdgeInstance Instance, EdgeInvalidationTarget Target)>(StringComparer.OrdinalIgnoreCase);
+        List<string>? unmatched = null;
         foreach (string canonicalTag in context.Tags)
         {
             string? domain = TryGetDomain(canonicalTag);
             if (domain is null)
+            {
+                (unmatched ??= []).Add(canonicalTag);
                 continue;
+            }
             DomainEdgeOptions domainOptions = _domainOptions.GetDomainOptions(domain);
             if (!domainOptions.Enabled)
                 continue;
@@ -66,6 +70,13 @@ internal sealed class EdgeInvalidationObserver : ICacheInvalidationObserver
                 groups.Add(target, tags);
             }
             tags.Add(_projector.Project(instance.TagNamespace, canonicalTag));
+        }
+
+        if (unmatched is not null && _domainOptions is not DomainEdgeOptionsProvider { HasEnabledDomain: false })
+        {
+            context.Warnings.Add(
+                $"Edge was not purged for tag(s) {string.Join(", ", unmatched)}. Edge responses carry only domain and " +
+                "entity tags. Invalidate the domain, entity or entity kind as well.");
         }
 
         TimeoutException? timeout = null;
@@ -98,6 +109,8 @@ internal sealed class EdgeInvalidationObserver : ICacheInvalidationObserver
             encoded = FirstSegment(tag, CacheTags.EntityPrefix.Length);
         else if (tag.StartsWith(CacheTags.EntityKindPrefix, StringComparison.Ordinal))
             encoded = FirstSegment(tag, CacheTags.EntityKindPrefix.Length);
+        else if (tag.StartsWith(CacheTags.EntitySetPrefix, StringComparison.Ordinal))
+            encoded = FirstSegment(tag, CacheTags.EntitySetPrefix.Length);
 
         return string.IsNullOrEmpty(encoded) ? null : Uri.UnescapeDataString(encoded);
     }

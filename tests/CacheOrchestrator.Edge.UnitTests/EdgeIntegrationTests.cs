@@ -182,22 +182,44 @@ public class EdgeIntegrationTests
         provider.Metadata.Tags.Should().BeEmpty();
     }
 
-    [Fact]
-    public async Task InvalidationObserver_LocalEntity_EnqueuesProjectedTag()
+    [Theory]
+    [InlineData("domain:catalog")]
+    [InlineData("entity:catalog:products:42")]
+    [InlineData("entitykind:catalog:products")]
+    [InlineData("entityset:catalog:products")]
+    public async Task InvalidationObserver_LocalTag_EnqueuesProjectedTag(string tag)
     {
         TestProvider provider = new();
         (_, EdgeInvalidationObserver sut, RecordingQueue queue) = Create(provider);
         var context = new CacheInvalidationContext(
             CacheInvalidationKind.Entity,
             "catalog/products/42",
-            ["entity:catalog:products:42"],
+            [tag],
             CacheInvalidationOrigin.Local);
         var result = new CacheInvalidationResult("catalog/products/42", context.Tags, true, true);
 
         await sut.OnAfterInvalidateAsync(context, result, TestContext.Current.CancellationToken);
 
         queue.Jobs.Should().ContainSingle();
-        queue.Jobs[0].Tags.Should().ContainSingle().Which.Should().StartWith("coe1-");
+        queue.Jobs[0].Tags.Should().Equal(new EdgeTagProjector().Project("test", tag));
+    }
+
+    [Fact]
+    public async Task InvalidationObserver_CustomTag_AddsWarningAndStillPurgesTheOthers()
+    {
+        TestProvider provider = new();
+        (_, EdgeInvalidationObserver sut, RecordingQueue queue) = Create(provider);
+        var context = new CacheInvalidationContext(
+            CacheInvalidationKind.Tags,
+            "domain:catalog,custom:batch-7",
+            ["domain:catalog", "custom:batch-7"],
+            CacheInvalidationOrigin.Local);
+        var result = new CacheInvalidationResult(context.Scope, context.Tags, true, true);
+
+        await sut.OnAfterInvalidateAsync(context, result, TestContext.Current.CancellationToken);
+
+        queue.Jobs.Should().ContainSingle().Which.Tags.Should().ContainSingle();
+        context.Warnings.Should().ContainSingle().Which.Should().Contain("custom:batch-7").And.NotContain("domain:catalog");
     }
 
     [Fact]

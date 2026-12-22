@@ -15,7 +15,7 @@ using System.Text;
 namespace CacheOrchestrator.DataCache;
 
 /// <summary>
-/// Default high-performance key generator using XxHash3.
+/// Default high-performance key generator using XxHash128.
 /// </summary>
 public sealed class DefaultDomainKeyGenerator : IDomainKeyGenerator
 {
@@ -69,7 +69,7 @@ public sealed class DefaultDomainKeyGenerator : IDomainKeyGenerator
         ArgumentNullException.ThrowIfNull(opts);
         ArgumentNullException.ThrowIfNull(http);
 
-        XxHash3 hasher = new();
+        XxHash128 hasher = new();
 
         Span<byte> byteBuffer = stackalloc byte[512];
         Span<char> charBuffer = stackalloc char[256];
@@ -90,7 +90,7 @@ public sealed class DefaultDomainKeyGenerator : IDomainKeyGenerator
                 lowercase: false);
 
             // 0. Entity identity (CRUD) — both kind and id are required; no id-only key shape.
-            // Lookup string is co3.1:…:e:{hash}; kind/id are hash material only (tags carry them for purge).
+            // Lookup string is co3.2:…:e:{hash}; kind/id are hash material only (tags carry them for purge).
             ICacheOrchestratorFeature? feature = http.Features.Get<ICacheOrchestratorFeature>();
             if (shape != DomainCacheKeyShape.Url
                 && feature?.EntityKind is { Length: > 0 } entityKind
@@ -107,11 +107,11 @@ public sealed class DefaultDomainKeyGenerator : IDomainKeyGenerator
                 if (opts.DataCacheVaryOnPublicAddress)
                     AppendPublicAddress(hasher, http, ref byteBuffer, ref rentedBytes, ref charBuffer, ref rentedChars);
 
-                ulong resourceHash = hasher.GetCurrentHashAsUInt64();
+                UInt128 resourceHash = hasher.GetCurrentHashAsUInt128();
                 return string.Create(
                     null,
                     stackalloc char[160],
-                    $"{opts.CoreOptions.PhysicalKeyPrefix}e:{resourceHash:x16}");
+                    $"{opts.CoreOptions.PhysicalKeyPrefix}e:{resourceHash:x32}");
             }
 
             // A distinct prefix separates URL keys from the previous route/path-only generation.
@@ -166,8 +166,8 @@ public sealed class DefaultDomainKeyGenerator : IDomainKeyGenerator
             if (opts.DataCacheVaryOnPublicAddress)
                 AppendPublicAddress(hasher, http, ref byteBuffer, ref rentedBytes, ref charBuffer, ref rentedChars);
 
-            ulong hash = hasher.GetCurrentHashAsUInt64();
-            return string.Create(null, stackalloc char[160], $"{opts.CoreOptions.PhysicalKeyPrefix}u:{hash:x16}");
+            UInt128 hash = hasher.GetCurrentHashAsUInt128();
+            return string.Create(null, stackalloc char[160], $"{opts.CoreOptions.PhysicalKeyPrefix}u:{hash:x32}");
         }
         finally
         {
@@ -179,7 +179,7 @@ public sealed class DefaultDomainKeyGenerator : IDomainKeyGenerator
     }
 
     private static void AppendPublicAddress(
-        XxHash3 hasher,
+        XxHash128 hasher,
         HttpContext http,
         ref Span<byte> byteBuffer,
         ref byte[]? rentedBytes,
@@ -194,7 +194,7 @@ public sealed class DefaultDomainKeyGenerator : IDomainKeyGenerator
     }
 
     private static void AppendIdentityMaterial(
-        XxHash3 hasher,
+        XxHash128 hasher,
         HttpContext http,
         ref Span<byte> byteBuffer,
         ref byte[]? rentedBytes,
@@ -222,7 +222,7 @@ public sealed class DefaultDomainKeyGenerator : IDomainKeyGenerator
     }
 
     private static void AppendVaryMaterial(
-        XxHash3 hasher,
+        XxHash128 hasher,
         HttpContext http,
         DomainHttpCacheOptions opts,
         CacheVaryMaterial vary,
@@ -265,7 +265,6 @@ public sealed class DefaultDomainKeyGenerator : IDomainKeyGenerator
         }
 
         // Header names (non-sensitive): hash current request values.
-        // Accept-Encoding uses the historical "|e:" prefix so existing keys stay stable when only encoding varies.
         for (int i = 0; i < vary.HeaderNames.Count; i++)
         {
             string headerName = vary.HeaderNames[i];
@@ -302,7 +301,7 @@ public sealed class DefaultDomainKeyGenerator : IDomainKeyGenerator
     }
 
     private static void AppendSortedValues(
-        XxHash3 hasher,
+        XxHash128 hasher,
         IReadOnlyDictionary<string, string> values,
         string? keyPrefix,
         ref Span<byte> byteBuffer,
@@ -379,7 +378,7 @@ public sealed class DefaultDomainKeyGenerator : IDomainKeyGenerator
     }
 
     private static void AppendNamedValue(
-        XxHash3 hasher,
+        XxHash128 hasher,
         string key,
         string value,
         string? keyPrefix,
@@ -409,10 +408,10 @@ public sealed class DefaultDomainKeyGenerator : IDomainKeyGenerator
     }
 
     [MethodImpl(MethodImplOptions.AggressiveInlining)]
-    private static void AppendRaw(XxHash3 hasher, ReadOnlySpan<byte> data) => hasher.Append(data);
+    private static void AppendRaw(XxHash128 hasher, ReadOnlySpan<byte> data) => hasher.Append(data);
 
     private static void AppendString(
-        XxHash3 hasher,
+        XxHash128 hasher,
         string? value,
         ref Span<byte> byteBuffer,
         ref byte[]? rentedBytes,
@@ -461,7 +460,7 @@ public sealed class DefaultDomainKeyGenerator : IDomainKeyGenerator
     }
 
     private static void AppendStringValues(
-        XxHash3 hasher,
+        XxHash128 hasher,
         StringValues values,
         ref Span<byte> byteBuffer,
         ref byte[]? rentedBytes,

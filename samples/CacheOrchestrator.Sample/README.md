@@ -53,6 +53,18 @@ This playground can write `appsettings.json` from the browser. That is for this 
 
 ## Reading responses
 
+The label next to each domain shows its server layers and their TTLs, read from the current settings. Data Cache reads **not used** where the endpoint does not call it, as for promotions. In the labs the label also names the provider. **Try** under a step tells you how long to wait before a layer expires, and one sentence in each response says which layer answered.
+
+TTLs are shorter than in the guide, so you can see entries expire. They keep the same order, client before Output Cache before Data Cache:
+
+| Domain | Client | Output Cache | Data Cache |
+|--------|--------|--------------|------------|
+| `promotions` | 10 s | 20 s | not used |
+| `catalog` | 10 s | 20 s | 60 s |
+| `product-search`, `vary-demo` | 10 s | 30 s | 60 s |
+
+Labs 03–05 keep `catalog` longer (45 s in Output Cache, 120 s in Data Cache), so you have time to compare two instances.
+
 Each playground tab keeps its own response history and request count. Switching tabs preserves the other histories; **Clear log** clears only the active tab.
 
 **Disable browser HTTP cache** is enabled by default and uses Fetch `cache: 'no-store'`. This bypasses browser cache only; it does not disable Output Cache or Data Cache on the server. Uncheck it to demonstrate client `max-age` and **BROWSER-CACHE**.
@@ -80,8 +92,8 @@ Cloudflare maps `HIT` to **EDGE-HIT**, `STALE` / `UPDATING` / `REVALIDATED` to *
 
 Open the **Getting started** tab and work through its three numbered steps:
 
-- Fetch promotions twice to see the Output Cache hit.
-- Fetch product `42` twice to see Data Cache and Output Cache working together.
+- Fetch promotions twice to see the Output Cache hit. **Invalidate domain** clears it before its TTL ends.
+- Fetch product `42` twice to see the Output Cache hit. Wait 20 seconds and fetch again: Output Cache has expired, but Data Cache still has the product (**OC-MISS DC-HIT**).
 - Enter a new price and select **Update price**. The `PUT` writes the value to SQLite and invalidates `products/42`; the next GET misses the server caches and returns the new price.
 
 Suggested UI flow: promotions twice → product twice → update price → product once.

@@ -115,7 +115,7 @@ Request state lives on **`ICacheOrchestratorFeature`** via `HttpContext.Features
 6. On hit → `ServeFromCacheAsync` marks disposition.  
 7. On response start → client `Cache-Control` and optional `X-CacheOrchestrator` (`Cache:EmitDiagnosticsHeaders` defaults to `false`).
 
-**Not cached:** methods without an identity binding when identity metadata is present (and non-GET/HEAD when identity metadata is absent), identity material null / content-hash oversize, `Cache-Control: no-store`, authenticated / `Authorization`, disabled domain, non-cacheable status codes, `Set-Cookie` responses. Opt-in non-GET via endpoint cache identity — [cache-identity.md](../reference/cache-identity.md).
+**Not cached:** methods without an identity binding when identity metadata is present (and non-GET/HEAD when identity metadata is absent), identity material null / content-hash oversize, `Cache-Control: no-store`, authenticated / `Authorization`, disabled domain, non-cacheable status codes, `Set-Cookie` responses, responses built from a fail-safe value (`CacheFactoryExecutionFeature.UsedFallbackValue`), responses whose tags were invalidated meanwhile (`OutputCacheLateResponseGuard`). Opt-in non-GET via endpoint cache identity — [cache-identity.md](../reference/cache-identity.md).
 
 ## Request flow — Data Cache
 

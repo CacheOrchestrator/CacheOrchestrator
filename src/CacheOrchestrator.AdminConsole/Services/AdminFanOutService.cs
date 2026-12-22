@@ -158,7 +158,10 @@ public sealed class AdminFanOutService
                 if (!o.Succeeded || o.Value is null)
                     continue;
                 foreach (AdminDomainConfigDto d in o.Value)
-                    map.TryAdd(d.Name, d);
+                {
+                    if (!map.TryAdd(d.Name, d) && d.LastInvalidationUtc > (map[d.Name].LastInvalidationUtc ?? DateTimeOffset.MinValue))
+                        map[d.Name].LastInvalidationUtc = d.LastInvalidationUtc;
+                }
             }
 
             data = map.Values.OrderBy(d => d.Name, StringComparer.Ordinal).ToArray();
@@ -179,14 +182,14 @@ public sealed class AdminFanOutService
         ProbeDistributionAsync(GetConfiguredInstances(), cancellationToken);
 
     private async Task<ClusterDistributionCapabilityDto> ProbeDistributionAsync(
-        IReadOnlyList<AdminInstanceOptions> all, CancellationToken cancellationToken)
+        IReadOnlyList<AdminInstanceOptions> all, CancellationToken cancellationToken, bool skipKnownDown = true)
     {
         List<InstanceCallOutcome<AdminApiClusterInfoDto>> outcomes =
             await FanOutAsync(
                     all,
                     _client.GetClusterInfoAsync,
                     cancellationToken,
-                    skipKnownDown: true)
+                    skipKnownDown)
                 .ConfigureAwait(false);
         // Cluster info may be missing when the bus is off — do not mark instances Down.
         // A successful probe still refreshes reachability as Up.
@@ -262,7 +265,7 @@ public sealed class AdminFanOutService
                     plan.Targets,
                     (inst, ct) => _client.InvalidateAsync(inst, body, ct),
                     cancellationToken,
-                    skipKnownDown: true)
+                    skipKnownDown: false)
                 .ConfigureAwait(false);
         RecordDataOutcomes(outcomes);
 
@@ -300,7 +303,7 @@ public sealed class AdminFanOutService
                     plan.Targets,
                     (inst, ct) => _client.SetVersionAsync(inst, domain, body, ct),
                     cancellationToken,
-                    skipKnownDown: true)
+                    skipKnownDown: false)
                 .ConfigureAwait(false);
         ConfirmMutations(outcomes, domain, body.Version);
         RecordDataOutcomes(outcomes);
@@ -359,7 +362,7 @@ public sealed class AdminFanOutService
                     plan.Targets,
                     (inst, ct) => _client.PatchSettingsAsync(inst, domain, body, ct),
                     cancellationToken,
-                    skipKnownDown: true)
+                    skipKnownDown: false)
                 .ConfigureAwait(false);
         ConfirmMutations(outcomes, domain, null, body.Settings);
         RecordDataOutcomes(outcomes);
@@ -533,8 +536,9 @@ public sealed class AdminFanOutService
     private async Task<WriteDistributionPlan> PlanWriteDistributionAsync(CancellationToken cancellationToken)
     {
         IReadOnlyList<AdminInstanceOptions> all = GetConfiguredInstances();
+        // A single origin decides between bus and local delivery, so a cached outage must not hide its bus.
         ClusterDistributionCapabilityDto capability =
-            await ProbeDistributionAsync(all, cancellationToken).ConfigureAwait(false);
+            await ProbeDistributionAsync(all, cancellationToken, skipKnownDown: all.Count > 1).ConfigureAwait(false);
 
         if (capability.BusAvailable)
         {
@@ -569,6 +573,7 @@ public sealed class AdminFanOutService
     /// <summary>
     /// Parallel fan-out. When <paramref name="skipKnownDown"/> is true, instances marked Down
     /// within the re-probe window return a failed outcome immediately (no HTTP / no timeout wait).
+    /// Writes always contact every instance: one that has just recovered would otherwise miss the change.
     /// </summary>
     private async Task<List<InstanceCallOutcome<T>>> FanOutAsync<T>(
         IReadOnlyList<AdminInstanceOptions> instances,

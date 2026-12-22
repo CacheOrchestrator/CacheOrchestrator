@@ -102,6 +102,7 @@ Effective namespaces:
 |----------|-------------|
 | `Provider` | Must match a registered backend (`InMemory` always; `Redis` after `AddRedisBackend()`; `FusionCache` for Output Cache after `AddFusionCacheOutputCacheBackend`; custom via `AddOutputCacheBackend` or `AddFusionCacheBackend`) |
 | `Namespace` | Optional key prefix override |
+| `MaxMemoryEntries` | `DataCacheInstances` with FusionCache only. Maximum number of entries kept in process memory. Default: no limit |
 | `{Backend}.*` | Backend-specific block (read by the backend package, e.g. `Redis`, `SqlServer`) |
 
 ## Edge cache (`CacheOrchestrator.Edge` package)
@@ -174,7 +175,9 @@ These knobs are **application-side L2 resilience** (how long Fusion waits on dis
 |----------|---------|-------------|
 | `SoftTimeoutSeconds` | 1 | Distributed soft timeout |
 | `HardTimeoutSeconds` | 2 | Distributed hard timeout |
-| `CircuitBreakerSeconds` | 5 | Distributed circuit breaker |
+| `CircuitBreakerSeconds` | 5 | Distributed circuit breaker. Also the pause after a failed Redis Output Cache operation; `0` turns that pause off |
+
+Reads and invalidations by tag use the same timeouts. The behavior of the Redis Output Cache during an outage is described in [backends.md](backends.md#when-redis-is-unavailable).
 
 ## Domain settings (`DomainDefaults` and each `Domains` entry)
 
@@ -190,6 +193,12 @@ For one domain, the Core and ASP.NET Core options providers resolve values in th
 4. Library defaults.
 
 `CacheOrchestrator.Core` produces an immutable `DomainCacheOptions` snapshot for domain identity and Data Cache policy. `CacheOrchestrator.AspNetCore` composes it into `DomainHttpCacheOptions` for Output Cache, Client Cache, authentication, vary, ETag, and HTTP Data Cache key policy. A request reuses its HTTP snapshot; configuration reloads and later overlays affect newly resolved requests, not values already attached to the current request. Core, HTTP and Fusion replace their snapshot-cache generation on reload. Resolutions already in flight may finish against the previous generation, but cannot repopulate the current generation with stale settings. Provider and connection sections such as `OutputCache`, `DataCacheInstances`, and `Redis` are host composition settings and do not participate in this per-domain merge.
+
+### Invalid configuration while the application runs
+
+An invalid value at startup stops the application. After startup, a reload is accepted only when all CacheOrchestrator settings are valid, including those of the installed Data Cache, HttpBus and Edge packages. Otherwise the whole reload is ignored: requests keep the last valid configuration and the log contains one error that names the setting. Correct the file and the complete change applies.
+
+An ignored reload also leaves an old Admin API key in use. After you rotate a key, check that the new key works.
 
 ### Domain-setting change activation and invalidation
 
@@ -210,7 +219,7 @@ The Admin settings PATCH accepts `applyImmediately: true` for the optional actio
 | `AuthBypassMode`, `VaryOutputCacheByUser`, `TreatAuthorizationAsAuthSignal`, `AuthVaryIncludeAuthorizationHash`, `VaryByAuthClaims` | New OC/DC key-policy generation; stricter bypass also takes effect on new requests | Same; Edge is additionally purged where the change is an Edge safety rule |
 | `VaryByAccept`, `AcceptNormalizationList`, `VaryByAcceptLanguage`, `AcceptLanguageNormalizationList`, `VaryByHeaders`, `VaryByQueryKeys`, `IgnoreQueryKeys`, `VaryByCookies` | New OC/DC key-policy generation. Edge is automatically purged for changed header or cookie dimensions (`VaryByAccept`, `VaryByAcceptLanguage`, `VaryByHeaders`, `VaryByCookies`) | Same |
 | `EmitResponseVary` | `false → true` automatically purges enabled Edge; other changes affect new responses | Same |
-| `DataCache.RespectAuthBypass`, `DataCache.VaryOnPublicAddress`, `DataCache.VaryOnEncoding` | Relevant DC bypass/key-policy changes apply immediately; old key generation expires naturally | Same |
+| `DataCache.RespectAuthBypass`, `DataCache.VaryOnPublicAddress`, `DataCache.VaryOnEncoding`, `DataCache.VaryByAccept` | Relevant DC bypass/key-policy changes apply immediately; old key generation expires naturally | Same |
 | `OutputCache.VaryByHost`, `OutputCache.EncodingNormalizationList` | New OC key-policy generation; old generation expires naturally | Same |
 | `DataCache.Enabled`, `OutputCache.Enabled` | Disabling bypasses the layer immediately, but retained entries expire naturally | Disabling also evicts that domain from the affected layer; enabling does not evict |
 | `DataCache.Instance` | New requests use the new instance; entries in the old instance expire naturally | Same |
@@ -235,7 +244,7 @@ If an operator needs stronger semantics than the automatic or optional rules pro
 
 | JSON section | Portable? | Meaning |
 |--------------|-----------|---------|
-| `DataCache` | `CacheOrchestrator.Core` + `CacheOrchestrator.AspNetCore` | Core: enable, instance, TTL. AspNetCore HTTP keys under the same object: `RespectNoStore`, `VaryOnEncoding`, `VaryOnPublicAddress` — Fusion **or** Hybrid |
+| `DataCache` | `CacheOrchestrator.Core` + `CacheOrchestrator.AspNetCore` | Core: enable, instance, TTL. AspNetCore HTTP keys under the same object: `RespectNoStore`, `VaryOnEncoding`, `VaryOnPublicAddress`, `VaryByAccept` — Fusion **or** Hybrid |
 | `OutputCache` | `CacheOrchestrator.AspNetCore` | HTTP response cache TTL and Output Cache behavior |
 | `ClientCache` | `CacheOrchestrator.AspNetCore` | Browser / CDN `Cache-Control` (+ schedule) |
 | `FusionCache` | `CacheOrchestrator.FusionCache` only | Hard TTL, fail-safe, factory timeouts, jitter, … |
@@ -252,7 +261,7 @@ If an operator needs stronger semantics than the automatic or optional rules pro
 | `VaryByAuthClaims` | null | Claim types for auth-user material |
 | `RequireAllAuthClaims` | false | Require an authenticated primary identity with one nonblank value per selected claim. Enforces server bypass on incomplete identities, client no-store and no generated ETag. See [auth variation](vary.md). |
 | `DataCacheRespectAuthBypass` | **true** | Data Cache skips when the Output Cache authentication bypass would fire. Set `false` only for caller-independent shared data. |
-| `VaryByAccept` / `VaryByAcceptLanguage` | true / false | Content negotiation / locale vary |
+| `VaryByAccept` / `VaryByAcceptLanguage` | true / false | Content negotiation / locale vary. The `VaryByAccept` default covers Output Cache only; an explicit value also covers the Data Cache |
 | `AcceptNormalizationList` / `AcceptLanguageNormalizationList` | null (raw header) | Canonical single-token spellings; composite negotiation, quality, wildcards, and parameters remain intact — [vary.md](vary.md) |
 | `VaryByHeaders` / `VaryByCookies` | null | Header/cookie **name** allowlists — [vary.md](vary.md) |
 | `VaryByQueryKeys` | null | `null` = all non-tracking query keys; `[]` = none; non-empty = allowlist |
@@ -273,7 +282,7 @@ If an operator needs stronger semantics than the automatic or optional rules pro
 |----------|----------|-------------|
 | `Enabled` | true | Enable Data Cache for the domain |
 | `Instance` | `default` | Key in `DataCacheInstances` |
-| `TtlSeconds` | `3800` | Logical Data Cache TTL in seconds (Fusion soft/`Duration`; Hybrid expiration) |
+| `TtlSeconds` | `3800` | Logical Data Cache TTL in seconds (Fusion soft/`Duration`; Hybrid expiration). `0` stores nothing |
 
 ### `DataCache` (HTTP-only `CacheOrchestrator.AspNetCore`)
 
@@ -282,19 +291,20 @@ Same JSON object as portable `DataCache`; bound by `CacheOrchestrator.AspNetCore
 | Property | Default* | Description |
 |----------|----------|-------------|
 | `RespectNoStore` | true | Skip Data Cache when request has `Cache-Control: no-store` |
-| `VaryOnEncoding` | true | Include Accept-Encoding in the Data Cache key |
-| `VaryOnPublicAddress` | true | Include scheme + host in the Data Cache key |
+| `VaryOnEncoding` | false | Include Accept-Encoding in the Data Cache key |
+| `VaryOnPublicAddress` | false | Include scheme + host in the Data Cache key. Set it to `true` when cached values depend on the request host, for example a [tenant per host name](data-cache.md) |
+| `VaryByAccept` | explicit shared `VaryByAccept`, otherwise false | Include `Accept` in the Data Cache key. Needed only when the factory returns a different value per media type |
 
 ### `OutputCache` (nested under domain)
 
 | Property | Default* | Description |
 |----------|----------|-------------|
 | `Enabled` | true | Enable Output Cache for the domain |
-| `TtlSeconds` | `3700` | Server-side output entry TTL in seconds |
+| `TtlSeconds` | `3700` | Server-side output entry TTL in seconds. `0` stores nothing |
 | `VaryByHost` | **true** | Output Cache `VaryByHost` (host + port) |
 | `CacheableStatusCodes` | `[200]` | Status codes allowed to store |
 | `EncodingNormalizationList` | `br`, `gzip` | Prefer these Accept-Encoding values |
-| `ETagMode` | `Auto` | `Auto` selects `Version` for domain-only endpoints and `None` for entity details and collections. Explicit modes are `Version`, `None` and `Resource`. See [domain-profiles.md](../guide/domain-profiles.md). |
+| `ETagMode` | `Auto` | `Auto` gives each response stored in Output Cache its own ETag and emits none when Output Cache is not used. Explicit modes are `Version`, `None` and `Resource`. See [domain-profiles.md](../guide/domain-profiles.md). |
 
 ### `ClientCache` — [Client Cache Schedule](../guide/client-cache-schedule.md)
 
@@ -318,13 +328,15 @@ Bound from `Cache:DomainDefaults:FusionCache` / `Cache:Domains:{name}:FusionCach
 | `HardTtlSeconds` | `43200` | Caps base `DataCache.TtlSeconds`; 0 disables this cap. It does not cap jitter or fail-safe retention |
 | `FailSafeSeconds` | `86400` | Total fail-safe retention horizon from materialization, not an additional stale duration; 0 disables fail-safe. When enabled, must be at least the capped base Data Cache duration |
 | `EagerRefreshRatio` | 0 | Eager refresh threshold. **`0` = disabled**; values in `(0, 1)` allowed; `>= 1` fails validation |
-| `JitterSeconds` | `60` | Max jitter on duration (seconds) |
+| `JitterSeconds` | 10 % of the effective Data Cache TTL, at most `60` | Max random time added to each entry's duration, so entries filled together do not expire together. An explicit value applies as written, whatever the TTL |
 | `FactorySoftTimeoutSeconds` | `1` | Factory soft timeout (seconds) |
 | `FactoryHardTimeoutSeconds` | `5` | Factory hard timeout (seconds) |
 | `AllowBackgroundDistributed` | true | Fusion may complete L2 I/O in the background |
 | `AllowBackgroundBackplane` | true | Fusion may publish backplane messages in the background |
 
-`MaxItemBytes` and its runtime-overlay key were removed for 3.0. The beta setting assigned a fixed native cache weight; it never measured or limited payload bytes. Remove it from configuration (including a value of `0`); Fusion configuration validation rejects the old key. CacheOrchestrator exposes no replacement size setting or size-limit capability. Applications that require memory budgets must configure and own them through the underlying cache engine. The native [memory-cache size contract](https://learn.microsoft.com/en-us/aspnet/core/performance/caching/memory#use-setsize-size-and-sizelimit-to-limit-cache-size) uses application-defined units.
+`MaxItemBytes` and its runtime-overlay key were removed for 3.0. The beta setting assigned a fixed native cache weight; it never measured or limited payload bytes. Remove it from configuration (including a value of `0`); Fusion configuration validation rejects the old key. CacheOrchestrator has no byte limit. To bound the number of entries a FusionCache instance keeps in process memory, set `Cache:DataCacheInstances:{name}:MaxMemoryEntries`. The default is no limit. Entries above the limit are not kept in memory; Redis L2 still stores them. Invalidation markers do not count. The setting is read at startup and HybridCache ignores it.
+
+Each FusionCache instance owns its memory cache. It does not use the `IMemoryCache` that the application registers, so a `SizeLimit`, `Clear` or `Compact` on one has no effect on the other.
 
 ## Resolved runtime snapshots
 
@@ -424,7 +436,7 @@ Fusion-only knobs stay on `DomainFusionCacheSettings` (`CacheOrchestrator.Fusion
 The JSON shape remains unified. `Cache:DomainDefaults` and `Cache:Domains:{domain}` are bound to package-owned models from the same configuration section:
 
 - `CacheOrchestrator.Core` owns `Version` and portable `DataCache.Enabled`, `Instance`, and `TtlSeconds`.
-- `CacheOrchestrator.AspNetCore` owns `OutputCache`, `ClientCache`, authentication/vary/ETag settings, and HTTP-only `DataCache.RespectNoStore`, `VaryOnPublicAddress`, and `VaryOnEncoding`.
+- `CacheOrchestrator.AspNetCore` owns `OutputCache`, `ClientCache`, authentication/vary/ETag settings, and HTTP-only `DataCache.RespectNoStore`, `VaryOnPublicAddress`, `VaryOnEncoding`, and `VaryByAccept`.
 - `CacheOrchestrator.FusionCache` owns the nested `FusionCache` tuning section.
 
 This split does not change any `appsettings.json` key.

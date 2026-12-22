@@ -44,7 +44,7 @@ internal sealed class CacheOrchestratorService : ICacheOrchestrator
 
         DomainCacheOptions opts = request.PinnedOptions ?? _domainOptions.GetOrCreateDomainOptions(request.Domain);
 
-        if (!opts.DataCacheEnabled)
+        if (!opts.StoresData)
         {
             if (_logger.IsEnabled(LogLevel.Debug))
                 _logger.LogDebug("Data cache off for domain {Domain}; factory runs uncached.", opts.Domain);
@@ -68,7 +68,7 @@ internal sealed class CacheOrchestratorService : ICacheOrchestrator
                     cancellationToken)
                 .ConfigureAwait(false);
             EnsureKnownOutcome(result.Outcome);
-            request.OutcomeObserver?.Invoke(result.Outcome);
+            request.OutcomeObserver?.Invoke(result.Outcome, result.IsFallback);
             activity?.SetTag("cache.result", OutcomeTag(result.Outcome));
             return result.Value;
         }
@@ -97,7 +97,7 @@ internal sealed class CacheOrchestratorService : ICacheOrchestrator
 
         DomainCacheOptions opts = request.PinnedOptions ?? _domainOptions.GetOrCreateDomainOptions(request.Domain);
 
-        if (!opts.DataCacheEnabled)
+        if (!opts.StoresData)
         {
             if (_logger.IsEnabled(LogLevel.Debug))
                 _logger.LogDebug("Data cache off for domain {Domain}; factory runs uncached.", opts.Domain);
@@ -125,7 +125,7 @@ internal sealed class CacheOrchestratorService : ICacheOrchestrator
                     cancellationToken)
                 .ConfigureAwait(false);
             EnsureKnownOutcome(result.Outcome);
-            request.OutcomeObserver?.Invoke(result.Outcome);
+            request.OutcomeObserver?.Invoke(result.Outcome, result.IsFallback);
 
             FootprintCacheBox<T?> box = NormalizeBox(result.Value);
 
@@ -145,7 +145,7 @@ internal sealed class CacheOrchestratorService : ICacheOrchestrator
     }
 
     /// <summary>
-    /// Physical key: <c>co3.1:{escapedDomain}:{versionHex}:{logicalKey}</c>.
+    /// Physical key: <c>co3.2:{escapedDomain}:{versionHex}:{logicalKey}</c>.
     /// </summary>
     internal static string BuildPhysicalKey(DomainCacheOptions opts, string logicalKey)
         => string.Concat(opts.PhysicalKeyPrefix, logicalKey);

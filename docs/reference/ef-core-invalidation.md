@@ -32,7 +32,10 @@ Row identity is always `(domain, entityKind, resourceId)`:
 ```text
 entity:store:products:42
 entitykind:store:products
+entityset:store:products
 ```
+
+The last tag marks lists of the kind. Details do not carry it.
 
 The EF package only maps a CLR type → `(domain, entityKind)` and the primary key → `resourceId`. It then calls `ICacheOrchestratorInvalidator`. Multi-instance behaviour is whatever that invalidator already does (local only, Redis Fusion backplane, and/or `CacheOrchestrator.HttpBus`).
 
@@ -49,16 +52,24 @@ SavedChanges                    SaveChangesFailed
 Owning transaction commits (or save already committed)
         │
         ▼
-InvalidateEntitiesAsync  or  InvalidateEntityKindAsync (OnBulk)
+InvalidateEntitiesAsync + InvalidateEntitySetsAsync  or  InvalidateEntityKindAsync (OnBulk)
         │
         ├─ local Output Cache + Data Cache tag purge
         ├─ Fusion Redis backplane  (if Redis Fusion L2 is configured — drops peer L1)
         └─ HttpBus                 (if CacheOrchestrator.HttpBus is configured — peer ApplyLocal)
 ```
 
+### Lists of the same kind
+
+A new row, a deleted row or a changed sort value can alter a list that never contained that row. After every commit the package therefore also clears cached **lists of the changed kind**. Details of other rows stay cached.
+
+This covers endpoints bound with a kind and no resource id, such as `CacheOutputWithDomain("store", "products")`, and entries written by `GetOrSetEntitySetAsync` or `GetOrCreateEntitySetAsync`. It does not cover lists tagged only with the domain, or lists of another kind that show this one. Give those lists a kind, or a [footprint](entity-footprint.md).
+
+Set `InvalidateEntitySets` to `false` when writes are so frequent that lists would rarely be served from the cache and a delay up to the TTL is acceptable.
+
 ### Related cache entries (footprint tags)
 
-EF does not walk FK graphs or `DependsOn` / `Members`. It only purges tags for the mapped `(domain, entityKind, id)`. Related entries disappear when they were **tagged at cache-write time** — for example a product detail that depended on a brand:
+EF does not walk FK graphs or `DependsOn` / `Members`. It only purges tags for the mapped `(domain, entityKind, id)` and the lists of that kind. Related entries disappear when they were **tagged at cache-write time** — for example a product detail that depended on a brand:
 
 ```csharp
 return EntityCache.Create(productDetailDto)
@@ -207,7 +218,7 @@ The EF package does not talk to Redis or the Bus. It only calls `ICacheOrchestra
 |----------|-------------------------------|
 | Single process | Local Output Cache + Data Cache only |
 | Redis Fusion L2 + backplane | Shared L2 purged; other nodes drop L1 via Fusion backplane |
-| `CacheOrchestrator.HttpBus` (InMemory multi-node) | One `InvalidateCommand` per `(domain, entityKind)` group; peers ApplyLocal |
+| `CacheOrchestrator.HttpBus` (InMemory multi-node) | One `InvalidateCommand` for the entities and one for the lists per `(domain, entityKind)` group; peers ApplyLocal |
 | Neither | Other nodes keep stale L1 until TTL / Version |
 
 Use the same `entityKind` and tag shape on every node. Mismatched tag formats do not match across the cluster.
@@ -225,6 +236,7 @@ Operational flags only. Bound from the same root section as `AddCacheOrchestrato
 | `Enabled` | `true` | Master switch |
 | `BulkThreshold` | `20` | Id count that triggers `OnBulk` |
 | `OnBulk` | `Kind` | `Entities` · `Kind` · `Domain` |
+| `InvalidateEntitySets` | `true` | Also clear cached lists of the changed kind |
 
 ---
 

@@ -44,6 +44,7 @@
 		<InternalsVisibleTo Include="CacheOrchestrator.Redis.UnitTests" />
 		<InternalsVisibleTo Include="CacheOrchestrator.AspNetCore.Redis.UnitTests" />
 		<InternalsVisibleTo Include="CacheOrchestrator.AspNetCore.Redis" />
+		<InternalsVisibleTo Include="CacheOrchestrator.AspNetCore.FusionCache" />
 		<InternalsVisibleTo Include="CacheOrchestrator.HttpBus.UnitTests" />
 		<InternalsVisibleTo Include="CacheOrchestrator.EFCore.Invalidation.UnitTests" />
 		<InternalsVisibleTo Include="CacheOrchestrator.Benchmarks" />

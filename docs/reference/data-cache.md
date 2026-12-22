@@ -128,7 +128,7 @@ app.MapGet("/api/products/{id:int}", async (HttpContext http, int id, IDomainDat
 await invalidator.InvalidateEntityAsync("store", "products", 42, cancellationToken);
 ```
 
-Tags for that detail entry: `domain:store`, `entity:store:products:42`, `entitykind:store:products`.
+Tags for that detail entry: `domain:store`, `entity:store:products:42`, `entitykind:store:products`. A list bound with the kind alone gets `entityset:store:products` instead of the entity tag.
 
 The same footprint model also covers lists, references, aggregates, nested collections, batch ids, aliases, derived data, and composites — via `EntityCache` / `EntitySet` (`Members`, `DependsOn`, `Alias`, `Miss`) and `GetOrSetEntitySetAsync`. Cookbook with use cases: **[entity-footprint.md](entity-footprint.md)**.
 
@@ -153,26 +153,32 @@ await cache.GetOrSetEntityAsync(http, factory, cancellationToken);
 
 ## Cache key
 
-`DefaultDomainKeyGenerator` builds a deterministic key (XxHash3).
+`DefaultDomainKeyGenerator` builds a deterministic key (XxHash128).
 
 With entity identity (`GetOrSetEntityAsync`):
 
 ```text
-co3.1:{escapedDomain}:{versionHex}:e:{hash}
+co3.2:{escapedDomain}:{versionHex}:e:{hash}
 ```
 
 URL-shaped (`GetOrSetAsync` / collections):
 
 ```text
-co3.1:{escapedDomain}:{versionHex}:u:{hash}
+co3.2:{escapedDomain}:{versionHex}:u:{hash}
 ```
 
 Hash material for URL-shaped keys includes:
 
 1. Route pattern and route values (or path)
 2. Query string (tracking parameters omitted: `utm_*`, `gclid`, …)
-3. `Accept-Encoding` if `DataCache.VaryOnEncoding`
-4. Scheme and host if `DataCache.VaryOnPublicAddress`
+3. `Accept` if `DataCache.VaryByAccept`, or if the shared `VaryByAccept` is set explicitly
+4. `Accept-Encoding` if `DataCache.VaryOnEncoding`
+5. Scheme and host if `DataCache.VaryOnPublicAddress`
+
+Items 3 to 5 are off by default. The Data Cache stores the value your factory returns, which normally does not depend on how the response is encoded or which host name the client used. All clients then share one entry. Output Cache still separates responses by host, `Accept` and `Accept-Encoding`.
+
+> [!WARNING]
+> **Set `DataCache.VaryOnPublicAddress` to `true` when the cached value depends on the request host.** This includes tenants selected by host name and factories that build absolute links from `Request.Host`. Without it, one tenant can receive another tenant's data. A domain without an explicit setting logs one warning when a second host reads it. The warning does not prevent sharing.
 
 Entity keys hash `entityKind` + `resourceId` (plus the same encoding / public-address flags when enabled), not path or query. The lookup string carries only the `u` / `e` marker and hash — kind and id stay in tags for invalidation.
 
@@ -225,7 +231,7 @@ Enable [diagnostic headers](observability.md#controlling-emission) to see `dc=` 
 |--------|---------|
 | `Hit` | Served from cache |
 | `Miss` | Factory ran; value stored |
-| `Stale` | Factory failed; fail-safe may serve stale (**Fusion**; Hybrid does not expose the same fail-safe model) |
+| `Stale` | Factory failed or exceeded the soft timeout, and fail-safe served the previous value (**Fusion**; Hybrid does not expose the same fail-safe model) |
 | `Bypass` | Skipped (for example `no-store`, or auth bypass when `DataCacheRespectAuthBypass`) |
 | `Off` | Data Cache disabled for the domain. The factory still runs and counts as a factory invocation (FA run). |
 | `Unresolved` | No domain resolved; factory ran uncached (also a factory invocation). |
@@ -253,13 +259,21 @@ Admin Console App's exclusive pipeline mix is **Output Cache hit + fresh Data Ca
 | `FusionCache.FactorySoftTimeoutSeconds` / `FactoryHardTimeoutSeconds` | `FactorySoftTimeout` / `FactoryHardTimeout` |
 | `FusionCache.AllowBackground*` | distributed and backplane background work |
 
+**Do not change a value that the cache returned.** L1 holds the object itself, not a copy. Every request in the process that hits the entry receives the same instance, so a change by one caller reaches the others. Return records or other immutable types, or copy the value before changing it.
+
+**Factories have five seconds by default.** After `FactoryHardTimeoutSeconds` the caller receives the expired value when fail-safe has one, otherwise an exception. The soft timeout of one second applies only when an expired value is available. Raise the hard timeout for slow reports or aggregations.
+
 Stampede protection and fail-safe stale serve come from FusionCache itself. Nested JSON schema: [configuration.md](configuration.md#fusioncache-cacheorchestratorfusioncache-only).
 
 Effective Fusion settings are merged and cached per normalized domain and runtime-override stamp. Prepared `FusionCacheEntryOptions` are also reused while the Core and Fusion snapshots are unchanged, so a normal L1 hit does not traverse Configuration Binder or rebuild entry options. Configuration reload and Admin overrides replace the cached snapshots.
 
 Footprint factories select their complete tags inside the Fusion factory context, before Fusion publishes that value. There is no second Core overwrite after a miss; background refresh carries the new members, dependencies and aliases with its value.
 
+**Output Cache and Edge do not store a fail-safe value.** After a failed or slow refresh, FusionCache keeps the previous value as valid for a throttle period of 30 seconds. Later reads in that period report `dc=hit`, and their responses are not stored either. During a source outage the requests therefore reach Data Cache instead of Output Cache or Edge. Browsers can keep such a response for their client TTL. This applies to reads through `IDomainDataCache`. An endpoint that calls `ICacheOrchestrator` directly has no such protection.
+
 The provider stores a small typed envelope around the application value so it can distinguish a value materialized by the current call from a cached or fail-safe stale value. Every node that shares that L2 store must run a build that understands the same envelope.
+
+A refresh of an existing value can finish in the background, after the soft timeout or with eager refresh. FusionCache dates such a value by its end and would keep it even when it was invalidated meanwhile. The provider therefore adds a short-lived memory entry named `co3.2:refresh:*` for each refresh and discards the refreshed value when that entry was invalidated. See [concurrent reads](invalidation.md#isolating-concurrent-entity-reads).
 
 ---
 
@@ -280,7 +294,7 @@ builder.Services.AddCacheOrchestratorHybridCache();
 - Optional L2: configure HybridCache / `IDistributedCache` as usual (outside this package) — not Fusion `AddRedisBackend`.
 - Prefer **Fusion** when you need fail-safe, eager refresh, or the full Fusion surface.
 
-Footprint-aware entries use a unique validity marker stored with their complete tags before the payload is published. A footprint hit refreshes the entry when the local HybridCache instance reports the marker as missing or invalid. The marker and payload both use the domain TTL and native L1/L2 storage. Each footprint hit costs one extra native lookup and each materialization writes one marker. Ordinary entries keep the direct path. After three consecutive invalidated generations, the current call runs its factory uncached to bound retry work.
+Footprint-aware entries use a unique validity marker stored with their complete tags before the payload is published. A footprint hit refreshes the entry when the local HybridCache instance reports the marker as missing or invalid. An entry whose tags were invalidated while its factory ran gets no marker, so the next read replaces it. The marker and payload both use the domain TTL and native L1/L2 storage. Each footprint hit costs one extra native lookup and each materialization writes one marker. Ordinary entries keep the direct path. After three consecutive invalidated generations, the current call runs its factory uncached to bound retry work.
 
 > [!IMPORTANT]
 > **A shared L2 does not invalidate another process's L1.** Suppose process B has cached a product and its marker. Process A invalidates a supplier tag attached only to the marker. B can still serve the old product until its local entry expires (up to `DataCache.TtlSeconds`) or B receives the invalidation. For prompt refresh, deliver the tag to every instance through [HttpBus](cluster-bus.md) and check peer results, or use [FusionCache with a backplane](invalidation.md#approach-2--redis-backplane-library-supported). For reads that must exclude older fills, see [entity revisions](invalidation.md#isolating-concurrent-entity-reads).

@@ -95,6 +95,12 @@ public sealed class CacheOrchestratorOptions
         public string Provider { get; set; } = "InMemory";
 
         /// <summary>
+        /// Maximum number of entries this instance keeps in process memory (FusionCache L1).
+        /// Null, the default, means no limit. Read once at startup. HybridCache ignores it.
+        /// </summary>
+        public int? MaxMemoryEntries { get; set; }
+
+        /// <summary>
         /// Returns the key namespace for this instance.
         /// </summary>
         /// <remarks>

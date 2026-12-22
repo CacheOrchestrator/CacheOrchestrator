@@ -109,7 +109,7 @@ Exact commands, configuration, and complete code for each combination are in [Pa
 
 | Configuration section | Owner | Meaning |
 |-----------------------|-------|---------|
-| `Cache:Domains:*:DataCache` | `CacheOrchestrator.Core` + `CacheOrchestrator.AspNetCore` | Core: enabled, instance, TTL. AspNetCore: `RespectNoStore`, `VaryOnEncoding`, `VaryOnPublicAddress` under the same JSON object |
+| `Cache:Domains:*:DataCache` | `CacheOrchestrator.Core` + `CacheOrchestrator.AspNetCore` | Core: enabled, instance, TTL. AspNetCore: `RespectNoStore`, `VaryOnEncoding`, `VaryOnPublicAddress`, `VaryByAccept` under the same JSON object |
 | `Cache:Domains:*:OutputCache` | `CacheOrchestrator.AspNetCore` | Server HTTP response policy |
 | `Cache:Domains:*:ClientCache` | `CacheOrchestrator.AspNetCore` | Client Cache headers and optional Client Cache Schedule |
 | `Cache:Domains:*:FusionCache` | `CacheOrchestrator.FusionCache` | Engine-specific hard TTL, fail-safe, jitter, and factory timeouts |

@@ -39,6 +39,7 @@
 	<ItemGroup>
 		<InternalsVisibleTo Include="CacheOrchestrator.Core.UnitTests" />
 		<InternalsVisibleTo Include="CacheOrchestrator.FusionCache.UnitTests" />
+		<InternalsVisibleTo Include="CacheOrchestrator.HybridCache" />
 		<InternalsVisibleTo Include="CacheOrchestrator.HybridCache.UnitTests" />
 		<InternalsVisibleTo Include="CacheOrchestrator.AspNetCore.UnitTests" />
 		<InternalsVisibleTo Include="CacheOrchestrator.Redis.UnitTests" />
@@ -51,6 +52,9 @@
 		<InternalsVisibleTo Include="CacheOrchestrator.AspNetCore" />
 		<InternalsVisibleTo Include="CacheOrchestrator.FusionCache" />
 		<InternalsVisibleTo Include="CacheOrchestrator.Edge" />
+		<InternalsVisibleTo Include="CacheOrchestrator.Edge.Cloudflare" />
+		<InternalsVisibleTo Include="CacheOrchestrator.Edge.Varnish" />
+		<InternalsVisibleTo Include="CacheOrchestrator.Edge.UnitTests" />
 		<InternalsVisibleTo Include="CacheOrchestrator.Redis.Shared" />
 	</ItemGroup>
 </Project>

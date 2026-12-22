@@ -5,8 +5,8 @@ namespace CacheOrchestrator.DataCache;
 /// </summary>
 /// <remarks>
 /// <para>
-/// The default implementation is <see cref="DefaultDomainKeyGenerator"/>, which computes an XxHash3-based key
-/// from the route pattern, route values, query string (tracking params stripped), Accept-Encoding, and host.
+/// The default implementation is <see cref="DefaultDomainKeyGenerator"/>, which computes an XxHash128-based key
+/// from the route pattern, route values, query string (tracking params stripped), and configured vary dimensions.
 /// </para>
 /// <para>
 /// <strong>Custom key generator</strong>: implement this interface and replace the default registration before

@@ -28,6 +28,7 @@ internal sealed class EdgeDomainChangeMonitor : BackgroundService,
     private readonly EdgeTagProjector _projector;
     private readonly IEdgeInvalidationQueue _queue;
     private readonly ILogger<EdgeDomainChangeMonitor> _logger;
+    private readonly ConfigurationReloadGate? _reloadGate;
     private readonly TaskCompletionSource _initialized = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private readonly Channel<bool> _reloads = Channel.CreateUnbounded<bool>(new UnboundedChannelOptions
     {
@@ -52,6 +53,7 @@ internal sealed class EdgeDomainChangeMonitor : BackgroundService,
         ArgumentNullException.ThrowIfNull(queue);
         ArgumentNullException.ThrowIfNull(logger);
         _registration = registration;
+        _reloadGate = services.GetService<ConfigurationReloadGate>();
         _runtimeOverrides = services.GetService<IDomainRuntimeOverrideStore>();
         _httpRuntimeOverrides = services.GetService<IHttpDomainRuntimeOverrideStore>();
         _domainOptions = domainOptions;
@@ -144,6 +146,9 @@ internal sealed class EdgeDomainChangeMonitor : BackgroundService,
             IReadOnlyDictionary<string, EdgeDomainSnapshot> current;
             try
             {
+                // The origin keeps its last valid configuration, so the comparison state must stay as well.
+                if (_reloadGate?.IsRejected() == true)
+                    continue;
                 current = CaptureSnapshot();
             }
             catch (Exception ex)

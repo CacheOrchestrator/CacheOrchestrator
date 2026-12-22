@@ -246,6 +246,8 @@ public class CacheInvalidationEdgeCaseTests
             .ReturnsForAnyArgs(ValueTask.FromResult(ok));
         inv.InvalidateDomainAsync(default!, Arg.Any<CancellationToken>())
             .ReturnsForAnyArgs(ValueTask.FromResult(ok));
+        inv.InvalidateEntitySetsAsync(default!, default!, Arg.Any<CancellationToken>())
+            .ReturnsForAnyArgs(ValueTask.FromResult(ok));
         return inv;
     }
 

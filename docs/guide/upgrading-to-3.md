@@ -3,6 +3,61 @@
 > [!IMPORTANT]
 > **Upgrading from 1.x or 2.x to 3.x requires manual migration.** CacheOrchestrator 3.0 redesigned the public API, package structure and configuration. Review your code, settings and custom implementations before deploying. Applications on a v3 beta also need to review the [migration steps](#migrating-from-1x-2x-or-a-v3-beta).
 
+## Moving from 3.1 to 3.2
+
+Update all CacheOrchestrator packages together. Public types keep their 3.1 members. Both server caches start cold because the Data Cache prefix changes from `co3.1:` to `co3.2:` and Output Cache entries gain a new ETag.
+
+### Check this first: values that depend on the host
+
+**The Data Cache key no longer contains the request host.** If you select a tenant by host name, or a factory builds links from `Request.Host`, set this before you deploy:
+
+```json
+{
+  "Cache": {
+    "DomainDefaults": {
+      "DataCache": { "VaryOnPublicAddress": true }
+    }
+  }
+}
+```
+
+Without the setting, tenants on different hosts can share a cached value. A domain without an explicit setting logs one warning when a second host reads it.
+
+### Other changed defaults
+
+- **Data Cache key.** `Accept` and `Accept-Encoding` are also out of the default [Data Cache key](../reference/cache-keys.md#what-goes-into-the-hash). An explicit `VaryByAccept: true` keeps separating both caches. If a factory returns different data per media type, set `DataCache.VaryByAccept` to `true`.
+- **ETags.** `Auto` now identifies the stored Output Cache response for every endpoint, including entity details and collections. In 3.1 a domain-only endpoint kept one ETag until the domain version changed, so a client could receive 304 for changed content. Clients download each response once more after the upgrade. For immutable snapshots that should keep one ETag per version, set `OutputCache.ETagMode` to `Version`.
+- **Lists after EF Core writes.** A committed change of a mapped entity now also clears cached lists of its kind. In 3.1 a new row stayed missing from cached lists until the TTL expired. If you called `InvalidateEntityKindAsync` for that purpose, you can remove the call. To keep the 3.1 behavior, set `Cache:EFCore:Invalidation:InvalidateEntitySets` to `false`.
+- **Invalidation results.** `CacheInvalidationResult` has two new properties. `Reach` tells whether other instances were covered and `Warnings` lists tags that had no effect on Edge. `Succeeded` keeps its meaning. A host with a shared Data Cache and an in-memory Output Cache without HttpBus now logs a warning at startup, because the other instances keep old responses until their TTL. The setup continues to work as before.
+- **Short TTLs.** Default FusionCache jitter is now 10 % of the Data Cache TTL, at most 60 seconds. In 3.1 it was always up to 60 seconds, so data with a TTL of 2 seconds could live for a minute. An explicit `FusionCache.JitterSeconds` still applies as written.
+- **Zero TTLs.** `DataCache.TtlSeconds: 0` and `OutputCache.TtlSeconds: 0` now turn that server cache off for the domain. Diagnostics report `off`.
+- **Memory cache.** FusionCache no longer shares the application's `IMemoryCache`. A `SizeLimit` on that cache no longer breaks Data Cache writes. If you relied on it to clear or limit cached data, use [invalidation](../reference/invalidation.md) or `MaxMemoryEntries`.
+- **Version changes at run time.** Changing a domain Version through the Admin API now removes the entries of the previous Version. In 3.1 they stayed until their TTL and could return after the Version was restored.
+- **Reads during a write.** A read that started before an invalidation no longer leaves the old value in Output Cache, in HybridCache or after a background FusionCache refresh. See [concurrent reads](../reference/invalidation.md#isolating-concurrent-entity-reads).
+- **Fail-safe values.** Output Cache and Edge no longer store a response built from a fail-safe value. In 3.1 a source that was slow for a moment after a write could leave the old response in these caches for their whole TTL. During a source outage such requests now reach Data Cache. See [Data Cache](../reference/data-cache.md).
+- **Dependencies.** FusionCache is now 2.10.0. Its Redis backplane needs StackExchange.Redis 3.4, a new major version. Check your own code if it uses StackExchange.Redis directly. `CacheOrchestrator.HybridCache` now needs `Microsoft.Extensions.Caching.Hybrid` 10.11.1, also on .NET 8. Versions up to 10.3 can reject valid entries with several tags that come from a distributed cache, which causes extra source reads. If your project pins an older version, raise it.
+- **Admin API and unknown domains.** Requests for a domain that the instance does not know now return 404 instead of 200. Add domains that are used only from code to `Cache:Domains`. See [Admin API](../reference/admin.md#important-endpoints).
+- **Invalid configuration reload.** A mistake in a changed configuration no longer makes cached endpoints fail. The last valid configuration stays in use and an error is logged. See [configuration](../reference/configuration.md#invalid-configuration-while-the-application-runs).
+- **Redis outages.** Requests no longer wait for an Output Cache in Redis that is down, and an in-memory Output Cache is cleared even when Redis delays the invalidation. See [backends](../reference/backends.md#when-redis-is-unavailable).
+- **Cache identity contracts.** An unknown contract name now stops startup. In 3.1 the application started and the endpoint returned 500.
+
+### Edge copies stored by 3.1
+
+Lists that Cloudflare or Varnish stored before the upgrade do not carry the new tag for lists. Automatic clearing after EF Core writes does not reach them. Purge the affected domains once when all instances run 3.2, or let the Edge TTL expire.
+
+### Admin Console in a container
+
+The Admin Console has no login. From 3.2 it stops at startup when it listens on an address other than localhost, which includes every container. Compose files and `docker run` commands copied from earlier versions need one more line:
+
+```yaml
+environment:
+  AdminConsole__AllowUnauthenticated: "true"
+```
+
+Set it only when the port is published on `127.0.0.1` or when an authenticating gateway is the only way in. If a proxy passes another host name to the Console, also list that name in `AllowedHosts`. See [who can open the Console](../../deploy/admin/README.md#who-can-open-the-console). `dotnet run` on localhost needs no change.
+
+---
+
 ## Moving from 3.0 to 3.1
 
 **Most 3.0 applications can keep their existing code and configuration.** Update all CacheOrchestrator packages together, run your usual tests and deploy.
@@ -20,7 +75,7 @@
 
 - **Rolling deployments or Edge caching.** Drain or isolate older hosts and purge affected Edge copies. Before rollback, invalidate the old pool or give it a fresh namespace.
 - **Codes with leading zeroes.** If `004` and `4` are [different IDs](../reference/cache-keys.md#entity-keys-getorsetentityasync), bind a string and remove `:int` or `:long` from the ID parameter.
-- **Entity ETags.** [`Auto`](domain-profiles.md#choose-an-etag-policy-deliberately) omits generated ETags for entity details and collections. For immutable snapshots that need the old behavior, set `OutputCache.ETagMode` to `Version`.
+- **Entity ETags.** In 3.1 `Auto` omits generated ETags for entity details and collections. For immutable snapshots that need the old behavior, set `OutputCache.ETagMode` to `Version`.
 - **Content-hash bindings.** Domain endpoints now send client `no-store`, suppress generated ETags and bypass Edge for body-bound methods. Expect cold Output Cache entries after the policy generation change. Purge older Edge copies when deploying and account for previously issued browser lifetimes.
 - **MVC cache identity attributes.** Check inherited bindings for duplicates and register named contracts before startup.
 - **Custom cache policies.** Review [vary names](../reference/vary.md#reserved-vary-names), [typed IDs](../reference/entity-footprint.md#typed-ids) and [response privacy](../reference/output-cache.md). URL-based Data Cache keys now include `PathBase` and preserve the order of repeated query values.
@@ -78,7 +133,7 @@ Low-level store `Update` is an advanced primitive: direct callers own effective-
 
 ### Cache, wire and diagnostic compatibility
 
-Cache keys, serialized provider envelopes, cluster messages and public CLR interfaces are separate contracts. The provider-key prefix (`co3:` in 3.0 and `co3.1:` in 3.1), `coe1-` Edge tags, HttpBus protocol version 1 and Edge target format version 1 describe different formats. A matching prefix or wire version does not establish compatibility with older beta behavior.
+Cache keys, serialized provider envelopes, cluster messages and public CLR interfaces are separate contracts. The provider-key prefix (`co3:` in 3.0, `co3.1:` in 3.1 and `co3.2:` in 3.2), `coe1-` Edge tags, HttpBus protocol version 1 and Edge target format version 1 describe different formats. A matching prefix or wire version does not establish compatibility with older beta behavior.
 
 Fusion footprint materializations assign tags before native publication. Hybrid footprint envelopes also contain a tagged validity-marker reference; readers must honor that marker. Do not share a data-cache namespace between older beta envelope readers and 3.0 readers. Ordinary and footprint APIs can share entries within the compatible 3.0 deployment.
 
