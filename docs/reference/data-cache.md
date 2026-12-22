@@ -231,7 +231,7 @@ Enable [diagnostic headers](observability.md#controlling-emission) to see `dc=` 
 |--------|---------|
 | `Hit` | Served from cache |
 | `Miss` | Factory ran; value stored |
-| `Stale` | Factory failed; fail-safe may serve stale (**Fusion**; Hybrid does not expose the same fail-safe model) |
+| `Stale` | Factory failed or exceeded the soft timeout, and fail-safe served the previous value (**Fusion**; Hybrid does not expose the same fail-safe model) |
 | `Bypass` | Skipped (for example `no-store`, or auth bypass when `DataCacheRespectAuthBypass`) |
 | `Off` | Data Cache disabled for the domain. The factory still runs and counts as a factory invocation (FA run). |
 | `Unresolved` | No domain resolved; factory ran uncached (also a factory invocation). |

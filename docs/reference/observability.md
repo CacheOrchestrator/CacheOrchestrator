@@ -63,7 +63,7 @@ X-CacheOrchestrator: domain=products; version=v1; client=public; phase=approachi
 
 A hard factory throw is recorded by factory failure telemetry (`result=fail` on metrics) and the exception propagates;
 
-`dc=stale` has a deliberately narrow meaning: CacheOrchestrator observed a factory failure in this request and the provider returned its fail-safe value. `dc=hit` does not promise that provider-specific eager-refresh or timeout metadata says the value is fresh; the current provider contract does not expose a reliable stale signal for every background-refresh path.
+`dc=stale` has a deliberately narrow meaning: the factory of this request failed or exceeded the soft timeout, and the provider returned its fail-safe value. `dc=hit` does not promise a fresh value. FusionCache returns the same fail-safe value to other requests as an ordinary hit until its throttle period ends. Output Cache and Edge store neither of them.
 
 An empty or unconfigured **domain name template** / resolver result fails closed with `Cache-Control: no-store`. When diagnostics are enabled, `X-CacheOrchestrator` uses `domain=_; version=-; client=no-store; phase=n/a; oc=bypass; dc=n/a; fa=run` and never echoes the unresolved value.
 

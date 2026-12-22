@@ -35,7 +35,7 @@ public class DomainDataCacheHitBenchmarks
                 ["Cache:Domains:catalog:FusionCache:JitterSeconds"] = "0",
                 ["Cache:Domains:catalog:FusionCache:EagerRefreshRatio"] = "0",
                 ["Cache:Domains:stale:Version"] = "1",
-                ["Cache:Domains:stale:DataCache:TtlSeconds"] = "0",
+                ["Cache:Domains:stale:DataCache:TtlSeconds"] = "1",
                 ["Cache:Domains:stale:FusionCache:HardTtlSeconds"] = "300",
                 ["Cache:Domains:stale:FusionCache:FailSafeSeconds"] = "300",
                 ["Cache:Domains:stale:FusionCache:JitterSeconds"] = "0",
@@ -63,6 +63,8 @@ public class DomainDataCacheHitBenchmarks
         await _cache.GetOrSetAsync(_domainRequest, "catalog", DomainFactory);
         await _cache.GetOrSetEntityAsync(_footprintRequest, FootprintFactory);
         await _cache.GetOrSetEntityAsync(_staleFootprintRequest, FootprintFactory);
+        // Let the short TTL of the "stale" domain end, so that the failing factory activates fail-safe.
+        await Task.Delay(1200);
     }
 
     [GlobalCleanup]
