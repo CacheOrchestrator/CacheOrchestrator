@@ -30,16 +30,14 @@ COPY src/CacheOrchestrator.FusionCache/ src/CacheOrchestrator.FusionCache/
 COPY src/CacheOrchestrator.AspNetCore/ src/CacheOrchestrator.AspNetCore/
 COPY src/CacheOrchestrator.AdminConsole/ src/CacheOrchestrator.AdminConsole/
 
-# Optional: pass release version from CI (MinVer has no Git history in the image build context).
+# MinVer has no Git history in the image build context. CI passes the release version.
+# Local builds (labs, smoke tests) take it from the first line of the release notes.
 ARG VERSION=
-RUN if [ -n "$VERSION" ]; then \
-      dotnet publish src/CacheOrchestrator.AdminConsole/CacheOrchestrator.AdminConsole.csproj \
-        -c Release -o /app/publish /p:UseAppHost=false \
-        /p:MinVerVersionOverride=$VERSION; \
-    else \
-      dotnet publish src/CacheOrchestrator.AdminConsole/CacheOrchestrator.AdminConsole.csproj \
-        -c Release -o /app/publish /p:UseAppHost=false; \
-    fi
+RUN VERSION="${VERSION:-$(sed -nE '1s/^.*CacheOrchestrator ([0-9][0-9A-Za-z.-]*).*$/\1/p' PACKAGE_RELEASE_NOTES.md)}"; \
+    test -n "$VERSION" || { echo "PACKAGE_RELEASE_NOTES.md must start with 'CacheOrchestrator <version>'." >&2; exit 1; }; \
+    dotnet publish src/CacheOrchestrator.AdminConsole/CacheOrchestrator.AdminConsole.csproj \
+      -c Release -o /app/publish /p:UseAppHost=false \
+      "/p:MinVerVersionOverride=$VERSION"
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS final
 WORKDIR /app
