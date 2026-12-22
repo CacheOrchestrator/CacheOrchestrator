@@ -1,4 +1,5 @@
 using CacheOrchestrator.Configuration;
+using CacheOrchestrator.Invalidation;
 using CacheOrchestrator.Orchestration;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
@@ -13,7 +14,8 @@ namespace CacheOrchestrator.FusionCache;
 internal sealed class FusionDataCacheProvider :
     IDataCacheProvider,
     IDataCacheBatchInvalidator,
-    IDataCacheProviderCapabilities
+    IDataCacheProviderCapabilities,
+    IDataCacheReach
 {
     private const int InvalidationParallelism = 8;
     private static readonly DataCacheProviderCapabilities ProviderCapabilities = new()
@@ -52,6 +54,9 @@ internal sealed class FusionDataCacheProvider :
 
     /// <inheritdoc />
     public DataCacheProviderCapabilities Capabilities => ProviderCapabilities;
+
+    // Without a backplane other instances keep the removed entry in memory even when they share the second level.
+    bool IDataCacheReach.IsShared(string instanceName) => _fusionProvider.GetCache(instanceName).HasBackplane;
 
     private sealed class CachedEntryOptions
     {

@@ -56,7 +56,8 @@ public class FusionOutputCacheTests
         await app.Services.GetRequiredService<IOutputCacheStore>().EvictByTagAsync(tag, cancellationToken);
         (await GetProductAsync(1)).Should().Be("1-1-3");
         var invalidator = app.Services.GetRequiredService<ICacheOrchestratorInvalidator>();
-        await invalidator.InvalidateTagsAsync([tag], cancellationToken);
+        CacheInvalidationResult result = await invalidator.InvalidateTagsAsync([tag], cancellationToken);
+        result.Reach.Should().Be(CacheInvalidationReach.LocalOnly, "the named FusionCache has no backplane");
 
         (await GetProductAsync(2)).Should().Be("2-2-2");
         (await GetProductAsync(1)).Should().Be("1-3-4");

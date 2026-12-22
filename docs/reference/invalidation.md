@@ -92,12 +92,37 @@ Use the generic entity overloads with the ID's natural type, as above. `int`, `l
 | `DataCacheSucceeded` | All Data Cache removals for this call succeeded |
 | `OutputSucceeded` | All Output Cache evictions succeeded |
 | `IsSkipped` | No-op (empty domain/tags); nothing was evicted |
-| `Succeeded` | Both layers succeeded **and** the call was not skipped. Cluster publish failures do not flip this. |
+| `Succeeded` | Both layers of **this instance** succeeded and the call was not skipped. Cluster publish failures do not flip this. |
+| `Reach` | Which instances were covered: `LocalOnly`, `Distributed` or `Degraded`. See [below](#which-instances-were-covered). |
+| `Warnings` | Parts of the request that could not have an effect, such as a custom tag that Edge does not know. Not a failure. |
 | `ClusterPublish` | Per-peer bus outcomes for one invalidation operation; `null` when publish was skipped. For a batch, inspect each entry in `Parts`. |
 | `Errors` | Non-fatal messages (partial failure or skip reason) |
 | `Parts` | Ordered per-domain results represented by `InvalidateDomainsAsync`; empty for a single operation |
 
 Empty input (null domain, no tags) → `CacheInvalidationResult.Skipped(...)` with `IsSkipped == true`, `Succeeded == false`, and no store calls.
+
+#### Which instances were covered
+
+`Succeeded` answers only for the instance that ran the call. Check `Reach` before you assume that other instances serve fresh data:
+
+| `Reach` | Meaning | Typical setup |
+|---|---|---|
+| `LocalOnly` | Only this instance was cleared. | One instance, or in-memory caches without HttpBus. Fine for a single instance. |
+| `Distributed` | Every layer that the domain uses was cleared for all known instances. | Redis for both layers, or HttpBus with every peer confirming. |
+| `Degraded` | Other instances can still serve the old value from at least one layer. | Redis Data Cache with in-memory Output Cache, a failed peer, or a failed shared store. |
+
+```csharp
+var result = await invalidator.InvalidateEntityAsync("store", "products", 42, cancellationToken);
+if (result.Reach == CacheInvalidationReach.Degraded)
+    logger.LogWarning("Other instances may serve the old product: {Errors}", string.Join("; ", result.Errors));
+```
+
+- A call with bus distribution turned off, such as an Admin API request without `distribute`, reports only the shared stores.
+- FusionCache handles a Redis outage itself: it retries in the background and does not report the failure. During an outage the result can therefore say `Distributed` while other instances still hold the old value. Watch the [health check](observability.md) and the entry TTL limits the delay.
+- `Reach` does not include Edge. Edge purges run from a queue after the call returns.
+- A custom Output Cache provider counts as shared. A custom Data Cache provider counts as local.
+
+At startup the host logs a warning when a Data Cache instance uses a shared provider while Output Cache is in memory and no bus is registered.
 
 `ICacheInvalidationObserver` receives exactly one before/after pair per public invalidation call. `InvalidateDomainsAsync` reports `CacheInvalidationKind.Domains`; inspect `result.Parts` in the after callback for individual domain, store, and cluster outcomes. Call `InvalidateDomainAsync` separately only when separate observer operations are intentional.
 
@@ -126,7 +151,7 @@ For frequently updated detail routes, register a named `AddEntityRevisionContrac
 | `entity:{domain}:{entityKind}:{resourceId}` | Data Cache when using `GetOrSetEntityAsync`; Output Cache when `resourceRouteKey` **and** `entityKind` are set on the policy |
 | `entitykind:{domain}:{entityKind}` | Same writes, plus entries of collection endpoints; purge all entries of that kind with `InvalidateEntityKindAsync` |
 | `entityset:{domain}:{entityKind}` | Collection endpoints (`entityKind` without a resource id) and the entity-set helpers; purge with `InvalidateEntitySetsAsync` |
-| Custom | Your tags — purge with `InvalidateTagsAsync` |
+| Custom | Your tags — purge with `InvalidateTagsAsync`. Edge responses do not carry them, so the result contains a warning when Edge is enabled. |
 
 ### Wiring entity tags
 

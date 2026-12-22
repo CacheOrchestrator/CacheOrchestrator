@@ -474,16 +474,40 @@ internal sealed class CacheOrchestratorInvalidator : ICacheOrchestratorInvalidat
             }
         }
 
-        CacheInvalidationResult result = new(scopeLabel, tags, dataOk, outputOk, errors, clusterPublish);
+        CacheInvalidationReach reach = ResolveReach(dataOk && outputOk, instanceNames, logDomain, clusterPublish);
+        CacheInvalidationResult result = new(scopeLabel, tags, dataOk, outputOk, errors, clusterPublish) { Reach = reach };
         if (_logger.IsEnabled(LogLevel.Information))
         {
             _logger.LogInformation(
-                "Cache invalidation domain={Domain} kind={Kind} entity_kind={EntityKind} tags={TagCount} dc_ok={DataOk} oc_ok={OutputOk} cluster_ok={ClusterOk}",
-                logDomain, kind, entityKind, tags.Count, dataOk, outputOk, clusterPublish?.AllSucceeded);
+                "Cache invalidation domain={Domain} kind={Kind} entity_kind={EntityKind} tags={TagCount} dc_ok={DataOk} oc_ok={OutputOk} cluster_ok={ClusterOk} reach={Reach}",
+                logDomain, kind, entityKind, tags.Count, dataOk, outputOk, clusterPublish?.AllSucceeded, reach);
         }
         if (notifyObservers)
             return await NotifyAfterAsync(observerContext, result, cancellationToken).ConfigureAwait(false);
         return result;
+    }
+
+    private CacheInvalidationReach ResolveReach(
+        bool localSucceeded, string[] instanceNames, string? domain, ClusterPublishResult? clusterPublish)
+    {
+        if (clusterPublish is { Peers.Count: > 0 })
+        {
+            return localSucceeded && clusterPublish.AllSucceeded
+                ? CacheInvalidationReach.Distributed
+                : CacheInvalidationReach.Degraded;
+        }
+
+        // Null means that the target does not use the layer.
+        bool? data = _dataCache is NullDataCacheProvider
+            || (domain is not null && !_domainOptionsProvider.GetOrCreateDomainOptions(domain).DataCacheEnabled)
+                ? null
+                : _dataCache is IDataCacheReach dataReach && instanceNames.All(dataReach.IsShared);
+        bool? output = _httpCache is IHttpCacheReach httpReach ? httpReach.IsShared(domain) : null;
+        if (data != true && output != true)
+            return CacheInvalidationReach.LocalOnly;
+        return localSucceeded && data != false && output != false
+            ? CacheInvalidationReach.Distributed
+            : CacheInvalidationReach.Degraded;
     }
 
     private async ValueTask<Exception?> TryEvictAsync(string tag, CancellationToken cancellationToken)
@@ -655,14 +679,13 @@ internal sealed class CacheOrchestratorInvalidator : ICacheOrchestratorInvalidat
                 // Keep provider details out of the public result. Local eviction succeeded
                 // independently of observer delivery.
                 string error = $"Invalidation observer {observer.GetType().Name} failed ({ex.GetType().Name}).";
-                result = new CacheInvalidationResult(result.Scope, result.Tags, result.DataCacheSucceeded,
-                    result.OutputSucceeded, [.. result.Errors, error], result.ClusterPublish, result.IsSkipped)
-                {
-                    BeforeObserverFailures = result.BeforeObserverFailures ?? result,
-                    Parts = result.Parts
-                };
+                CacheInvalidationResult original = result.BeforeObserverFailures ?? result;
+                result = result.WithMessages([.. result.Errors, error], result.Warnings);
+                result.BeforeObserverFailures = original;
             }
         }
-        return result;
+        return context.Warnings.Count == 0
+            ? result
+            : result.WithMessages(result.Errors, [.. result.Warnings, .. context.Warnings]);
     }
 }

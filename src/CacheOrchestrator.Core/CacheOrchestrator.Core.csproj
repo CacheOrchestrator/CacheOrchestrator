@@ -51,6 +51,7 @@
 		<InternalsVisibleTo Include="CacheOrchestrator.AspNetCore" />
 		<InternalsVisibleTo Include="CacheOrchestrator.FusionCache" />
 		<InternalsVisibleTo Include="CacheOrchestrator.Edge" />
+		<InternalsVisibleTo Include="CacheOrchestrator.Edge.UnitTests" />
 		<InternalsVisibleTo Include="CacheOrchestrator.Redis.Shared" />
 	</ItemGroup>
 </Project>

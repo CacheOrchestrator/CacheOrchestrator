@@ -205,6 +205,24 @@ public class EdgeIntegrationTests
     }
 
     [Fact]
+    public async Task InvalidationObserver_CustomTag_AddsWarningAndStillPurgesTheOthers()
+    {
+        TestProvider provider = new();
+        (_, EdgeInvalidationObserver sut, RecordingQueue queue) = Create(provider);
+        var context = new CacheInvalidationContext(
+            CacheInvalidationKind.Tags,
+            "domain:catalog,custom:batch-7",
+            ["domain:catalog", "custom:batch-7"],
+            CacheInvalidationOrigin.Local);
+        var result = new CacheInvalidationResult(context.Scope, context.Tags, true, true);
+
+        await sut.OnAfterInvalidateAsync(context, result, TestContext.Current.CancellationToken);
+
+        queue.Jobs.Should().ContainSingle().Which.Tags.Should().ContainSingle();
+        context.Warnings.Should().ContainSingle().Which.Should().Contain("custom:batch-7").And.NotContain("domain:catalog");
+    }
+
+    [Fact]
     public async Task InvalidationObserver_RemoteCluster_DoesNotEnqueue()
     {
         TestProvider provider = new();

@@ -13,6 +13,16 @@ internal sealed class DomainEdgeOptionsProvider : IDomainEdgeOptionsProvider
         _options = options;
     }
 
+    internal bool HasEnabledDomain
+    {
+        get
+        {
+            CacheOrchestratorEdgeOptions root = _options.CurrentValue;
+            bool enabled = root.DomainDefaults.Edge?.Enabled ?? false;
+            return enabled || root.Domains.Values.Any(domain => domain?.Edge?.Enabled == true);
+        }
+    }
+
     public DomainEdgeOptions GetDomainOptions(string domain)
     {
         string normalized = DomainName.Normalize(domain);

@@ -40,6 +40,9 @@ public sealed class CacheInvalidationContext
     /// <summary>Tags that will be / were evicted.</summary>
     public IReadOnlyList<string> Tags { get; }
 
+    // Built-in observers add notes here. The invalidator copies them to the result.
+    internal List<string> Warnings { get; } = [];
+
     /// <summary>Whether this operation was initiated locally or applied from a cluster peer.</summary>
     public CacheInvalidationOrigin Origin { get; }
 }

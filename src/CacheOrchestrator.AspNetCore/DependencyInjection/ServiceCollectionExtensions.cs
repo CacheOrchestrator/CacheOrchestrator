@@ -138,6 +138,7 @@ public static class ServiceCollectionExtensions
             new CacheIdentityContractCatalog(sp.GetServices<ICacheIdentityContract>()));
         services.AddHostedService<CacheIdentityResolutionHostedService>();
         services.AddHostedService<DomainAuthStartupDiagnostics>();
+        services.AddHostedService<MultiInstanceStartupDiagnostics>();
     }
 
     private static void RegisterHttpDomainSettingCatalog(IServiceCollection services)
@@ -222,5 +223,10 @@ public static class ServiceCollectionExtensions
         });
 
         context.RunStoreRegistrations();
+
+        // A provider other than the built-in one is expected to be an external store. A registrar that can tell
+        // whether its store is shared registers its own answer first.
+        bool isShared = registrar is not InMemoryCacheBackendRegistrar;
+        services.TryAddSingleton(new OutputCacheStoreReach(() => isShared));
     }
 }

@@ -1,5 +1,8 @@
 using CacheOrchestrator.Backends;
+using CacheOrchestrator.OutputCache;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using ZiggyCreatures.Caching.Fusion;
 
 namespace CacheOrchestrator.DependencyInjection;
 
@@ -27,6 +30,8 @@ public static class FusionCacheOutputCacheBuilderExtensions
         {
             // FusionCache registers its store before ASP.NET Core adds the default store.
             context.Services.AddFusionOutputCache(options => options.CacheName = cacheName);
+            context.Services.TryAddSingleton(services =>
+                new OutputCacheStoreReach(() => services.GetRequiredService<IFusionCacheProvider>().GetCache(cacheName).HasBackplane));
         }
     }
 }

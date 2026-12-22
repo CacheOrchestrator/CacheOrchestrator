@@ -48,6 +48,37 @@ public class CacheOrchestratorInvalidatorTests
             NullLogger<CacheOrchestratorInvalidator>.Instance);
     }
 
+    [Fact]
+    public async Task Observer_warnings_reach_the_result_without_becoming_errors()
+    {
+        ICacheInvalidationObserver observer = Substitute.For<ICacheInvalidationObserver>();
+        observer.OnAfterInvalidateAsync(default!, default!, Arg.Any<CancellationToken>()).ReturnsForAnyArgs(call =>
+        {
+            call.Arg<CacheInvalidationContext>().Warnings.Add("not matched");
+            return ValueTask.CompletedTask;
+        });
+        _observers.Add(observer);
+
+        CacheInvalidationResult result = await _sut.InvalidateTagsAsync(["custom:1"], TestContext.Current.CancellationToken);
+
+        result.Warnings.Should().Equal("not matched");
+        result.Errors.Should().BeEmpty();
+        result.Succeeded.Should().BeTrue();
+    }
+
+    [Theory]
+    [InlineData(CacheInvalidationReach.Distributed, CacheInvalidationReach.Distributed, CacheInvalidationReach.Distributed)]
+    [InlineData(CacheInvalidationReach.LocalOnly, CacheInvalidationReach.LocalOnly, CacheInvalidationReach.LocalOnly)]
+    [InlineData(CacheInvalidationReach.LocalOnly, CacheInvalidationReach.Distributed, CacheInvalidationReach.Degraded)]
+    public void Aggregate_combines_reach_and_ignores_skipped_parts(
+        CacheInvalidationReach first, CacheInvalidationReach second, CacheInvalidationReach expected) =>
+        CacheInvalidationResult.Aggregate(
+        [
+            new CacheInvalidationResult("a", ["domain:a"], true, true) { Reach = first },
+            CacheInvalidationResult.Skipped("empty"),
+            new CacheInvalidationResult("b", ["domain:b"], true, true) { Reach = second }
+        ]).Reach.Should().Be(expected);
+
     // =========================
     // Input validation / skip
     // =========================
