@@ -120,7 +120,7 @@ Do not disable auth bypass merely to improve hit rate. Confirm the security boun
 
 ### JSON and XML share one URL. How do I keep them separate?
 
-Enable `VaryByAccept: true`, optionally with `AcceptNormalizationList`. Output Cache and Data Cache then use the complete Accept negotiation material as vary input. An optional normalization list canonicalizes single, parameter-free tokens; composite headers and quality values remain distinct.
+Output Cache already keeps them apart, because `VaryByAccept` is on by default. The Data Cache shares one object between both formats, which is right when the factory returns the same object. If the factory itself returns a different value per format, set `VaryByAccept: true` explicitly. Both layers then use the complete Accept negotiation material as vary input. You can add `AcceptNormalizationList`. An optional normalization list canonicalizes single, parameter-free tokens; composite headers and quality values remain distinct.
 
 ### How do I vary by tenant claim?
 

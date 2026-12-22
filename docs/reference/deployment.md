@@ -184,7 +184,7 @@ while the Fusion Data Cache provider uses Redis so object data is shared and inv
 | Data Cache L1 (Fusion) | Per-process memory | No (but invalidated via backplane) |
 | Data Cache L2 (Fusion) | Redis | Yes |
 
-Output Cache will eventually diverge between instances (until TTL expires, or that instance has not served the endpoint since the change).
+**An invalidation clears Output Cache only on the instance that ran it.** The others keep the old response until its TTL. The host logs a warning at startup and [`CacheInvalidationResult.Reach`](invalidation.md#which-instances-were-covered) reports `LocalOnly`. Add [HttpBus](cluster-bus.md), use Redis for Output Cache, or keep `OutputCache.TtlSeconds` short.
 Fusion object data stays consistent because Redis is the shared source of truth and the backplane keeps L1 in sync.
 
 ---

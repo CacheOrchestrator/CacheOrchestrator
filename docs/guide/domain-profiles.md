@@ -79,7 +79,7 @@ This profile rewards long cache lifetimes because old content is not expected to
 
 This domain configures a 30-day Data Cache lifetime, a 7-day Output Cache lifetime, and up to 30 days for clients. Entries can be evicted earlier. The explicit Fusion cap permits the full data TTL, while fail-safe, jitter and eager refresh are disabled for this snapshot recipe; Hybrid ignores the Fusion section. The [Client Cache Schedule](client-cache-schedule.md) shortens the client `max-age` as the September cutover approaches; it does not change the server TTLs.
 
-Fusion's default `HardTtlSeconds` caps the base data duration at 12 hours, so increasing only `DataCache.TtlSeconds` would not implement this recipe. `HardTtlSeconds` caps base freshness; jitter and the fail-safe horizon are separate controls. These settings do not define snapshot identity.
+Fusion's default `HardTtlSeconds` caps the base data duration at 12 hours, so increasing only `DataCache.TtlSeconds` would not implement this recipe. `HardTtlSeconds` caps base freshness; jitter and the fail-safe horizon are separate controls. Default jitter adds up to 10 % of the TTL, at most 60 seconds. These settings do not define snapshot identity.
 
 ### Apply the domain
 
@@ -114,7 +114,7 @@ For a planned September release:
 4. Set the next scheduled update, or clear `ScheduledUpdateUtc` if no date is known.
 5. Watch metrics and origin load while the new generation warms. If diagnostics are enabled, check the version in `X-CacheOrchestrator`.
 
-Requests use cache keys for the new Version stamp. Entries under the previous stamp are not selected and expire naturally; a domain purge is optional cleanup, not the freshness mechanism.
+Requests use cache keys for the new Version stamp. Entries under the previous stamp are not selected. A change through the Admin API also removes them. After a change in configuration they expire naturally and a domain purge is optional cleanup.
 
 ## Dynamic / CRUD profile
 
@@ -153,7 +153,7 @@ Keep the domain `Version` stable for ordinary writes. Give each detail endpoint 
 }
 ```
 
-The server entries may live longer because the write path removes them immediately. Their individual TTLs limit fallback retention when an invalidation is missed. The example disables Fusion fail-safe and jitter. Layering can extend end-to-end staleness: Output Cache can store a response made from a Data Cache value close to its expiry, then retain it for another output TTL. Do not interpret one layer's TTL as an overall freshness guarantee.
+The server entries may live longer because the write path removes them immediately. Their individual TTLs limit fallback retention when an invalidation is missed. The example disables Fusion fail-safe and jitter, so a data entry never outlives its TTL. Layering can extend end-to-end staleness: Output Cache can store a response made from a Data Cache value close to its expiry, then retain it for another output TTL. Do not interpret one layer's TTL as an overall freshness guarantee.
 
 The 30-second public client TTL is a product decision, not a server invalidation guarantee. A browser may serve the old response for those 30 seconds after a write. Use a shorter TTL or `NoStore` when browsers must observe changes sooner; `Private` prevents shared caching but still permits browser caching. A configured [Edge integration](edge.md) queues tag purges for CDN copies independently of the browser TTL. Until purge completes, or if it fails, the Edge cache follows its own freshness policy.
 

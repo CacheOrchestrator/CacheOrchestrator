@@ -92,6 +92,17 @@ Supply Cloudflare and Varnish credentials through environment variables, user se
 
 Edge TTL is independent of Output Cache and Data Cache. It is normally also independent of browser TTL, but an active [Client Cache Schedule](client-cache-schedule.md) applies the same cutover date and client minimum TTL to the Edge fresh TTL. Edge keeps its configured `TtlSeconds` as its maximum, so its Approaching phase begins independently of the client phase. Cloudflare receives `Cloudflare-CDN-Cache-Control`; Varnish receives private origin-to-VCL headers. Neither provider replaces the ordinary browser `Cache-Control` header. The common model offers TTL, `stale-while-revalidate`, and `stale-if-error`, but each provider declares which stale semantics it can preserve and unsupported combinations fail startup validation. Edge stale windows are not changed by the schedule. It intentionally omits `no-transform`, `s-maxage`, and arbitrary directives because their behavior is not safely portable and some combinations disable stale serving.
 
+## Cloudflare zone setup
+
+Headers and tags are not enough for an API. The zone needs two settings that CacheOrchestrator cannot make for you.
+
+1. **Make the paths cacheable.** Cloudflare chooses what to cache [by file extension](https://developers.cloudflare.com/cache/concepts/default-cache-behavior/) and does not cache JSON or HTML by default. Create a [Cache Rule](https://developers.cloudflare.com/cache/how-to/cache-rules/settings/) for the paths of your Edge-enabled domains with **Eligible for cache**. For Edge TTL choose **Use cache-control header if present, bypass cache if not**, so that responses without a policy stay out.
+2. **Tell the rule about `Vary`.** Cloudflare acts on the origin `Vary` header only through the [Vary setting](https://developers.cloudflare.com/cache/concepts/vary/) of a Cache Rule. CacheOrchestrator sends `Vary: Accept` by default. Without the setting, a client can receive another client's format or language. List every header that your endpoints vary by. If an endpoint returns a single format, set `VaryByAccept` to `false` for its domain instead.
+
+Check the result with two identical requests through Cloudflare. The second must show `CF-Cache-Status: HIT`. Then repeat it with a different `Accept` header.
+
+**Purge limits.** Cloudflare [limits tag purges per account](https://developers.cloudflare.com/cache/how-to/purge-cache/). The Free plan allows 5 requests per minute after an initial burst of 25, the Pro plan 5 per second. The default queue sends as often as once per second. On the Free plan set `EdgeQueue:FlushIntervalSeconds` to about 15, so that changes within that time share one request. Changes then reach the Edge up to 15 seconds later.
+
 ## Response flow
 
 For an eligible public response, the Cloudflare provider emits:
@@ -115,7 +126,7 @@ If `Response.Clear()` removes the tag snapshot before the response starts, Cache
 
 ## Invalidation and delivery
 
-All existing invalidation entry points continue to be authoritative. After local invalidation, the edge observer projects the same canonical tags and enqueues them. A bounded background worker coalesces duplicates, respects the provider batch limit, and retries transient errors and rate limits with exponential backoff, jitter, and `Retry-After`.
+All existing invalidation entry points continue to be authoritative. After local invalidation, the edge observer projects the same canonical tags and enqueues them. Edge responses carry only tags for domains, entities, kinds and lists. A custom tag passed to `InvalidateTagsAsync` therefore clears the server caches and leaves Edge copies in place. `CacheInvalidationResult.Warnings` names such tags. A bounded background worker coalesces duplicates, respects the provider batch limit, and retries transient errors and rate limits with exponential backoff, jitter, and `Retry-After`.
 
 Set `EdgeQueue:MaxParallelism` above 1 to let other targets progress while a provider waits for a retry. The default is serial. Each captured target has at most one active delivery. A retry occupies one slot. The worker continues to read and coalesce up to one additional capacity of pending jobs even when all slots are busy. Custom providers must support concurrent calls across targets when enabled. Exponential backoff is capped at one day before jitter. Provider `Retry-After` delays are capped at 60 seconds before jitter.
 

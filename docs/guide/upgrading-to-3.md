@@ -35,7 +35,9 @@ Without the setting, tenants on different hosts can share a cached value. A doma
 - **Version changes at run time.** Changing a domain Version through the Admin API now removes the entries of the previous Version. In 3.1 they stayed until their TTL and could return after the Version was restored.
 - **Cache identity contracts.** An unknown contract name now stops startup. In 3.1 the application started and the endpoint returned 500.
 
----
+### Edge copies stored by 3.1
+
+Lists that Cloudflare or Varnish stored before the upgrade do not carry the new tag for lists. Automatic clearing after EF Core writes does not reach them. Purge the affected domains once when all instances run 3.2, or let the Edge TTL expire.
 
 ### Admin Console in a container
 
@@ -47,6 +49,8 @@ environment:
 ```
 
 Set it only when the port is published on `127.0.0.1` or when an authenticating gateway is the only way in. If a proxy passes another host name to the Console, also list that name in `AllowedHosts`. See [who can open the Console](../../deploy/admin/README.md#who-can-open-the-console). `dotnet run` on localhost needs no change.
+
+---
 
 ## Moving from 3.0 to 3.1
 
@@ -65,7 +69,7 @@ Set it only when the port is published on `127.0.0.1` or when an authenticating 
 
 - **Rolling deployments or Edge caching.** Drain or isolate older hosts and purge affected Edge copies. Before rollback, invalidate the old pool or give it a fresh namespace.
 - **Codes with leading zeroes.** If `004` and `4` are [different IDs](../reference/cache-keys.md#entity-keys-getorsetentityasync), bind a string and remove `:int` or `:long` from the ID parameter.
-- **Entity ETags.** [`Auto`](domain-profiles.md#choose-an-etag-policy-deliberately) omits generated ETags for entity details and collections. For immutable snapshots that need the old behavior, set `OutputCache.ETagMode` to `Version`.
+- **Entity ETags.** In 3.1 `Auto` omits generated ETags for entity details and collections. For immutable snapshots that need the old behavior, set `OutputCache.ETagMode` to `Version`.
 - **Content-hash bindings.** Domain endpoints now send client `no-store`, suppress generated ETags and bypass Edge for body-bound methods. Expect cold Output Cache entries after the policy generation change. Purge older Edge copies when deploying and account for previously issued browser lifetimes.
 - **MVC cache identity attributes.** Check inherited bindings for duplicates and register named contracts before startup.
 - **Custom cache policies.** Review [vary names](../reference/vary.md#reserved-vary-names), [typed IDs](../reference/entity-footprint.md#typed-ids) and [response privacy](../reference/output-cache.md). URL-based Data Cache keys now include `PathBase` and preserve the order of repeated query values.
@@ -123,7 +127,7 @@ Low-level store `Update` is an advanced primitive: direct callers own effective-
 
 ### Cache, wire and diagnostic compatibility
 
-Cache keys, serialized provider envelopes, cluster messages and public CLR interfaces are separate contracts. The provider-key prefix (`co3:` in 3.0 and `co3.1:` in 3.1), `coe1-` Edge tags, HttpBus protocol version 1 and Edge target format version 1 describe different formats. A matching prefix or wire version does not establish compatibility with older beta behavior.
+Cache keys, serialized provider envelopes, cluster messages and public CLR interfaces are separate contracts. The provider-key prefix (`co3:` in 3.0, `co3.1:` in 3.1 and `co3.2:` in 3.2), `coe1-` Edge tags, HttpBus protocol version 1 and Edge target format version 1 describe different formats. A matching prefix or wire version does not establish compatibility with older beta behavior.
 
 Fusion footprint materializations assign tags before native publication. Hybrid footprint envelopes also contain a tagged validity-marker reference; readers must honor that marker. Do not share a data-cache namespace between older beta envelope readers and 3.0 readers. Ordinary and footprint APIs can share entries within the compatible 3.0 deployment.
 

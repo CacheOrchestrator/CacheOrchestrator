@@ -160,7 +160,7 @@ Edge metadata is finalized in the response-start callback. If Output Cache reach
 
 Declare representation headers in `VaryByHeaders` or call `AddHeader` in a contributor on every request, including requests where the header is absent. The policy checks the endpoint's original `Vary` before merging its own names. With `EmitResponseVary: false`, an explicit endpoint `Vary` prevents OC storage even for covered names. ASP.NET Core can snapshot the response before the endpoint's final callback and OC could lose that header on replay. Data Cache reads occur before the response is finalized, so configure both layers consistently.
 
-**Tags.** All entries carry `domain:{name}`. When `resourceRouteKey` and `entityKind` resolve, the policy adds `entity:{domain}:{entityKind}:{id}` and `entitykind:{domain}:{entityKind}`. The entity tag also partitions the Output Cache key so opaque IDs that differ in case remain distinct.
+**Tags.** All entries carry `domain:{name}`. When `resourceRouteKey` and `entityKind` resolve, the policy adds `entity:{domain}:{entityKind}:{id}` and `entitykind:{domain}:{entityKind}`. An endpoint with a kind and no resource id is a list and gets `entitykind` and `entityset:{domain}:{entityKind}`. The entity tag also partitions the Output Cache key so opaque IDs that differ in case remain distinct.
 
 **Upgrading from 3.0.** The new Output Cache policy generation makes existing OC entries unreachable to upgraded instances. Expect cold OC reads during rollout. Data Cache keys change for contributions using [reserved materializer names](vary.md#reserved-vary-names). Drain old instances and purge affected Edge copies when tightening visibility. Previously delivered browser copies follow their original freshness policy.
 

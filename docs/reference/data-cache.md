@@ -128,7 +128,7 @@ app.MapGet("/api/products/{id:int}", async (HttpContext http, int id, IDomainDat
 await invalidator.InvalidateEntityAsync("store", "products", 42, cancellationToken);
 ```
 
-Tags for that detail entry: `domain:store`, `entity:store:products:42`, `entitykind:store:products`.
+Tags for that detail entry: `domain:store`, `entity:store:products:42`, `entitykind:store:products`. A list bound with the kind alone gets `entityset:store:products` instead of the entity tag.
 
 The same footprint model also covers lists, references, aggregates, nested collections, batch ids, aliases, derived data, and composites — via `EntityCache` / `EntitySet` (`Members`, `DependsOn`, `Alias`, `Miss`) and `GetOrSetEntitySetAsync`. Cookbook with use cases: **[entity-footprint.md](entity-footprint.md)**.
 
@@ -258,6 +258,10 @@ Admin Console App's exclusive pipeline mix is **Output Cache hit + fresh Data Ca
 | `FusionCache.EagerRefreshRatio` | `EagerRefreshThreshold` (default `0`, disabled). Enable only for factories that can safely run outside the request. |
 | `FusionCache.FactorySoftTimeoutSeconds` / `FactoryHardTimeoutSeconds` | `FactorySoftTimeout` / `FactoryHardTimeout` |
 | `FusionCache.AllowBackground*` | distributed and backplane background work |
+
+**Do not change a value that the cache returned.** L1 holds the object itself, not a copy. Every request in the process that hits the entry receives the same instance, so a change by one caller reaches the others. Return records or other immutable types, or copy the value before changing it.
+
+**Factories have five seconds by default.** After `FactoryHardTimeoutSeconds` the caller receives the expired value when fail-safe has one, otherwise an exception. The soft timeout of one second applies only when an expired value is available. Raise the hard timeout for slow reports or aggregations.
 
 Stampede protection and fail-safe stale serve come from FusionCache itself. Nested JSON schema: [configuration.md](configuration.md#fusioncache-cacheorchestratorfusioncache-only).
 
