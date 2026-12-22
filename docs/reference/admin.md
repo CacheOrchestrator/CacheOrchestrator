@@ -204,6 +204,8 @@ Base path = `RoutePrefix` (default `/cache-admin/local`).
 | POST | `/domains/{name}/version` | Runtime version overlay |
 | PATCH | `/domains/{name}/settings` | **Primary** runtime overlay (TTLs, vary, flags, …) |
 
+A misspelled domain is refused. Reads, invalidations, Version changes and settings return **404** when the instance does not know the name, and nothing changes. An instance knows the names in `Cache:Domains`, the fixed domains of its endpoints, names with a runtime overlay and names used since it started. Add a domain that is used only from code to `Cache:Domains`, otherwise it is unknown after a restart until its first use. Invalidation with `scope: "tags"` does not check names.
+
 Responses are **not** stored in Output Cache (`NoStore` on the admin group).
 
 The Management API and Admin API expose the same `AdminLiveStatsRawSnapshot` shape. Time-window analytics should use the OTEL meter `CacheOrchestrator` (Prometheus) and the Admin Console App `GET /api/stats/window`.

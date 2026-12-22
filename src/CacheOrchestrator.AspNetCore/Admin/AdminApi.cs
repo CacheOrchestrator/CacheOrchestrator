@@ -94,8 +94,9 @@ public static class AdminApi
 
         group.MapGet("/domains/{domain}", (string domain, ICacheOrchestratorManagement management) =>
         {
-            AdminDomainConfigDto? dto = management.GetDomain(domain);
-            return dto is null ? Results.NotFound() : Results.Ok(dto);
+            return IsUnknownDomain(domain, management)
+                ? UnknownDomain(domain)
+                : Results.Ok(management.GetDomain(domain));
         });
 
         group.MapPost("/invalidate", async (
@@ -105,6 +106,10 @@ public static class AdminApi
         {
             if (body is null)
                 return Results.BadRequest(new { error = "Request body is required." });
+
+            // A blank domain is a malformed request and is reported as such below.
+            if (!IsTagScope(body.Scope) && !string.IsNullOrWhiteSpace(body.Domain) && IsUnknownDomain(body.Domain, management))
+                return UnknownDomain(body.Domain);
 
             try
             {
@@ -128,6 +133,9 @@ public static class AdminApi
             ICacheOrchestratorManagement management,
             CancellationToken cancellationToken) =>
         {
+            if (IsUnknownDomain(domain, management))
+                return UnknownDomain(domain);
+
             try
             {
                 AdminDomainMutationResultDto result = await management
@@ -152,6 +160,8 @@ public static class AdminApi
         {
             if (body is null)
                 return Results.BadRequest(new { error = "Request body is required." });
+            if (IsUnknownDomain(domain, management))
+                return UnknownDomain(domain);
 
             try
             {
@@ -171,6 +181,19 @@ public static class AdminApi
 
     // Confirmation fields such as busEnabled=false must survive host default suppression.
     private static readonly System.Text.Json.JsonSerializerOptions WireOptions = new(System.Text.Json.JsonSerializerDefaults.Web);
+
+    private static bool IsTagScope(string? scope) =>
+        string.Equals(scope?.Trim(), "tags", StringComparison.OrdinalIgnoreCase);
+
+    // The same names as GET /domains: configured, bound to an endpoint, overridden or used since the start.
+    private static bool IsUnknownDomain(string domain, ICacheOrchestratorManagement management)
+    {
+        string name = DomainName.Normalize(domain);
+        return !management.GetDomains().Any(d => string.Equals(d.Name, name, StringComparison.Ordinal));
+    }
+
+    private static IResult UnknownDomain(string domain) =>
+        Results.NotFound(new { error = $"Unknown domain '{domain.Trim()}'. GET /domains lists the known names." });
 
     private static IResult MutationResult(AdminDomainMutationResultDto result) =>
         result.LocalInvalidationErrors.Count > 0

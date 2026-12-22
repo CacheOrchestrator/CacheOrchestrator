@@ -423,8 +423,9 @@ def admin_api():
         for path in ("/health", "/stats", "/endpoints", "/domains", "/domains/catalog", "/domain-settings/catalog", "/cluster/info"):
             equal(f"GET {path}", a("GET", path).status, 200)
         typo = [a("GET", "/domains/catalgo"), a("POST", "/invalidate", {"scope": "domain", "domain": "catalgo"}),
-                a("POST", "/domains/catalgo/version", {"version": "2"})]
-        note("read, invalidate and Version for a misspelled domain", [r.status for r in typo])
+                a("POST", "/domains/catalgo/version", {"version": "2"}),
+                a("PATCH", "/domains/catalgo/settings", {"settings": {"clientCache.ttlSeconds": 5}})]
+        equal("a misspelled domain is refused", [r.status for r in typo], [404] * 4)
         u = "/api/products/42"
         shapes = [{"scope": "domain", "domain": "catalog"},
                   {"scope": "entity", "domain": "catalog", "entityKind": "products", "entityId": "42"},

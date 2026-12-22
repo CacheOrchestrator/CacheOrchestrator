@@ -2,7 +2,9 @@ using CacheOrchestrator.Admin;
 using CacheOrchestrator.Configuration;
 using CacheOrchestrator.DependencyInjection;
 using CacheOrchestrator.FusionCache;
+using CacheOrchestrator.OutputCache;
 using Microsoft.AspNetCore.Builder;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -150,6 +152,47 @@ public class AtomicSettingsHttpTests
         public void Validate(DomainSettingsPatchContext context) { }
     }
 
+    [Theory]
+    [InlineData("GET", "/domains/catalgo", null)]
+    [InlineData("POST", "/domains/catalgo/version", "{\"version\":\"2\"}")]
+    [InlineData("PATCH", "/domains/catalgo/settings", "{\"settings\":{\"clientCache.ttlSeconds\":5}}")]
+    [InlineData("POST", "/invalidate", "{\"domain\":\"catalgo\"}")]
+    [InlineData("POST", "/invalidate", "{\"scope\":\"entity\",\"domain\":\"catalgo\",\"entityKind\":\"products\",\"entityId\":\"1\"}")]
+    [InlineData("POST", "/invalidate", "{\"scope\":\"entityKind\",\"domain\":\"catalgo\",\"entityKind\":\"products\"}")]
+    public async Task UnknownDomain_Returns404_AndChangesNothing(string method, string path, string? body)
+    {
+        await using WebApplication app = await StartAsync();
+        using HttpClient client = CreateClient(app);
+
+        (await SendAsync(client, method, path, body)).Should().Be(HttpStatusCode.NotFound);
+
+        app.Services.GetRequiredService<IDomainRuntimeOverrideStore>().GetOverriddenDomains().Should().BeEmpty();
+        app.Services.GetRequiredService<ICacheOrchestratorManagement>().GetDomains()
+            .Select(d => d.Name).Should().Equal("catalog", "products");
+    }
+
+    [Theory]
+    [InlineData("GET", "/domains/Catalog", null)]
+    [InlineData("POST", "/invalidate", "{\"domain\":\" CATALOG \"}")]
+    [InlineData("POST", "/domains/products/version", "{\"version\":\"2\"}")]
+    [InlineData("POST", "/invalidate", "{\"scope\":\"tags\",\"domain\":\"catalgo\",\"tags\":[\"custom:import\"]}")]
+    public async Task KnownDomainAndTags_AreAccepted(string method, string path, string? body)
+    {
+        await using WebApplication app = await StartAsync();
+        using HttpClient client = CreateClient(app);
+
+        (await SendAsync(client, method, path, body)).Should().Be(HttpStatusCode.OK);
+    }
+
+    private static async Task<HttpStatusCode> SendAsync(HttpClient client, string method, string path, string? body)
+    {
+        using HttpRequestMessage request = new(new HttpMethod(method), "/cache-admin/local" + path);
+        if (body is not null)
+            request.Content = new StringContent(body, System.Text.Encoding.UTF8, "application/json");
+        using HttpResponseMessage response = await client.SendAsync(request, TestContext.Current.CancellationToken);
+        return response.StatusCode;
+    }
+
     private static Dictionary<string, JsonElement> Values(params (string Key, int Value)[] values) =>
         values.ToDictionary(pair => pair.Key, pair => JsonSerializer.SerializeToElement(pair.Value));
 
@@ -192,6 +235,8 @@ public class AtomicSettingsHttpTests
             builder.Services.AddSingleton<IDomainSettingsPatchContributor, ConflictingContributor>();
         WebApplication app = builder.Build();
         app.MapCacheOrchestratorAdmin();
+        // Known only through its endpoint, without an entry in Cache:Domains.
+        app.MapGet("/products", () => "ok").CacheOutputWithDomain("products");
         await app.StartAsync(TestContext.Current.CancellationToken);
         return app;
     }
