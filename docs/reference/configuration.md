@@ -175,7 +175,9 @@ These knobs are **application-side L2 resilience** (how long Fusion waits on dis
 |----------|---------|-------------|
 | `SoftTimeoutSeconds` | 1 | Distributed soft timeout |
 | `HardTimeoutSeconds` | 2 | Distributed hard timeout |
-| `CircuitBreakerSeconds` | 5 | Distributed circuit breaker |
+| `CircuitBreakerSeconds` | 5 | Distributed circuit breaker. Also the pause after a failed Redis Output Cache operation; `0` turns that pause off |
+
+Reads and invalidations by tag use the same timeouts. The behavior of the Redis Output Cache during an outage is described in [backends.md](backends.md#when-redis-is-unavailable).
 
 ## Domain settings (`DomainDefaults` and each `Domains` entry)
 
@@ -191,6 +193,12 @@ For one domain, the Core and ASP.NET Core options providers resolve values in th
 4. Library defaults.
 
 `CacheOrchestrator.Core` produces an immutable `DomainCacheOptions` snapshot for domain identity and Data Cache policy. `CacheOrchestrator.AspNetCore` composes it into `DomainHttpCacheOptions` for Output Cache, Client Cache, authentication, vary, ETag, and HTTP Data Cache key policy. A request reuses its HTTP snapshot; configuration reloads and later overlays affect newly resolved requests, not values already attached to the current request. Core, HTTP and Fusion replace their snapshot-cache generation on reload. Resolutions already in flight may finish against the previous generation, but cannot repopulate the current generation with stale settings. Provider and connection sections such as `OutputCache`, `DataCacheInstances`, and `Redis` are host composition settings and do not participate in this per-domain merge.
+
+### Invalid configuration while the application runs
+
+An invalid value at startup stops the application. After startup, a reload is accepted only when all CacheOrchestrator settings are valid, including those of the installed Data Cache, HttpBus and Edge packages. Otherwise the whole reload is ignored: requests keep the last valid configuration and the log contains one error that names the setting. Correct the file and the complete change applies.
+
+An ignored reload also leaves an old Admin API key in use. After you rotate a key, check that the new key works.
 
 ### Domain-setting change activation and invalidation
 

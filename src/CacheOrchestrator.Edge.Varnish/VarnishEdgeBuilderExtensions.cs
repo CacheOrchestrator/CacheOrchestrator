@@ -1,3 +1,4 @@
+using CacheOrchestrator.Configuration;
 using CacheOrchestrator.Edge.DependencyInjection;
 using CacheOrchestrator.Edge.Providers;
 using Microsoft.Extensions.DependencyInjection;
@@ -15,6 +16,7 @@ public static class VarnishEdgeBuilderExtensions
         ArgumentNullException.ThrowIfNull(builder);
         builder.Services.AddOptions<VarnishEdgeConfiguration>()
             .Bind(builder.Configuration.GetSection(builder.ConfigSection))
+            .KeepLastValid(builder.Configuration)
             .ValidateOnStart();
         builder.Services.TryAddEnumerable(
             ServiceDescriptor.Singleton<IValidateOptions<VarnishEdgeConfiguration>>(

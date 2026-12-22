@@ -80,6 +80,7 @@ public static class ServiceCollectionExtensions
             registerCoreValidator: false);
         services.AddOptions<CacheOrchestratorHttpOptions>()
             .Bind(configuration.GetSection(configSection))
+            .KeepLastValid(configuration)
             .ValidateOnStart();
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<CacheOrchestratorHttpOptions>>(
             new CacheOrchestratorHttpOptionsValidator(builder.GetRegisteredProviderNames())));

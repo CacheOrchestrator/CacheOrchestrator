@@ -36,7 +36,7 @@ internal static class CacheOrchestratorOptionsBinding
         }
 
         services.AddSingleton<CacheOrchestratorOptionsBindingMarker>();
-        builder.Bind(configuration.GetSection(configSection));
+        builder.Bind(configuration.GetSection(configSection)).KeepLastValid(configuration);
         return builder;
     }
 }

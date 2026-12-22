@@ -1,4 +1,5 @@
 using CacheOrchestrator.Edge.DependencyInjection;
+using CacheOrchestrator.Edge.Invalidation;
 using CacheOrchestrator.Edge.Providers;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
@@ -67,6 +68,45 @@ public class VarnishEdgeProviderTests
 
         await start.Should().ThrowAsync<OptionsValidationException>()
             .WithMessage("*StaleIfErrorSeconds*not supported*");
+    }
+
+    [Fact]
+    public async Task Rejected_reload_purges_the_domain_only_after_the_configuration_is_corrected()
+    {
+        HostApplicationBuilder builder = Host.CreateApplicationBuilder();
+        builder.Logging.ClearProviders();
+        builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["Cache:EdgeInstances:edge:Provider"] = "Varnish",
+            ["Cache:EdgeInstances:edge:Varnish:PurgeUrl"] = "http://varnish/cache-orchestrator/purge",
+            ["Cache:Domains:catalog:Version"] = "1",
+            ["Cache:Domains:catalog:Edge:Enabled"] = "true",
+            ["Cache:Domains:catalog:Edge:Instance"] = "edge"
+        });
+        IEdgeInvalidationQueue queue = Substitute.For<IEdgeInvalidationQueue>();
+        TaskCompletionSource purged = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        queue.EnqueueAsync(Arg.Any<EdgeInvalidationJob>(), Arg.Any<CancellationToken>()).Returns(_ =>
+        {
+            purged.TrySetResult();
+            return ValueTask.CompletedTask;
+        });
+        builder.Services.AddSingleton(queue);
+        builder.Services.AddCacheOrchestratorEdge(builder.Configuration, edge => edge.AddVarnish());
+        using IHost host = builder.Build();
+        CancellationToken token = TestContext.Current.CancellationToken;
+        await host.StartAsync(token);
+
+        IConfiguration configuration = builder.Configuration;
+        configuration["Cache:Domains:catalog:Version"] = "2";
+        configuration["Cache:Domains:catalog:Edge:StaleIfErrorSeconds"] = "30";
+        ((IConfigurationRoot)configuration).Reload();
+        await Task.Delay(300, token);
+        purged.Task.IsCompleted.Should().BeFalse("the origin still produces version 1");
+
+        configuration["Cache:Domains:catalog:Edge:StaleIfErrorSeconds"] = null;
+        ((IConfigurationRoot)configuration).Reload();
+        await purged.Task.WaitAsync(TimeSpan.FromSeconds(5), token);
+        await host.StopAsync(token);
     }
 
     [Fact]

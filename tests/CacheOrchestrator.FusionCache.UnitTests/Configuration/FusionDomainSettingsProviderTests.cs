@@ -1,6 +1,8 @@
 using CacheOrchestrator.Configuration;
 using CacheOrchestrator.FusionCache;
+using CacheOrchestrator.DependencyInjection;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
 
 namespace CacheOrchestrator.FusionCache.UnitTests.Configuration;
@@ -11,7 +13,7 @@ public sealed class FusionDomainSettingsProviderTests
     public void Get_ReusesEffectiveSettingsUntilConfigurationChanges()
     {
         IConfigurationRoot configuration = BuildConfiguration();
-        using FusionDomainSettingsProvider provider = CreateProvider(configuration);
+        FusionDomainSettingsProvider provider = CreateProvider(configuration);
 
         DomainFusionCacheSettings first = provider.Get("catalog");
         DomainFusionCacheSettings second = provider.Get("catalog");
@@ -28,11 +30,29 @@ public sealed class FusionDomainSettingsProviderTests
     }
 
     [Fact]
+    public void Get_KeepsLastValidSettingsWhenReloadIsInvalid()
+    {
+        IConfigurationRoot configuration = BuildConfiguration();
+        FusionDomainSettingsProvider provider = CreateProvider(configuration);
+        DomainFusionCacheSettings accepted = provider.Get("catalog");
+
+        configuration["Cache:Domains:catalog:FusionCache:JitterSeconds"] = "17";
+        configuration["Cache:Domains:catalog:FusionCache:HardTtlSeconds"] = "-1";
+        configuration.Reload();
+        provider.Get("catalog").Should().BeSameAs(accepted);
+        provider.Get("other").JitterSeconds.Should().Be(3);
+
+        configuration["Cache:Domains:catalog:FusionCache:HardTtlSeconds"] = "60";
+        configuration.Reload();
+        provider.Get("catalog").JitterSeconds.Should().Be(17);
+    }
+
+    [Fact]
     public void Get_RebuildsEffectiveSettingsWhenRuntimeOverrideStampChanges()
     {
         IConfigurationRoot configuration = BuildConfiguration();
         var overrides = new FusionDomainRuntimeOverrideStore();
-        using FusionDomainSettingsProvider provider = CreateProvider(configuration, overrides);
+        FusionDomainSettingsProvider provider = CreateProvider(configuration, overrides);
         DomainFusionCacheSettings first = provider.Get("catalog");
 
         overrides.PatchSettings(
@@ -63,7 +83,7 @@ public sealed class FusionDomainSettingsProviderTests
             }
             return null;
         });
-        using FusionDomainSettingsProvider provider = CreateProvider(configuration, overrides);
+        FusionDomainSettingsProvider provider = CreateProvider(configuration, overrides);
         Task<DomainFusionCacheSettings> slow = Task.Run(() => provider.Get("catalog"), TestContext.Current.CancellationToken);
         try
         {
@@ -97,10 +117,16 @@ public sealed class FusionDomainSettingsProviderTests
 
     private static FusionDomainSettingsProvider CreateProvider(
         IConfiguration configuration,
-        IFusionDomainRuntimeOverrideStore? overrides = null) =>
-        new(
+        IFusionDomainRuntimeOverrideStore? overrides = null)
+    {
+        ServiceCollection services = new();
+        CacheOrchestratorOptionsBinding.EnsureBound(services, configuration, "Cache");
+        services.AddSingleton<IValidateOptions<CacheOrchestratorOptions>>(
+            new FusionCacheConfigurationValidator(configuration, "Cache"));
+        return new(
             configuration,
-            Substitute.For<IOptionsMonitor<CacheOrchestratorOptions>>(),
+            services.BuildServiceProvider().GetRequiredService<IOptionsMonitor<CacheOrchestratorOptions>>(),
             overrides,
             "Cache");
+    }
 }

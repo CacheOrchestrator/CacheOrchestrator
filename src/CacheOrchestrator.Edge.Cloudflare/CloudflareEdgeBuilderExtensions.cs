@@ -1,3 +1,4 @@
+using CacheOrchestrator.Configuration;
 using CacheOrchestrator.Edge.DependencyInjection;
 using CacheOrchestrator.Edge.Providers;
 using Microsoft.Extensions.DependencyInjection;
@@ -15,6 +16,7 @@ public static class CloudflareEdgeBuilderExtensions
         ArgumentNullException.ThrowIfNull(builder);
         builder.Services.AddOptions<CloudflareEdgeConfiguration>()
             .Bind(builder.Configuration.GetSection(builder.ConfigSection))
+            .KeepLastValid(builder.Configuration)
             .ValidateOnStart();
         builder.Services.TryAddEnumerable(
             ServiceDescriptor.Singleton<IValidateOptions<CloudflareEdgeConfiguration>>(

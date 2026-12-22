@@ -1,4 +1,5 @@
 using CacheOrchestrator.Cluster;
+using CacheOrchestrator.Configuration;
 using CacheOrchestrator.DependencyInjection;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
@@ -41,6 +42,7 @@ public static class CacheOrchestratorBusBuilderExtensions
             .ConfigurePrimaryHttpMessageHandler(() => new SocketsHttpHandler { AllowAutoRedirect = false, UseCookies = false });
         builder.Services.AddOptions<HttpBusOptions>()
             .Bind(builder.Configuration.GetSection(configSection))
+            .KeepLastValid(builder.Configuration)
             .ValidateOnStart();
         builder.Services.TryAddEnumerable(
             ServiceDescriptor.Singleton<IValidateOptions<HttpBusOptions>, HttpBusOptionsValidator>());
