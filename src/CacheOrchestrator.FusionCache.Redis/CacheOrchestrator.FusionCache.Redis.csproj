@@ -21,7 +21,7 @@
 	<ItemGroup>
 		<ProjectReference Include="..\CacheOrchestrator.FusionCache\CacheOrchestrator.FusionCache.csproj" />
 		<ProjectReference Include="..\CacheOrchestrator.Redis.Shared\CacheOrchestrator.Redis.Shared.csproj" />
-		<PackageReference Include="ZiggyCreatures.FusionCache.Backplane.StackExchangeRedis" Version="2.6.0" />
+		<PackageReference Include="ZiggyCreatures.FusionCache.Backplane.StackExchangeRedis" Version="2.10.0" />
 		<PackageReference Include="Microsoft.Extensions.Caching.StackExchangeRedis" Version="10.0.10" />
 	</ItemGroup>
 
