@@ -1,4 +1,5 @@
 using CacheOrchestrator.Edge.Providers;
+using CacheOrchestrator.Edge.Tags;
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.Configuration;
 using System.Net;
@@ -61,7 +62,7 @@ internal sealed class VarnishEdgeProvider : IEdgeResponseProvider, IEdgeInvalida
         {
             response.Headers.Remove(GraceHeader);
         }
-        response.Headers[TagHeader] = string.Join(' ', metadata.Tags);
+        response.Headers[TagHeader] = EdgeTagList.Join(metadata.Tags, ' ');
     }
 
     public EdgeInvalidationTarget CaptureTarget(string instanceName, IConfigurationSection instanceConfiguration)

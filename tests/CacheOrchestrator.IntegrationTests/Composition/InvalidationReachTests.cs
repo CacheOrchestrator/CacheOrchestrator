@@ -6,6 +6,7 @@ using CacheOrchestrator.Invalidation;
 using CacheOrchestrator.Redis;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using System.Net.Http.Json;
@@ -72,6 +73,8 @@ public sealed class InvalidationReachTests(RedisFixture redis)
     {
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
+        builder.Configuration.Sources.Clear(); // A referenced sample copies its appsettings.json to the test output.
+        builder.Configuration.AddInMemoryCollection();
         builder.Logging.ClearProviders();
         builder.Logging.AddProvider(warnings);
         builder.Configuration["Cache:Namespace"] = "reach-" + Guid.NewGuid().ToString("N");
