@@ -58,6 +58,42 @@ internal sealed class CacheInvalidationTransactionInterceptor(
         return completed == true ? ExecuteAsync(work) : ValueTask.CompletedTask;
     }
 
+    // A provider may hand out the same DbTransaction instance again (Npgsql does, per connection).
+    public override DbTransaction TransactionStarted(
+        DbConnection connection, TransactionEndEventData eventData, DbTransaction result)
+    {
+        _relational.Remove(result);
+        return result;
+    }
+
+    public override ValueTask<DbTransaction> TransactionStartedAsync(
+        DbConnection connection, TransactionEndEventData eventData, DbTransaction result, CancellationToken cancellationToken = default)
+    {
+        _relational.Remove(result);
+        return new(result);
+    }
+
+    // The owner is external: drop only a finished batch, because another context may have queued work already.
+    public override DbTransaction TransactionUsed(
+        DbConnection connection, TransactionEventData eventData, DbTransaction result)
+    {
+        ForgetCompleted(result);
+        return result;
+    }
+
+    public override ValueTask<DbTransaction> TransactionUsedAsync(
+        DbConnection connection, TransactionEventData eventData, DbTransaction result, CancellationToken cancellationToken = default)
+    {
+        ForgetCompleted(result);
+        return new(result);
+    }
+
+    private void ForgetCompleted(DbTransaction transaction)
+    {
+        if (_relational.TryGetValue(transaction, out PendingBatch? batch) && batch.IsCompleted)
+            _relational.Remove(transaction);
+    }
+
     public override void TransactionCommitted(DbTransaction transaction, TransactionEndEventData eventData) =>
         CommitAsync(transaction).AsTask().GetAwaiter().GetResult();
 
@@ -125,6 +161,15 @@ internal sealed class CacheInvalidationTransactionInterceptor(
 #endif
         private readonly Dictionary<(string Domain, string Kind, EfCoreOnBulk Bulk, int Threshold), HashSet<string>> _groups = [];
         private bool? _completed;
+
+        public bool IsCompleted
+        {
+            get
+            {
+                lock (_gate)
+                    return _completed.HasValue;
+            }
+        }
 
         // null = queued, true = already committed, false = already rolled back.
         public bool? Add(IReadOnlyList<EfInvalidationWork> work)
