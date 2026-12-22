@@ -1,4 +1,10 @@
 **/.git
+# MinVer reads tags and commits in the Admin Console image build. The config can hold credentials.
+!.git
+.git/config
+.git/hooks
+.git/index
+.git/logs
 **/.vs
 **/.idea
 **/bin

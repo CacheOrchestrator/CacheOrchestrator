@@ -30,14 +30,13 @@ COPY src/CacheOrchestrator.FusionCache/ src/CacheOrchestrator.FusionCache/
 COPY src/CacheOrchestrator.AspNetCore/ src/CacheOrchestrator.AspNetCore/
 COPY src/CacheOrchestrator.AdminConsole/ src/CacheOrchestrator.AdminConsole/
 
-# MinVer has no Git history in the image build context. CI passes the release version.
-# Local builds (labs, smoke tests) take it from the first line of the release notes.
+# MinVer takes the version from the Git tags, as for the NuGet packages. CI passes the release version.
+# The [t] keeps the build working for a source download without Git history. The final image has no .git.
 ARG VERSION=
-RUN VERSION="${VERSION:-$(sed -nE '1s/^.*CacheOrchestrator ([0-9][0-9A-Za-z.-]*).*$/\1/p' PACKAGE_RELEASE_NOTES.md)}"; \
-    test -n "$VERSION" || { echo "PACKAGE_RELEASE_NOTES.md must start with 'CacheOrchestrator <version>'." >&2; exit 1; }; \
-    dotnet publish src/CacheOrchestrator.AdminConsole/CacheOrchestrator.AdminConsole.csproj \
+COPY .gi[t] .git/
+RUN dotnet publish src/CacheOrchestrator.AdminConsole/CacheOrchestrator.AdminConsole.csproj \
       -c Release -o /app/publish /p:UseAppHost=false \
-      "/p:MinVerVersionOverride=$VERSION"
+      ${VERSION:+"/p:MinVerVersionOverride=$VERSION"}
 
 FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS final
 WORKDIR /app
