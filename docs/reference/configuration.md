@@ -295,7 +295,7 @@ Same JSON object as portable `DataCache`; bound by `CacheOrchestrator.AspNetCore
 | `VaryByHost` | **true** | Output Cache `VaryByHost` (host + port) |
 | `CacheableStatusCodes` | `[200]` | Status codes allowed to store |
 | `EncodingNormalizationList` | `br`, `gzip` | Prefer these Accept-Encoding values |
-| `ETagMode` | `Auto` | `Auto` selects `Version` for domain-only endpoints and `None` for entity details and collections. Explicit modes are `Version`, `None` and `Resource`. See [domain-profiles.md](../guide/domain-profiles.md). |
+| `ETagMode` | `Auto` | `Auto` gives each response stored in Output Cache its own ETag and emits none when Output Cache is not used. Explicit modes are `Version`, `None` and `Resource`. See [domain-profiles.md](../guide/domain-profiles.md). |
 
 ### `ClientCache` — [Client Cache Schedule](../guide/client-cache-schedule.md)
 

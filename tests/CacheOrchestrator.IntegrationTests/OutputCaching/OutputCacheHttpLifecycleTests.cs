@@ -523,7 +523,7 @@ public class OutputCacheHttpLifecycleTests
     [Theory]
     [InlineData(null)]
     [InlineData("Auto")]
-    public async Task AutoETag_UsesScopeWithinOneDomain_OnMissAndHit(string? mode)
+    public async Task AutoETag_BelongsToTheStoredResponse(string? mode)
     {
         var config = BaseConfig("catalog");
         if (mode is not null)
@@ -537,20 +537,98 @@ public class OutputCacheHttpLifecycleTests
         await using var host = app;
         using var httpClient = client;
 
-        foreach (string status in new[] { "oc=miss", "oc=hit" })
+        HashSet<string> tags = [];
+        foreach (string path in new[] { "/summary", "/items", "/items/4" })
         {
-            foreach (string path in new[] { "/summary", "/items", "/items/4" })
+            var (miss, missInfo, _) = await GetAsync(client, path);
+            var (hit, hitInfo, _) = await GetAsync(client, path);
+            missInfo.Should().Contain("oc=miss").And.NotContain("filled=");
+            hitInfo.Should().Contain("oc=hit").And.Contain("filled=");
+            string tag = miss.Headers.ETag!.ToString();
+            hit.Headers.ETag!.ToString().Should().Be(tag);
+            tags.Add(tag).Should().BeTrue();
+
+            var (conditional, _, _) = await GetAsync(client, path, new() { ["If-None-Match"] = tag });
+            conditional.StatusCode.Should().Be(System.Net.HttpStatusCode.NotModified);
+        }
+    }
+
+    [Theory]
+    [InlineData("invalidate")]
+    [InlineData("expire")]
+    [InlineData("version")]
+    [InlineData("instance")]
+    public async Task AutoETag_FromAnEarlierResponse_NeverConfirmsNewContent(string change)
+    {
+        string value = "old";
+        var config = BaseConfig("catalog", d =>
+        {
+            if (change == "expire")
+                d["Cache:Domains:catalog:OutputCache:TtlSeconds"] = "1";
+        });
+        void Map(WebApplication a) =>
+            a.MapGet("/items/{id:int}", () => value).CacheOutputWithDomain("catalog", "id", "items");
+        var (client, app) = await StartAsync(config, Map);
+        var (otherClient, other) = await StartAsync(config, Map);
+        await using var host = app;
+        await using var otherHost = other;
+        using var httpClient = client;
+        using var otherHttpClient = otherClient;
+
+        var (first, _, _) = await GetAsync(client, "/items/4");
+        Dictionary<string, string> validator = new() { ["If-None-Match"] = first.Headers.ETag!.ToString() };
+        value = "new";
+        HttpClient target = client;
+        if (change == "invalidate")
+        {
+            await app.Services.GetRequiredService<ICacheOrchestratorInvalidator>()
+                .InvalidateEntityAsync("catalog", "items", 4, TestContext.Current.CancellationToken);
+        }
+        else if (change == "expire")
+        {
+            await Task.Delay(1500, TestContext.Current.CancellationToken);
+        }
+        else if (change == "version")
+        {
+            await app.Services.GetRequiredService<CacheOrchestrator.Admin.ICacheOrchestratorManagement>()
+                .SetVersionAsync("catalog", new() { Version = "v2" }, TestContext.Current.CancellationToken);
+        }
+        else
+        {
+            target = otherClient;
+        }
+
+        for (int i = 0; i < 2; i++)
+        {
+            var (response, _, body) = await GetAsync(target, "/items/4", validator);
+            response.StatusCode.Should().Be(System.Net.HttpStatusCode.OK);
+            body.Should().Be("new");
+        }
+    }
+
+    [Fact]
+    public async Task AutoETag_KeepsTheEndpointValue_AndIsAbsentWithoutOutputCache()
+    {
+        var config = BaseConfig("catalog");
+        config["Cache:Domains:direct:OutputCache:Enabled"] = "false";
+        var (client, app) = await StartAsync(config, a =>
+        {
+            a.MapGet("/custom", (HttpContext http) =>
             {
-                var (response, diagnostic, _) = await GetAsync(client, path);
-                using (response)
-                {
-                    diagnostic.Should().Contain(status);
-                    if (path == "/summary")
-                        ETag(response).Should().NotBeNullOrEmpty();
-                    else
-                        ETag(response).Should().BeNull();
-                }
-            }
+                http.Response.Headers.ETag = "\"row-7\"";
+                return "custom";
+            }).CacheOutputWithDomain("catalog");
+            a.MapGet("/direct", () => "direct").CacheOutputWithDomain("direct");
+        });
+        await using var host = app;
+        using var httpClient = client;
+
+        for (int i = 0; i < 2; i++)
+        {
+            var (custom, _, _) = await GetAsync(client, "/custom");
+            ETag(custom).Should().Be("\"row-7\"");
+            var (direct, _, _) = await GetAsync(client, "/direct");
+            ETag(direct).Should().BeNull();
         }
     }
 
@@ -565,12 +643,12 @@ public class OutputCacheHttpLifecycleTests
         await using var host = app;
         using var httpClient = client;
         var (original, _, _) = await GetAsync(client, "/items/4");
-        original.Headers.ETag.Should().BeNull();
+        string validator = original.Headers.ETag!.ToString();
         value = "new";
         await app.Services.GetRequiredService<ICacheOrchestratorInvalidator>()
             .InvalidateEntityAsync("catalog", "items", 4, TestContext.Current.CancellationToken);
         await GetAsync(client, "/items/4");
-        var (response, diagnostic, body) = await GetAsync(client, "/items/4", new() { ["If-None-Match"] = "W/\"previous\"" });
+        var (response, diagnostic, body) = await GetAsync(client, "/items/4", new() { ["If-None-Match"] = validator });
         response.EnsureSuccessStatusCode();
         body.Should().Be("new");
         diagnostic.Should().Contain("oc=hit");

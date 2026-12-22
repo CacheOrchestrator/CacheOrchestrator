@@ -231,7 +231,7 @@ Capture immutable inputs such as `id` before entering the factory. A FusionCache
 
 The dictionary stands in for a database so the example remains self-contained. In an application, the factory passed to `GetOrSetEntityAsync` would query your database or call another service.
 
-The default `ETagMode: Auto` omits generated ETags for product details and collections. A price change can leave the domain version unchanged, so a version-based ETag could validate an old price. See [domain profiles](domain-profiles.md#choose-an-etag-policy-deliberately).
+The default `ETagMode: Auto` gives each stored response its own ETag. A client gets 304 while that response is served and the new price after an invalidation. See [domain profiles](domain-profiles.md#choose-an-etag-policy-deliberately).
 
 - `GetOrSetEntityAsync` caches the `Product` object in the `catalog` Data Cache. It runs the factory only on a Data Cache miss.
 - The `{id:int}` constraint makes `/042` and `/42` share the integer identity used by the write. Use `{id}` for codes where leading zeroes matter.

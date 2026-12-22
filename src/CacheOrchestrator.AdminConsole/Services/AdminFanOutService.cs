@@ -158,7 +158,10 @@ public sealed class AdminFanOutService
                 if (!o.Succeeded || o.Value is null)
                     continue;
                 foreach (AdminDomainConfigDto d in o.Value)
-                    map.TryAdd(d.Name, d);
+                {
+                    if (!map.TryAdd(d.Name, d) && d.LastInvalidationUtc > (map[d.Name].LastInvalidationUtc ?? DateTimeOffset.MinValue))
+                        map[d.Name].LastInvalidationUtc = d.LastInvalidationUtc;
+                }
             }
 
             data = map.Values.OrderBy(d => d.Name, StringComparer.Ordinal).ToArray();

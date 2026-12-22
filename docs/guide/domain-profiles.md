@@ -35,7 +35,7 @@ If the answer is **no**, use a snapshot profile and make `Version` the cutover b
 | Client TTL | Usually long; schedule it before cutover | Usually short, private, or `no-store` |
 | Data Cache API | `GetOrSetAsync` is often enough | `GetOrSetEntityAsync` |
 | Endpoint entity identity | Usually unnecessary | `entityKind` + `resourceRouteKey` |
-| Typical ETag mode | `Version` | `None` or an application-owned ETag |
+| Typical ETag mode | `Version` | `Auto` or an application-owned ETag |
 
 ## Snapshot profile
 
@@ -140,7 +140,7 @@ Keep the domain `Version` stable for ordinary writes. Give each detail endpoint 
         },
         "OutputCache": {
           "TtlSeconds": 120,
-          "ETagMode": "None"
+          "ETagMode": "Auto"
         },
         "ClientCache": {
           "Cacheability": "Public",
@@ -224,18 +224,18 @@ Keep the primary identity simple and stable. Add relationships only when a chang
 
 ## Choose an ETag policy deliberately
 
-CacheOrchestrator-generated ETags are based on the domain generation, not a hash of the response body.
+CacheOrchestrator does not hash the response body. `Auto` identifies the stored response. The other generated modes identify the domain generation.
 
 | `ETagMode` | Behaviour | Use it for |
 |------------|-----------|------------|
-| `Auto` (default) | `Version` for domain-only endpoints, `None` for entity details and collections | Domains with mixed endpoint scopes |
+| `Auto` (default) | A new ETag for each response stored in Output Cache. None when Output Cache is not used | Data that can change within one version |
 | `Version` | One generation ETag shared by the domain | Immutable snapshot domains |
 | `Resource` | A distinct ETag per resource identity, still derived from domain `Version` | Snapshot resources when intermediaries require distinct validators |
-| `None` | CacheOrchestrator emits no ETag | Dynamic resources invalidated under a stable version |
+| `None` | CacheOrchestrator emits no ETag | Endpoints that set their own ETag, or that should never revalidate with 304 |
 
-The policy resolves `Auto` per endpoint using the entity kind available when Output Cache runs. For a domain-only endpoint that changes within a version, set `None` explicitly. For an immutable entity snapshot, choose `Version` or `Resource` explicitly.
+With `Auto`, a client receives 304 while its copy matches the stored response. Invalidation, expiration or a new `Version` produces a new ETag even when the new body happens to be identical. Choose `Version` or `Resource` for immutable snapshots, so clients can revalidate across refills and across instances that each keep their own Output Cache.
 
-`Resource` makes validators distinct, but it does not make them change when one row is invalidated under the same domain version. For dynamic data, use `None` or implement a true application-owned ETag from a row version or update timestamp, including conditional request handling.
+`Resource` makes validators distinct, but it does not make them change when one row is invalidated under the same domain version. For dynamic data, keep `Auto` or implement an application-owned ETag from a row version or update timestamp, including conditional request handling.
 
 ETags affect browser and CDN revalidation. They do not select ASP.NET Core Output Cache entries.
 

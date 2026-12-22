@@ -57,6 +57,7 @@ X-CacheOrchestrator: domain=products; version=v1; client=public; phase=approachi
 | `phase` | `calm` / `approaching` / `hold` / `n/a` | Always present. Same wire values as metrics `phase` tags. |
 | `oc` | `hit` / `miss` / `bypass` / `off` | Always present. Output Cache outcome. |
 | `dc` | `hit` / `miss` / `stale` / `bypass` / `off` / `unresolved` / `n/a` | Present unless `oc=hit`. `n/a` when no Data Cache operation ran. |
+| `filled` | UTC time, for example `2026-05-01T10:30:05Z` | Present on a client-cacheable `oc=hit` that returns a body. When Output Cache stored the response. Compare it with the last invalidation in Admin Console. |
 | `fa` | `run` | Present when application/origin work produced the result: direct generation (`dc=n/a`) and every non-hit Data Cache disposition (`miss` / `stale` / `bypass` / `off` / `unresolved`). Omitted on `oc=hit` and on `dc=hit`. Matches Admin FA run. |
 | `ms` | integer milliseconds | Wall-clock of the timed server path when measured: Data Cache get-or-set (including L1/L2 `dc=hit`), or direct origin when `dc=n/a`. Omitted on Output Cache `oc=hit`. Use metric `cache_orchestrator.factory.duration` for factory/origin cost. |
 

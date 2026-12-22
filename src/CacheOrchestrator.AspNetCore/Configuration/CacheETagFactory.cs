@@ -1,4 +1,5 @@
 using Microsoft.Extensions.Primitives;
+using System.Globalization;
 using System.IO.Hashing;
 using System.Text;
 
@@ -14,6 +15,14 @@ public static class CacheETagFactory
         ulong hash = XxHash3.HashToUInt64(Encoding.UTF8.GetBytes(version));
         return new StringValues($"W/\"{hash:x16}\"");
     }
+
+    /// <summary>
+    /// Builds the ETag of one stored response. The random part separates two fills within one second.
+    /// </summary>
+    internal static string ForStoredResponse(string versionHex, DateTimeOffset now) =>
+        string.Create(
+            CultureInfo.InvariantCulture,
+            $"W/\"{versionHex}-{now.ToUnixTimeSeconds():x}-{unchecked((uint)Random.Shared.NextInt64()):x8}\"");
 
     /// <summary>Builds a per-resource ETag from Version material and a resource key.</summary>
     public static StringValues FromVersionAndResource(string versionHex, string resourceKey)

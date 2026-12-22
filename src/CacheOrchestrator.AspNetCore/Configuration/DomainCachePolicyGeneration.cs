@@ -34,8 +34,9 @@ internal static class DomainCachePolicyGeneration
 
         if (outputCache)
         {
-            // Isolate entries with older response restrictions, including URL validators on body-bound requests.
-            Add(value, "responsePolicy", 7);
+            // Isolate entries with older response restrictions and validators. Version ETags stored by 3.1
+            // could still confirm content that changed without a new domain version.
+            Add(value, "responsePolicy", 8);
             Add(value, "varyByHost", options.OutputCacheVaryByHost);
         }
         else

@@ -26,6 +26,7 @@ Without the setting, tenants on different hosts can share a cached value. A doma
 ### Other changed defaults
 
 - **Data Cache key.** `Accept` and `Accept-Encoding` are also out of the default [Data Cache key](../reference/cache-keys.md#what-goes-into-the-hash). An explicit `VaryByAccept: true` keeps separating both caches. If a factory returns different data per media type, set `DataCache.VaryByAccept` to `true`.
+- **ETags.** `Auto` now identifies the stored Output Cache response for every endpoint, including entity details and collections. In 3.1 a domain-only endpoint kept one ETag until the domain version changed, so a client could receive 304 for changed content. Clients download each response once more after the upgrade. For immutable snapshots that should keep one ETag per version, set `OutputCache.ETagMode` to `Version`.
 - **Cache identity contracts.** An unknown contract name now stops startup. In 3.1 the application started and the endpoint returned 500.
 
 ---

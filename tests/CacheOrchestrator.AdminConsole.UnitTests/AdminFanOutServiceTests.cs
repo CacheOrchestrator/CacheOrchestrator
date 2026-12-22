@@ -461,6 +461,7 @@ public class AdminFanOutServiceTests
                 Name = "catalog",
                 Version = "1",
                 DataCacheInstanceName = "default",
+                LastInvalidationUtc = DateTimeOffset.UnixEpoch.AddHours(1),
             },
         ];
         client.DomainsById["b"] =
@@ -470,6 +471,7 @@ public class AdminFanOutServiceTests
                 Name = "catalog",
                 Version = "other",
                 DataCacheInstanceName = "default",
+                LastInvalidationUtc = DateTimeOffset.UnixEpoch.AddHours(2),
             },
             new AdminDomainConfigDto
             {
@@ -491,6 +493,7 @@ public class AdminFanOutServiceTests
         result.Data.Should().NotBeNull();
         result.Data.Select(d => d.Name).Should().BeEquivalentTo(["catalog", "maps"]);
         result.Results.Select(r => r.DomainVersions!["catalog"]).Should().BeEquivalentTo(["1", "other"]);
+        result.Data[0].LastInvalidationUtc.Should().Be(DateTimeOffset.UnixEpoch.AddHours(2), "the latest instance wins");
     }
 
     [Theory]

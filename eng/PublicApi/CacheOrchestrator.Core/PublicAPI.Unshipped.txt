@@ -1,2 +1,4 @@
 #nullable enable
+CacheOrchestrator.Admin.AdminDomainConfigDto.LastInvalidationUtc.get -> System.DateTimeOffset?
+CacheOrchestrator.Admin.AdminDomainConfigDto.LastInvalidationUtc.set -> void
 CacheOrchestrator.Admin.AdminHealthDto.EmitDiagnosticsHeaders.get -> bool?

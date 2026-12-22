@@ -44,6 +44,7 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
     private static readonly object EndpointStorageBlockedKey = new();
     private static readonly object OutputOptionsKey = new();
     private static readonly object PendingRestrictionKey = new();
+    private static readonly object StoredResponseETagKey = new();
     private readonly Func<HttpContext, string> _domainProvider;
 
     /// <summary>
@@ -315,7 +316,10 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
         }
 
         // A domain version and resource ID can outlive many revisions, even with OC disabled.
-        if (!serverOnly && identityBinding?.Contract is not CacheIdentityServiceCollectionExtensions.RevisionContract)
+        // Auto is bound to the stored response instead and is applied after a lookup miss.
+        if (opts.ETagMode == ETagMode.Auto)
+            http.Response.Headers.Remove(HeaderNames.ETag);
+        else if (!serverOnly && identityBinding?.Contract is not CacheIdentityServiceCollectionExtensions.RevisionContract)
             ApplyETag(http, opts, entityKind, resourceId);
 
         if (!opts.OutputCacheEnabled)
@@ -359,6 +363,8 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
         context.AllowCacheStorage = true;
         context.AllowLocking = true;
         context.ResponseExpirationTimeSpan = opts.OutputTtl;
+        if (opts.ETagMode == ETagMode.Auto && !serverOnly)
+            http.Items[StoredResponseETagKey] = opts;
 
         context.CacheVaryByRules.VaryByHost = opts.OutputCacheVaryByHost;
         ApplyQueryVary(context, vary.QueryKeys);
@@ -584,11 +590,23 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
         return text;
     }
 
+    /// <summary>
+    /// Stamps the response that Output Cache is about to store. Call it after a lookup miss and before the endpoint,
+    /// so an endpoint can replace the value and every replay carries the stored one.
+    /// </summary>
+    internal static void ApplyStoredResponseETag(HttpContext http)
+    {
+        if (!http.Items.TryGetValue(StoredResponseETagKey, out object? value) || value is not DomainHttpCacheOptions opts)
+            return;
+
+        TimeProvider timeProvider = http.RequestServices.GetService<TimeProvider>() ?? TimeProvider.System;
+        http.Response.Headers.ETag = CacheETagFactory.ForStoredResponse(opts.VersionHex, timeProvider.GetUtcNow());
+    }
+
     private static void ApplyETag(HttpContext http, DomainHttpCacheOptions opts, string? entityKind, string? resourceId)
     {
         switch (opts.ETagMode)
         {
-            case ETagMode.Auto when entityKind is not null:
             case ETagMode.None:
                 http.Response.Headers.Remove(HeaderNames.ETag);
                 break;
@@ -866,6 +884,7 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
 
         ClientCacheClass client;
         ClientCacheSchedulePhase phase = ClientCacheSchedulePhase.NotApplicable;
+        DateTimeOffset? filled = null;
         bool cacheableStatus = IsCacheableStatusCode(sc, config.CacheableStatusCodesArray)
             || sc == StatusCodes.Status304NotModified;
 
@@ -915,6 +934,7 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
             {
                 // The origin issues a new downstream lifetime on every replay. The age
                 // of our internal OC entry would otherwise consume that lifetime twice.
+                filled = StoredAt(response, now);
                 response.Headers.Date = now.ToString("R", System.Globalization.CultureInfo.InvariantCulture);
                 response.Headers.Remove(HeaderNames.Age);
             }
@@ -938,14 +958,15 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
         // Metrics always; client-visible diagnostic headers are optional (Cache:EmitDiagnosticsHeaders).
         if (ShouldEmitDiagnosticsHeaders(httpContext))
         {
-            response.Headers["X-CacheOrchestrator"] = CacheOrchestratorHeaderFormatter.Format(
+            response.Headers["X-CacheOrchestrator"] = CacheOrchestratorHeaderFormatter.FormatCore(
                 config.Domain,
                 client,
                 output,
                 data: output == OutputCacheResult.Hit ? null : disp.Data,
                 ms: output == OutputCacheResult.Hit ? null : disp.ElapsedMs,
                 version: config.Version,
-                phase: phase);
+                phase: phase,
+                filled: filled);
         }
         else
         {
@@ -963,6 +984,15 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
             httpContext.RequestAborted,
             storedResponseTags).ConfigureAwait(false);
     }
+
+    private static DateTimeOffset? StoredAt(HttpResponse response, DateTimeOffset now) =>
+        long.TryParse(
+            response.Headers.Age.ToString(),
+            System.Globalization.NumberStyles.None,
+            System.Globalization.CultureInfo.InvariantCulture,
+            out long age)
+            ? now.AddSeconds(-age)
+            : null;
 
     private static async ValueTask ContributeResponseAsync(
         HttpContext httpContext,

@@ -58,6 +58,12 @@ public sealed class AdminDomainConfigDto
     /// <summary>Current schedule phase wire value.</summary>
     public string? SchedulePhase { get; init; }
 
+    /// <summary>
+    /// Last successful invalidation observed by the reporting process since it started. Null when there was none or
+    /// Admin statistics are off.
+    /// </summary>
+    public DateTimeOffset? LastInvalidationUtc { get; set; }
+
     /// <summary>Which fields are runtime overrides.</summary>
     public AdminRuntimeOverrideFlagsDto? RuntimeOverrides { get; init; }
 }

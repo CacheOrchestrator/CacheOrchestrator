@@ -293,17 +293,26 @@ internal sealed class CacheOrchestratorManagement : ICacheOrchestratorManagement
                 names.Add(ep.ConfiguredDomain);
         }
 
-        foreach (AdminDomainCountersDto d in _stats.GetRawSnapshot().Domains)
+        IReadOnlyList<AdminDomainCountersDto> counters = _stats.GetRawSnapshot().Domains;
+        foreach (AdminDomainCountersDto d in counters)
             names.Add(d.Name);
 
-        return [.. names.OrderBy(n => n, StringComparer.Ordinal).Select(_domainConfig.GetDomainConfig)];
+        return [.. names.OrderBy(n => n, StringComparer.Ordinal).Select(n => DescribeDomain(n, counters))];
+    }
+
+    private AdminDomainConfigDto DescribeDomain(string name, IReadOnlyList<AdminDomainCountersDto> counters)
+    {
+        AdminDomainConfigDto config = _domainConfig.GetDomainConfig(name);
+        config.LastInvalidationUtc = counters
+            .FirstOrDefault(c => string.Equals(c.Name, name, StringComparison.Ordinal))?.LastInvalidationUtc;
+        return config;
     }
 
     public AdminDomainConfigDto? GetDomain(string domain)
     {
         if (string.IsNullOrWhiteSpace(domain))
             return null;
-        return _domainConfig.GetDomainConfig(DomainName.Normalize(domain));
+        return DescribeDomain(DomainName.Normalize(domain), _stats.GetRawSnapshot().Domains);
     }
 
     public AdminDomainSettingsCatalogDto GetDomainSettingsCatalog() =>
