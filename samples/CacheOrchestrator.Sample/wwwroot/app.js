@@ -1,7 +1,3 @@
-import { EditorView, basicSetup } from 'codemirror';
-import { json } from '@codemirror/lang-json';
-import { oneDark } from '@codemirror/theme-one-dark';
-
 // ─── DOM refs ───────────────────────────────────────────────────────────────
 const editorOverlay   = document.getElementById('editorOverlay');
 const editorMount     = document.getElementById('editorMount');
@@ -11,18 +7,14 @@ const responseTitleEl = document.getElementById('responseTitle');
 const panelGettingStarted = document.getElementById('panelGettingStarted');
 const panelVary       = document.getElementById('panelVary');
 const panelPost       = document.getElementById('panelPost');
-const promotionsBackendEl = document.getElementById('promotionsBackend');
-const crudBackendEl   = document.getElementById('crudBackend');
-const varyBackendEl   = document.getElementById('varyBackend');
-const postBackendEl   = document.getElementById('postBackend');
 
 const PROMOTIONS_URL = '/api/promotions';
+const PROMOTIONS_DOMAIN = 'promotions';
 const CRUD_URL = '/api/products/42';
 const VARY_URL = '/api/vary-demo';
 const VARY_DOMAIN = 'vary-demo';
 const POST_SEARCH_URL = '/api/demo/search';
 const POST_CREATE_URL = '/api/demo/products';
-const POST_DOMAIN = 'product-search';
 const DEMO_REQUEST_ID_HEADER = 'X-Demo-Request-Id';
 
 const responseLogs = {
@@ -37,47 +29,96 @@ const responseTitles = {
 };
 let activePanelName = 'getting-started';
 
-// ─── CodeMirror editor instance ─────────────────────────────────────────────
-let cmEditor = null;
+// ─── Settings editor ────────────────────────────────────────────────────────
+const EDITOR_LOAD_TIMEOUT_MS = 5000;
+let getEditorContent = () => '';
 
-function initEditor(content) {
-    if (cmEditor) {
-        cmEditor.destroy();
-        cmEditor = null;
+/** CodeMirror comes from a CDN. Without a connection the settings open in a plain text field. */
+async function initEditor(content) {
+    let modules = null;
+    try {
+        modules = await Promise.race([
+            Promise.all([
+                import('codemirror'),
+                import('@codemirror/lang-json'),
+                import('@codemirror/theme-one-dark'),
+            ]),
+            new Promise((_, reject) => setTimeout(() => reject(new Error('timeout')), EDITOR_LOAD_TIMEOUT_MS)),
+        ]);
+    } catch (err) {
+        console.warn('CodeMirror is not available, using a plain text field.', err);
     }
+
     editorMount.innerHTML = '';
-    cmEditor = new EditorView({
-        doc: content,
-        extensions: [basicSetup, json(), oneDark],
-        parent: editorMount
-    });
+    if (modules) {
+        const [{ EditorView, basicSetup }, { json }, { oneDark }] = modules;
+        const editor = new EditorView({
+            doc: content,
+            extensions: [basicSetup, json(), oneDark],
+            parent: editorMount,
+        });
+        getEditorContent = () => editor.state.doc.toString();
+        return;
+    }
+
+    const plain = document.createElement('textarea');
+    plain.className = 'editor-plain';
+    plain.spellcheck = false;
+    plain.setAttribute('aria-label', 'appsettings.json');
+    plain.value = content;
+    editorMount.append(plain);
+    getEditorContent = () => plain.value;
 }
 
-function getEditorContent() {
-    return cmEditor ? cmEditor.state.doc.toString() : '';
+// ─── Layer labels and hints (from the effective settings) ───────────────────
+/** @param {{ outputCache, dataCache, edge }} cache */
+function layersText({ outputCache, dataCache, edge }) {
+    // Providers matter only when a lab moves a layer out of process.
+    const showProviders = [outputCache, dataCache].some(layer => layer && layer.provider !== 'InMemory');
+    const layer = (name, settings) => {
+        if (!settings) return `${name} not used`;
+        if (settings.ttlSeconds <= 0) return `${name} off`;
+        return `${name} ${settings.ttlSeconds} s` + (showProviders ? ` (${settings.provider})` : '');
+    };
+    const parts = [layer('Output Cache', outputCache), layer('Data Cache', dataCache)];
+    if (edge) parts.unshift(`Edge ${edge.ttlSeconds} s`);
+    return parts.join(' · ');
+}
+
+function tryText({ outputCache, dataCache, edge }) {
+    if (edge) {
+        return 'Try: fetch twice. The second is EDGE-HIT. '
+            + `Wait ${edge.ttlSeconds + edge.staleSeconds} s and fetch again: the Edge asks the application.`;
+    }
+
+    const oc = outputCache.ttlSeconds;
+    const dc = dataCache?.ttlSeconds ?? 0;
+    const work = dataCache ? 'the database is read again' : 'the endpoint runs again';
+    if (oc <= 0) {
+        return dc > 0
+            ? `Try: fetch twice. The second is DC-HIT. Wait ${dc} s and fetch again: ${work}.`
+            : `Every fetch does the work again, because no server cache is on.`;
+    }
+
+    const start = 'Try: fetch twice. The second is OC-HIT. ';
+    return dc > oc
+        ? start + `Wait ${oc} s and fetch again: OC-MISS, but DC-HIT. The database is not read until ${dc} s have passed.`
+        : start + `Wait ${oc} s and fetch again: ${work}.`;
 }
 
 async function loadEndpoints() {
     const all = await (await fetch('/api/demo/endpoints', { cache: 'no-store' })).json();
-    const promotions = all.find(e => e.group === 'getting-started' && e.url === PROMOTIONS_URL);
-    const crud = all.find(e => e.group === 'getting-started' && (e.url || '').startsWith('/api/products/'));
-    const vary = all.find(e => e.group === 'vary');
+    const find = (url) => all.find(e => e.url === url)?.cache;
+    const promotions = find(PROMOTIONS_URL);
+    const product = find('/api/products/{id:int}');
 
-    if (promotionsBackendEl) {
-        promotionsBackendEl.textContent = promotions?.backend || '…';
-    }
-    if (crudBackendEl) {
-        crudBackendEl.textContent = crud?.backend || '…';
-    }
-    if (varyBackendEl) {
-        varyBackendEl.textContent = vary?.backend || '…';
-    }
-
-    const postMeta = all.find(e => e.group === 'post' && e.domain === POST_DOMAIN && (e.url || '').includes('/api/demo/search'))
-        || all.find(e => e.domain === POST_DOMAIN);
-    if (postBackendEl) {
-        postBackendEl.textContent = postMeta?.backend || '…';
-    }
+    document.getElementById('promotionsLayers').textContent = layersText(promotions);
+    document.getElementById('promotionsTry').textContent = tryText(promotions);
+    document.getElementById('crudLayers').textContent = layersText(product);
+    document.getElementById('crudTry').textContent = tryText(product);
+    document.getElementById('varyLayers').textContent = layersText(find(VARY_URL));
+    document.getElementById('postLayers').textContent = layersText(find(POST_SEARCH_URL));
+    document.getElementById('legendEdge').hidden = !promotions.edge;
 }
 
 // ─── Panel switch ────────────────────────────────────────────────────────────
@@ -129,22 +170,19 @@ function buildVaryUrl() {
  * Default cache: 'no-store' (server OC/DC visible). Checkbox uses cache: 'default' for client max-age demos.
  *
  * @param {'GET'|'PUT'|'POST'} [method]
- * @param {{ disableBrowserCache?: boolean, price?: number, jsonBody?: object }} [opts]
+ * @param {{ disableBrowserCache?: boolean, accept?: string, price?: number, jsonBody?: object }} [opts]
  */
-function buildFetchInit(method = 'GET', { disableBrowserCache = true, price, jsonBody } = {}) {
+function buildFetchInit(method = 'GET', { disableBrowserCache = true, accept = 'application/json', price, jsonBody } = {}) {
     /** @type {RequestInit} */
     const init = {
         method,
         // Browser fetch cache mode only; server OC/DC still run normally.
         cache: disableBrowserCache ? 'no-store' : 'default',
         headers: {
+            Accept: accept,
             [DEMO_REQUEST_ID_HEADER]: crypto.randomUUID(),
         },
     };
-    const acceptEl = document.getElementById('acceptHeader');
-    if (acceptEl?.value) {
-        init.headers = { Accept: acceptEl.value, ...init.headers };
-    }
     if (method === 'PUT') {
         init.headers = { 'Content-Type': 'application/json', ...init.headers };
         init.body = JSON.stringify({
@@ -301,6 +339,37 @@ function escHtml(s) {
         .replace(/"/g, '&quot;');
 }
 
+/** One sentence that says which layer answered. Empty when the response does not tell. */
+function explainResponse({ isBrowserCache, edgeCache, cacheOrchestratorHeader, url, status, body }) {
+    if (url === `PUT ${CRUD_URL}`) {
+        if (status === 204) return 'Price saved. Cached product 42 was cleared, so the next fetch reads the new price.';
+        return status === 503 && body.includes('"saved":true')
+            ? 'Price saved, but clearing the caches did not finish. Old values can remain until they expire.'
+            : '';
+    }
+    if (url === `POST ${POST_CREATE_URL}` && status === 200) {
+        return 'This POST has no cache identity, so the endpoint runs every time and nothing is cached.';
+    }
+    if (isBrowserCache) return 'The browser reused its own copy. The server was not contacted.';
+    if (edgeCache?.state === 'hit') return 'The Edge returned its copy. The application was not contacted.';
+    if (edgeCache?.state === 'refresh') return 'The copy in the Edge had expired. The Edge returned it and refreshes it from the application.';
+    if (status !== 200 || !cacheOrchestratorHeader) return '';
+
+    const oc = cacheOrchestratorHeaderToken(cacheOrchestratorHeader, 'oc');
+    const dc = cacheOrchestratorHeaderToken(cacheOrchestratorHeader, 'dc');
+    const source = url.includes('/api/products/') ? 'database' : 'source';
+    if (oc === 'hit') return 'Output Cache returned the stored response. The endpoint did not run.';
+
+    const output = oc === 'miss' ? 'Output Cache had no fresh response.' : 'Output Cache was not used for this request.';
+    if (dc === 'hit') return `${output} Data Cache supplied the data, so the ${source} was not read.`;
+    if (dc === 'stale') return `${output} The ${source} did not answer in time, so Data Cache supplied an older value.`;
+    if (dc === 'miss') return `${output} Data Cache had no fresh data either, so the ${source} was read.`;
+    if (dc === 'off' || dc === 'bypass') return `${output} Data Cache was not used either, so the ${source} was read.`;
+    return cacheOrchestratorHeaderToken(cacheOrchestratorHeader, 'fa') === 'run'
+        ? `${output} The endpoint ran. It does not use Data Cache.`
+        : '';
+}
+
 /**
  * @param {string} url
  * @param {RequestInit} init
@@ -378,6 +447,7 @@ function isBrowserCacheDisabled() {
 
 async function fetchVaryOnce() {
     await runRequest(buildVaryUrl(), buildFetchInit('GET', {
+        accept: document.getElementById('acceptHeader').value,
         disableBrowserCache: isBrowserCacheDisabled(),
     }), 'vary');
 }
@@ -394,12 +464,22 @@ async function fetchCrudOnce() {
     }), 'getting-started');
 }
 
-function logInvalidateResult(title, body, responsePanel) {
+async function invalidateDomain(domain, responsePanel) {
+    const res = await fetch(`/api/demo/invalidate/${encodeURIComponent(domain)}`, {
+        method: 'POST',
+        cache: 'no-store',
+    });
+    logInvalidateResult(domain, res, await res.text(), responsePanel);
+}
+
+function logInvalidateResult(domain, res, body, responsePanel) {
     const log = responseLogs[responsePanel];
     const entry = document.createElement('div');
     entry.className = 'entry';
-    entry.innerHTML = `<div class="meta"><span class="tag phase-hold">${escHtml(title)}</span></div>
-<div class="headers">${escHtml(JSON.stringify(body, null, 2))}</div>`;
+    entry.innerHTML = `<div class="meta"><span class="tag phase-hold">INVALIDATE DOMAIN</span> <span class="url">${escHtml(domain)}</span></div>
+${res.ok
+        ? `<p class="explain">Cached entries of ${escHtml(domain)} were cleared. Fetch again to see a miss.</p>`
+        : `<div class="headers">${res.status} ${escHtml(body.slice(0, 600))}</div>`}`;
     log.prepend(entry);
     updateLogHint();
 }
@@ -426,6 +506,17 @@ function appendLog({ isBrowserCache, edgeCache, edgeCacheApplicable, cacheOrches
             : (cacheOrchestratorHeader || 'Not emitted');
         const displayedServerMs = isBrowserCache ? '' : demoMs;
 
+        const explanation = explainResponse({
+            isBrowserCache, edgeCache: applicableEdgeCache, cacheOrchestratorHeader, url, status, body,
+        });
+        // A successful write has no cache headers and no body to show.
+        const details = status === 204 ? '' : `
+<div class="headers">cache-control: ${escHtml(cc || '—')}
+etag: ${escHtml(etag || '—')}
+x-cacheorchestrator: ${escHtml(displayedCacheOrchestratorHeader)}
+
+body: ${escHtml((body || '').slice(0, 600))}</div>`;
+
         entry.innerHTML = `
 <div class="meta">
   ${sourceTags}
@@ -433,11 +524,7 @@ function appendLog({ isBrowserCache, edgeCache, edgeCacheApplicable, cacheOrches
   ${status !== 200 ? `<strong>${status}</strong> ` : ''}<span class="url">${escHtml(url)}</span>
   · ${ms} ms client${displayedServerMs ? ` · ${displayedServerMs} ms server` : ''}
 </div>
-<div class="headers">cache-control: ${escHtml(cc || '—')}
-etag: ${escHtml(etag || '—')}
-x-cacheorchestrator: ${escHtml(displayedCacheOrchestratorHeader)}
-
-body: ${escHtml((body || '').slice(0, 600))}</div>`;
+${explanation ? `<p class="explain">${escHtml(explanation)}</p>` : ''}${details}`;
     }
 
     log.prepend(entry);
@@ -462,7 +549,7 @@ async function openEditor() {
     try {
         const res = await fetch('/api/demo/appsettings', { cache: 'no-store' });
         const content = await res.text();
-        initEditor(content);
+        await initEditor(content);
         editorOverlay.classList.remove('hidden');
         document.body.classList.add('modal-open');
     } catch (err) {
@@ -563,14 +650,8 @@ document.getElementById('btnPostCreate').onclick = async () => {
     }), 'post');
 };
 
-document.getElementById('btnVaryInvalidate').onclick = async () => {
-    const res = await fetch(`/api/demo/invalidate/${encodeURIComponent(VARY_DOMAIN)}`, {
-        method: 'POST',
-        cache: 'no-store',
-    });
-    const body = await res.json();
-    logInvalidateResult(`INVALIDATE DOMAIN ${VARY_DOMAIN}`, body, 'vary');
-};
+document.getElementById('btnVaryInvalidate').onclick = () => invalidateDomain(VARY_DOMAIN, 'vary');
+document.getElementById('btnPromotionsInvalidate').onclick = () => invalidateDomain(PROMOTIONS_DOMAIN, 'getting-started');
 
 document.getElementById('btnEditSettings').onclick = openEditor;
 document.getElementById('btnCloseEditor').onclick  = closeEditor;

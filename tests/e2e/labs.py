@@ -357,8 +357,8 @@ def instance_outage(lab):
         note("write while B is frozen", f"{r.status} after {r.elapsed:.1f} s")
     finally:
         lab("unpause", "playground-b")
-    t = wait_until(lambda: price(b) == 92, 30)
-    check("a frozen B is correct within its Output Cache TTL (12 s)", t is not None and t <= 14, t)
+    t = wait_until(lambda: price(b) == 92, 60)
+    check("a frozen B is correct within its Output Cache TTL (45 s)", t is not None and t <= 47, t)
     note("frozen B correct after", f"{t:.1f} s" if t is not None else "never")
 
 

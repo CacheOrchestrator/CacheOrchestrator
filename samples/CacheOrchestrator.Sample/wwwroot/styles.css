@@ -307,6 +307,30 @@ h2 {
     font-size: 10px;
 }
 
+.layer-pill { display: inline-block; white-space: normal; }
+
+.guide-step-heading .try { color: var(--text); }
+.guide-step-heading .try:empty { display: none; }
+
+.legend {
+    margin: 0 0 14px;
+    font-size: 12px;
+    color: var(--muted);
+}
+
+.legend summary { cursor: pointer; color: var(--accent); }
+.legend dl, .legend-row {
+    display: grid;
+    grid-template-columns: max-content 1fr;
+    gap: 6px 12px;
+    align-items: center;
+    margin: 0;
+}
+.legend dl { margin-top: 10px; }
+.legend-row { grid-column: 1 / -1; grid-template-columns: subgrid; }
+.legend-row[hidden] { display: none; }
+.legend dd { margin: 0; line-height: 1.4; }
+
 .inline-clear {
     margin-left: 8px;
     padding: 5px 9px;
@@ -570,6 +594,13 @@ input[type="number"]::-webkit-inner-spin-button {
 
 .entry .url { color: var(--text); font-weight: 500; }
 
+.entry .explain {
+    margin: 0 0 8px;
+    color: var(--text);
+}
+
+.entry .explain:last-child { margin-bottom: 0; }
+
 .entry .headers {
     font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
     font-size: 12px;
@@ -651,6 +682,18 @@ input[type="number"]::-webkit-inner-spin-button {
     flex: 1;
     overflow: auto;
     min-height: 340px;
+}
+
+.editor-plain {
+    display: block;
+    width: 100%;
+    min-height: 60vh;
+    border: 0;
+    padding: 12px 16px;
+    resize: vertical;
+    background: #0b0e13;
+    color: var(--text);
+    font: 13px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
 }
 
 /* CodeMirror overrides */

@@ -444,7 +444,7 @@ def admin_api():
         g = a("POST", "/domains/catalog/version", {})
         check("generated Version", g.status == 200 and s.get(u).diagnostics["version"].startswith("rt-"), g)
         bad = a("PATCH", "/domains/catalog/settings", {"settings": {"clientCache.ttlSeconds": 7, "outputCache.ttlSeconds": "soon"}})
-        equal("an invalid patch changes nothing", (bad.status, s.get(u).max_age), (400, 15))
+        equal("an invalid patch changes nothing", (bad.status, s.get(u).max_age), (400, 10))
         ok = a("PATCH", "/domains/catalog/settings", {"settings": {"clientCache.ttlSeconds": 9, "varyByHeaders": ["X-Tenant"]}})
         equal("a valid patch applies", (ok.status, s.get(u).max_age), (200, 9))
         t = [s.get(u, {"X-Tenant": x}).path for x in ("a", "a", "b")]

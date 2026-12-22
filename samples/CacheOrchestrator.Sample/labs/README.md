@@ -48,7 +48,7 @@ Each lab gives you a **running playground** (and Admin Console + Prometheus). Tr
 
 There is no single “correct” click path. Change settings, invalidate, compare two URLs, then look at Admin Console. That loop is how the domain model becomes concrete.
 
-**TTLs are playground-tuned on purpose.** Domain values are shorter than the [Getting started](../../../docs/guide/getting-started.md) values so you can **see expiry at each layer** without waiting minutes. They are still long enough to fetch a few times, read badges, and think. Domains differ by intent: **promotions** expires quickly, while **catalog**, **product-crud**, and **product-search** stay warmer so multi-step flows work. Open **appsettings** → `Cache:Domains` to inspect or change them.
+**TTLs are playground-tuned on purpose.** Domain values are shorter than the [Getting started](../../../docs/guide/getting-started.md) values so you can **see expiry at each layer** without waiting minutes. They are still long enough to fetch a few times, read badges, and think. The playground shows the server TTLs next to each domain. In stages **03–05**, **catalog** lives longer (Output Cache 45 s, Data Cache 120 s) so you have time to switch between A and B. Open **appsettings** → `Cache:Domains` to inspect or change them.
 
 Product data lives in **SQLite**. Stages **01–02** (and local `dotnet run`) use a file under the app’s `Data/` folder. Stages **03–05** point both playgrounds at `/shared/playground.db` on the same named volume as appsettings, so a price `PUT` on A is what B’s factory reads after cache invalidation — like replicas sharing a database. The labs still teach **cache and command** topology; SQLite is only the shared source of truth for demo products.
 
@@ -105,7 +105,7 @@ One app process with full **ops surface**: Admin API (health, config, invalidate
 
 ### What to try
 
-1. Fetch until hits and misses are clear  
+1. Fetch the product twice, wait 20 seconds and fetch again: **OC-HIT**, then **OC-MISS DC-HIT**  
 2. Shorten a domain TTL, save, fetch again  
 3. Admin → **Overview** / **Hints** / **Metrics** (scrape ~5s)  
 
@@ -174,9 +174,9 @@ docker compose -f samples/CacheOrchestrator.Sample/labs/compose/02-redis.yml up 
 
 ### What to try
 
-1. Fetch until **DC-HIT** / factory quiet  
+1. Fetch the product  
 2. `docker compose … restart playground`  
-3. Fetch again — Fusion may hit **L2** without a factory  
+3. Fetch again within the Data Cache TTL (60 s) — **DC-HIT** from **L2** without a factory  
 4. Tweak Fusion soft/hard TTL; compare Admin metrics before/after restart  
 
 ### Limits
@@ -255,8 +255,8 @@ That gap is real multi-instance behaviour with OC InMemory and no command bus. S
 
 1. Warm on **A** past factory → same path on **B**: expect **OC-MISS**, **FC** from L2 (no second factory)  
 2. Warm **both** so each has its own OC entry  
-3. Invalidate on A only → fetch **B**: often still **OC-HIT** (stale OC body)  
-4. Getting started: `PUT` price on **A**, then `GET` on **B** (no extra GET on A) — factory on B returns the new price from shared SQLite  
+3. Update the price on A only → fetch **B** within 45 seconds: still **OC-HIT** with the old price  
+4. Fetch **B** again after its Output Cache entry expires — B returns the new price from shared SQLite  
 5. Admin **Instances** — two rows; change TTL on A’s UI → both nodes load shared policy  
 6. When you want OC cleared on every node too → **Stage 04**  
 
@@ -512,7 +512,7 @@ The origin application is internal to the Compose network. All browser traffic g
 
 1. Keep **Disable browser HTTP cache** enabled and open the Edge URL on `:5289`.
 2. Fetch promotions twice. The first response shows **EDGE-MISS** followed by the server cache path; the second shows **EDGE-HIT**.
-3. Use **Invalidate domain** for `promotions`, wait about a second for the edge queue, then fetch through `:5289`: expect a miss followed by another edge hit.
+3. Use **Invalidate domain** for `promotions`, wait about a second for the edge queue, then fetch twice through `:5289`: expect a miss, then an edge hit.
 4. Repeat the product update flow. Entity invalidation removes the tagged Varnish object as well as the server-side entries.
 5. Open **POST identity** and submit the same search twice. The second request can be an origin Output Cache hit, but no Edge badge is shown: Edge storage is limited to `GET` and `HEAD`.
 
@@ -540,7 +540,7 @@ These stacks are **teaching environments**, not blueprints for a production edge
 | One public URL; you rarely care which instance handled the request | Open **A** and **B** in separate browser tabs (`:5289` / `:5290`) so you can **see each instance alone** (hits, factory, local L1) |
 | TLS, auth at the edge, private networks | Plain HTTP on localhost |
 | Managed Redis, HA, monitoring as a platform concern | Single-container Redis (or two) for clarity |
-| **Same cache policy on every node** (shared config / ConfigMap / vault, rolling deploy) | Stages **03–05**: both nodes share one Docker **named volume** (`/shared/appsettings.json`, seeded from `appsettings.seed.json`); entrypoint symlinks it to `/app/appsettings.json`. **Instance id** stays per process (`Cache__InstanceId`) |
+| **Same cache policy on every node** (shared config / ConfigMap / vault, rolling deploy) | Stages **03–05**: both nodes share one Docker **named volume** (`/shared/appsettings.json`, seeded from `config/shared/appsettings.seed.json`); entrypoint symlinks it to `/app/appsettings.json`. **Instance id** stays per process (`Cache__InstanceId`) |
 | Shared application database behind every replica | Stages **03–05**: same volume also holds `/shared/playground.db` (`Sample__SqlitePath`); Getting started + CRUD product APIs share that file |
 | Config change process is controlled (pipeline, not two writers racing a JSON file) | Lab volume is shared RW — fine for demos; last save wins if you edit A and B at once |
 
@@ -548,12 +548,13 @@ These stacks are **teaching environments**, not blueprints for a production edge
 With a load balancer you would not know which process answered. Here the goal is to compare **playground-a** vs **playground-b** side by side: warm A, fetch B, invalidate on one side, watch Admin rows per `instance_id`. That is harder if traffic is round-robined through one URL.
 
 **Why shared settings on multi-instance labs?**  
-In production you must not run different TTLs or Versions on different replicas of the same app. The lab keeps **one shared policy file** so a UI save on A is what B loads too. On stages **03–05** a Docker **named volume** holds that file (seeded from `config/0N/appsettings.seed.json`); both playgrounds use it, the peer reloads within about a second after Save. Topology (Redis, bus, providers) stays in read-only `playground.Production.json`.
+In production you must not run different TTLs or Versions on different replicas of the same app. The lab keeps **one shared policy file** so a UI save on A is what B loads too. On stages **03–05** a Docker **named volume** holds that file (seeded from `config/shared/appsettings.seed.json`, the same file for all three stages); both playgrounds use it, the peer reloads within about a second after Save. Topology (Redis, bus, providers) stays in read-only `playground.Production.json`.
 
 **Why shared SQLite on 03–05?**  
 So product `PUT`/`GET` across A and B matches real replicas (shared DB + cache invalidation), without teaching people to keep traffic on one node. `down -v` resets both policy and the product DB.
 
 Reset policy/DB to seed / leave a stage: each stage ends with **Clean Docker for next lab** (`down -v`).  
+After you update the repository, start the lab with `--build` so it does not run an old image. On stages 03–05 also run `down -v` first, otherwise the volume keeps the old settings. `down -v` deletes your edited settings and product prices.  
 Normal rebuild (keep edited policy and product DB on stages 03–05): `docker compose -f …/0N-….yml up --build -d` — no `-v`.
 
 Other simplifications exist for the same reason: **focus on cache behaviour** (OC / Fusion / client headers, backplane, bus, Admin). The labs omit production-grade networking, certificate management, auto-scaling, and hardened Redis. After the cache story is clear, map the same ideas onto your real proxy, cluster, and ops stack — CacheOrchestrator’s domain model does not require the lab’s simplified front door.
