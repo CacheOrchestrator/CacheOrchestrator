@@ -153,10 +153,15 @@ public static class CacheOrchestratorFusionCacheServiceExtensions
                 {
                     o.DistributedCacheCircuitBreakerDuration =
                         TimeSpan.FromSeconds(Math.Max(0, resilience.CircuitBreakerSeconds));
-                    o.DefaultEntryOptions.DistributedCacheSoftTimeout =
-                        TimeSpan.FromSeconds(Math.Max(0, resilience.SoftTimeoutSeconds));
-                    o.DefaultEntryOptions.DistributedCacheHardTimeout =
-                        TimeSpan.FromSeconds(Math.Max(0, resilience.HardTimeoutSeconds));
+                    // FusionCache keeps separate options for invalidation markers. Without the same limits,
+                    // reads and invalidations wait for the Redis client timeout while Redis is down.
+                    foreach (FusionCacheEntryOptions entry in new[] { o.DefaultEntryOptions, o.TagsDefaultEntryOptions })
+                    {
+                        entry.DistributedCacheSoftTimeout =
+                            TimeSpan.FromSeconds(Math.Max(0, resilience.SoftTimeoutSeconds));
+                        entry.DistributedCacheHardTimeout =
+                            TimeSpan.FromSeconds(Math.Max(0, resilience.HardTimeoutSeconds));
+                    }
                     o.DefaultEntryOptions.AllowBackgroundDistributedCacheOperations = true;
                 }
             })

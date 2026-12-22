@@ -1,7 +1,12 @@
 using CacheOrchestrator.Backends;
+using CacheOrchestrator.Configuration;
 using CacheOrchestrator.Diagnostics;
+using Microsoft.AspNetCore.OutputCaching;
+using Microsoft.AspNetCore.OutputCaching.StackExchangeRedis;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Microsoft.Extensions.Logging;
 using StackExchange.Redis;
 
 namespace CacheOrchestrator.Redis;
@@ -34,6 +39,10 @@ internal sealed class RedisOutputCacheBackendRegistrar : IOutputCacheBackendRegi
 
         ConfigurationOptions configOptions = RedisConfigurationOptionsFactory.Create(redis);
 
+        var resilience = new DistributedResilienceOptions();
+        context.Configuration.GetSection($"{context.ConfigSection}:Distributed").Bind(resilience);
+        var breakDuration = TimeSpan.FromSeconds(Math.Max(0, resilience.CircuitBreakerSeconds));
+
         context.Services.AddSingleton<ICacheOrchestratorHealthProbe>(sp =>
         {
             IConnectionMultiplexer mux = sp.GetRequiredKeyedService<IConnectionMultiplexer>(ConnectionKey);
@@ -50,6 +59,26 @@ internal sealed class RedisOutputCacheBackendRegistrar : IOutputCacheBackendRegi
             {
                 o.ConfigurationOptions = configOptions;
                 o.InstanceName = context.OutputCacheNamespace;
+            });
+            context.Services.AddOptions<RedisOutputCacheOptions>().Configure<IServiceProvider>(static (o, sp) =>
+                o.ConnectionMultiplexerFactory = () =>
+                    Task.FromResult(sp.GetRequiredKeyedService<IConnectionMultiplexer>(ConnectionKey)));
+
+            ServiceDescriptor store = context.Services.Last(static d => d.ServiceType == typeof(IOutputCacheStore));
+            context.Services.Remove(store);
+            context.Services.AddKeyedSingleton(ConnectionKey, (sp, _) => (IOutputCacheStore)(
+                store.ImplementationInstance
+                ?? store.ImplementationFactory?.Invoke(sp)
+                ?? ActivatorUtilities.CreateInstance(sp, store.ImplementationType!)));
+            context.Services.AddSingleton<IOutputCacheStore>(sp =>
+            {
+                IConnectionMultiplexer connection = sp.GetRequiredKeyedService<IConnectionMultiplexer>(ConnectionKey);
+                return new RedisOutputCacheCircuit(
+                    sp.GetRequiredKeyedService<IOutputCacheStore>(ConnectionKey),
+                    () => connection.IsConnected,
+                    breakDuration,
+                    sp.GetRequiredService<ILoggerFactory>().CreateLogger<RedisOutputCacheCircuit>(),
+                    sp.GetService<TimeProvider>());
             });
         });
     }

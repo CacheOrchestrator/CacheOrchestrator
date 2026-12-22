@@ -398,24 +398,30 @@ internal sealed class CacheOrchestratorInvalidator : ICacheOrchestratorInvalidat
             }
         }
 
+        // An in-memory Output Cache answers at once. A slow Data Cache may already have used the caller's time,
+        // and skipping this step would leave this instance serving the old response.
+        CancellationToken evictionToken = _httpCache is IHttpCacheReach store && store.IsShared(logDomain) == false
+            ? CancellationToken.None
+            : cancellationToken;
+
         Exception?[]? failures = null;
-        int started = cancellationToken.IsCancellationRequested ? 0 : tags.Count;
+        int started = evictionToken.IsCancellationRequested ? 0 : tags.Count;
         if (started > 1 && _httpCache is IConcurrentHttpCacheInvalidationSink)
-            (failures, started) = await EvictConcurrentAsync(tags, cancellationToken).ConfigureAwait(false);
+            (failures, started) = await EvictConcurrentAsync(tags, evictionToken).ConfigureAwait(false);
 
         int canceled = 0;
         for (int i = 0; i < started; i++)
         {
-            if (failures is null && cancellationToken.IsCancellationRequested)
+            if (failures is null && evictionToken.IsCancellationRequested)
             {
                 started = i;
                 break;
             }
             string tag = tags[i];
             Exception? error = failures is null
-                ? await TryEvictAsync(tag, cancellationToken).ConfigureAwait(false)
+                ? await TryEvictAsync(tag, evictionToken).ConfigureAwait(false)
                 : failures[i];
-            if (error is OperationCanceledException && cancellationToken.IsCancellationRequested)
+            if (error is OperationCanceledException && evictionToken.IsCancellationRequested)
             {
                 canceled++;
                 continue;
