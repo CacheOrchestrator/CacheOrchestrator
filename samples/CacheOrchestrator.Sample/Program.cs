@@ -97,6 +97,7 @@ app.MapCacheOrchestratorHttpBus(); // no-op when Cache:Cluster:Bus:Enabled is fa
 app.MapPrometheusScrapingEndpoint() // GET /metrics
     .WithMetadata(new Microsoft.AspNetCore.OutputCaching.OutputCacheAttribute { NoStore = true });
 
+app.MapControllers();
 app.MapGettingStartedEndpoints();
 app.MapGet("/api/revisioned-products/{id:int}", async (
     int id, HttpContext http, IDomainDataCache cache, PlaygroundProductStore store, CancellationToken cancellationToken) =>

@@ -53,7 +53,10 @@ public sealed class AppSettingsPeerReloadService : BackgroundService
         if (!File.Exists(path))
             return;
 
+        // The labs link this file to a shared volume. A link has its own size and time, so follow it to the target.
         var info = new FileInfo(path);
+        if (info.ResolveLinkTarget(returnFinalTarget: true) is FileInfo target)
+            info = target;
         info.Refresh();
         DateTime writeUtc = info.LastWriteTimeUtc;
         long length = info.Length;
