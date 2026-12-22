@@ -281,29 +281,18 @@ public class CacheIdentityHttpTests
     }
 
     [Fact]
-    public async Task UnknownContractName_FailsWhenResolved()
+    public async Task UnknownContractName_StopsHostStartup()
     {
         string domain = "id-" + Guid.NewGuid().ToString("N");
 
-        await using WebApplication app = await CreateAppAsync(domain, map =>
+        Func<Task> start = () => CreateAppAsync(domain, map =>
         {
             map.MapPost("/search", () => Results.Ok())
                 .CacheOutputWithDomain(domain)
                 .WithCacheIdentity(["POST"], "missing-contract");
         });
 
-        EndpointDataSource dataSource = app.Services.GetRequiredService<EndpointDataSource>();
-        CacheIdentityEndpointMetadata? meta = dataSource.Endpoints
-            .Select(e => e.Metadata.GetMetadata<CacheIdentityEndpointMetadata>())
-            .FirstOrDefault(m => m is not null);
-        meta.Should().NotBeNull("identity metadata should be present after the host starts");
-
-        // Startup may defer resolution until ApplicationStarted; force the same path explicitly.
-        meta.IsResolved.Should().BeFalse(
-            "unknown contract must not mark identity metadata as resolved");
-
-        Action resolve = () => CacheIdentityEndpointResolver.ResolveAll(app.Services);
-        resolve.Should().Throw<InvalidOperationException>()
+        (await start.Should().ThrowAsync<InvalidOperationException>())
             .WithMessage("*missing-contract*");
     }
 

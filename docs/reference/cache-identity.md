@@ -54,7 +54,7 @@ Contract   → reusable named extractor (DI); instance stored on endpoint metada
 2. At most **one** binding per HTTP method (case-insensitive) per endpoint.
 3. Content-hash is a dedicated API — not `.WithCacheIdentity("ContentHash")`.
 4. Oversized body under content-hash → **do not cache** (no silent truncation); logged at **Warning**. Default limit: **65_536** bytes. Named-contract `null` material stays **Debug**.
-5. Named contracts are resolved onto endpoint metadata at host start (and lazily if needed) — **not** looked up by name on each request. Unknown contract names fail at resolve time.
+5. Named contracts are resolved onto endpoint metadata at host start (and lazily if needed) — **not** looked up by name on each request. An unknown contract name stops host startup.
 6. **Duplicates** fail early: Roslyn analyzer **COIDENTITY001** on attributes; `InvalidOperationException` on fluent registration. Not first/last wins.
 7. Create / webhook / mutating POSTs: keep the domain if you need Data Cache or Client Cache headers, but **omit** identity helpers so those methods stay uncached for Output Cache.
 

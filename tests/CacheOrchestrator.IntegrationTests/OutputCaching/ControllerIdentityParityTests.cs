@@ -185,14 +185,11 @@ public sealed class ControllerIdentityParityTests
     [Theory]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task UnknownContractFailsResolution(bool mvc)
+    public async Task UnknownContractStopsHostStartup(bool mvc)
     {
         await using var app = Create(mvc, true, known: false);
-        var ex = await Assert.ThrowsAsync<InvalidOperationException>(async () =>
-        {
-            await app.StartAsync(TestContext.Current.CancellationToken);
-            CacheIdentityEndpointResolver.ResolveAll(app.Services);
-        });
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => app.StartAsync(TestContext.Current.CancellationToken));
         Assert.Contains("Unknown cache identity contract 'view'", ex.Message);
     }
 
