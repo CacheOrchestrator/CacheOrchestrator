@@ -32,6 +32,13 @@ internal sealed class FusionDataCacheProvider :
     private static readonly FusionCacheEntryOptions RefreshProbeOptions = new FusionCacheEntryOptions(TimeSpan.FromMinutes(1)) { Size = 0 }
         .SetSkipDistributedCache(true, true)
         .SetSkipDistributedLocker();
+
+    // FusionCache passes this call's token to a factory that the caller waits for, and CancellationToken.None to an
+    // eager refresh. A token that can be canceled therefore tells the two apart.
+    private static readonly CancellationTokenSource NeverCanceled = new();
+
+    // Values that are being refreshed, by MaterializationId. True when the value is no longer valid.
+    private readonly ConcurrentDictionary<Guid, bool> _refreshing = new();
     private readonly IFusionCacheProvider _fusionProvider;
     private readonly IOptionsMonitor<CacheOrchestratorOptions> _options;
     private readonly IFusionDomainSettingsProvider _fusionDomainSettings;
@@ -103,18 +110,39 @@ internal sealed class FusionDataCacheProvider :
         string[] tags = request.Tags as string[] ?? [.. request.Tags];
 
         var materializationId = Guid.NewGuid();
-        int factoryHadStaleValue = 0;
-        FusionProviderCacheEntry<T> entry = await fusion.GetOrSetAsync<FusionProviderCacheEntry<T>>(
+        Guid? replaced = null;
+        CancellationToken callToken = cancellationToken.CanBeCanceled ? cancellationToken : NeverCanceled.Token;
+        ValueTask<FusionProviderCacheEntry<T>> pending = fusion.GetOrSetAsync<FusionProviderCacheEntry<T>>(
                 request.Key,
                 async (context, token) =>
                 {
+                    T value;
+                    string[] finalTags;
+                    bool invalidated = false;
                     if (context.HasStaleValue)
-                        Interlocked.Exchange(ref factoryHadStaleValue, 1);
+                    {
+                        // Only a refresh of an existing value can finish in the background.
+                        Guid previous = context.StaleValue.Value.MaterializationId;
+                        bool eager = !token.CanBeCanceled;
+                        _refreshing[previous] = !eager;
+                        if (!eager)
+                            replaced = previous;
+                        try
+                        {
+                            (value, finalTags, invalidated) = await RefreshAsync(fusion, factory, tagSelector, tags, token)
+                                .ConfigureAwait(false);
+                        }
+                        finally
+                        {
+                            if (eager)
+                                _refreshing.TryRemove(previous, out _);
+                        }
+                    }
+                    else
+                    {
+                        (value, finalTags) = await ProduceAsync(factory, tagSelector, tags, token).ConfigureAwait(false);
+                    }
 
-                    // Only a refresh of an existing value can finish in the background.
-                    (T value, string[] finalTags, bool invalidated) = context.HasStaleValue
-                        ? await RefreshAsync(fusion, factory, tagSelector, tags, token).ConfigureAwait(false)
-                        : await ProduceAsync(factory, tagSelector, tags, token).ConfigureAwait(false);
                     context.Tags = finalTags;
                     if (invalidated)
                         context.Options.SetSkipMemoryCacheWrite().SetSkipDistributedCacheWrite(true, true);
@@ -127,21 +155,42 @@ internal sealed class FusionDataCacheProvider :
                 },
                 entryOptions,
                 tags: tags,
-                token: cancellationToken)
-            .ConfigureAwait(false);
+                token: callToken);
+        bool waited = !pending.IsCompleted;
+        try
+        {
+            FusionProviderCacheEntry<T> entry = await pending.ConfigureAwait(false);
 
-        if (_logger.IsEnabled(LogLevel.Debug))
-            _logger.LogDebug("FusionDataCacheProvider GetOrCreate Key={Key}", request.Key);
+            if (_logger.IsEnabled(LogLevel.Debug))
+                _logger.LogDebug("FusionDataCacheProvider GetOrCreate Key={Key}", request.Key);
 
-        DataCacheProviderOutcome outcome = entry.MaterializationId == materializationId
-            ? DataCacheProviderOutcome.Materialized
-            : Volatile.Read(ref factoryHadStaleValue) != 0
-                ? DataCacheProviderOutcome.Stale
-                : DataCacheProviderOutcome.Cached;
-        return new DataCacheProviderResult<T>(entry.Value, outcome);
+            if (entry.MaterializationId == materializationId)
+                return new DataCacheProviderResult<T>(entry.Value, DataCacheProviderOutcome.Materialized);
+
+            // This call ran the factory and still received another value.
+            bool stale = replaced is not null;
+            if (stale)
+                entry.ServedAsFallback = true;
+
+            return new DataCacheProviderResult<T>(
+                entry.Value,
+                stale ? DataCacheProviderOutcome.Stale : DataCacheProviderOutcome.Cached)
+            {
+                // Another call can return the previous value while its refresh is running. During an eager refresh
+                // that value is valid, unless this call had to wait for the refresh.
+                IsFallback = entry.ServedAsFallback
+                    || (_refreshing.TryGetValue(entry.MaterializationId, out bool expired) && (expired || waited))
+            };
+        }
+        finally
+        {
+            // The mark on the entry comes first, so concurrent calls always see one of the two.
+            if (replaced is { } id)
+                _refreshing.TryRemove(id, out _);
+        }
     }
 
-    private static async Task<(T Value, string[] Tags, bool Invalidated)> ProduceAsync<T>(
+    private static async Task<(T Value, string[] Tags)> ProduceAsync<T>(
         Func<CancellationToken, ValueTask<T>> factory,
         Func<T, IReadOnlyList<string>>? tagSelector,
         string[] tags,
@@ -149,12 +198,12 @@ internal sealed class FusionDataCacheProvider :
     {
         T value = await factory(cancellationToken).ConfigureAwait(false);
         if (tagSelector is null)
-            return (value, tags, false);
+            return (value, tags);
 
         IReadOnlyList<string> finalTags = tagSelector(value);
         ArgumentNullException.ThrowIfNull(finalTags);
         string[] stored = finalTags as string[] ?? [.. finalTags];
-        return (value, stored, false);
+        return (value, stored);
     }
 
     /// <summary>
@@ -171,7 +220,7 @@ internal sealed class FusionDataCacheProvider :
         CancellationToken cancellationToken)
     {
         string probeKey = "co3.2:refresh:" + Guid.NewGuid().ToString("N");
-        (T Value, string[] Tags, bool Invalidated) produced = (default!, tags, false);
+        (T Value, string[] Tags) produced = (default!, tags);
         ExceptionDispatchInfo? failure = null;
         try
         {

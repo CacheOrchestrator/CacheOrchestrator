@@ -147,6 +147,7 @@ app.MapGet(...).CacheOutputWithDomainAttribute();
 | Enabled | Lookup and store, locking, TTL from the domain |
 | Status not in `CacheableStatusCodes` | No store |
 | `Set-Cookie` or response `Authorization` | No store; client blocked |
+| `IDomainDataCache` returned a fail-safe value | No store. Data Cache serves the value until the source answers again. |
 | Endpoint returns `Cache-Control: no-store` or `private` | Skip Output Cache storage and mark the response ineligible for shared Edge caching. Preserve the endpoint restriction or apply a stricter domain or bypass rule. |
 | Endpoint returns `no-cache`, `max-age=0` or `s-maxage=0` | Skip OC and shared Edge storage. A public response becomes `no-store` because OC cannot revalidate it with the handler. |
 | Endpoint returns `Vary: *` or names a header outside the cache key | Skip OC and shared Edge storage and send `no-store`. |

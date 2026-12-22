@@ -269,6 +269,8 @@ Effective Fusion settings are merged and cached per normalized domain and runtim
 
 Footprint factories select their complete tags inside the Fusion factory context, before Fusion publishes that value. There is no second Core overwrite after a miss; background refresh carries the new members, dependencies and aliases with its value.
 
+**Output Cache does not store a fail-safe value.** After a failed or slow refresh, FusionCache keeps the previous value as valid for a throttle period of 30 seconds. Later reads in that period report `dc=hit`, and their responses are not stored either. During a source outage the requests therefore reach Data Cache instead of Output Cache. This applies to reads through `IDomainDataCache`. An endpoint that calls `ICacheOrchestrator` directly has no such protection.
+
 The provider stores a small typed envelope around the application value so it can distinguish a value materialized by the current call from a cached or fail-safe stale value. Every node that shares that L2 store must run a build that understands the same envelope.
 
 A refresh of an existing value can finish in the background, after the soft timeout or with eager refresh. FusionCache dates such a value by its end and would keep it even when it was invalidated meanwhile. The provider therefore adds a short-lived memory entry named `co3.2:refresh:*` for each refresh and discards the refreshed value when that entry was invalidated. See [concurrent reads](invalidation.md#isolating-concurrent-entity-reads).

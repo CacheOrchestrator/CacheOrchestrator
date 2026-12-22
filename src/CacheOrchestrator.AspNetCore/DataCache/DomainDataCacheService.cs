@@ -289,7 +289,12 @@ internal sealed class DomainDataCacheService : IDomainDataCache
                         Key = key,
                         KeyIsPhysical = true,
                         PinnedOptions = opts.CoreOptions,
-                        OutcomeObserver = outcome => providerOutcome = outcome,
+                        OutcomeObserver = (outcome, fallback) =>
+                        {
+                            providerOutcome = outcome;
+                            if (fallback)
+                                CacheFactoryExecutionFeatureAccessor.GetOrCreate(http).UsedFallbackValue = true;
+                        },
                         Footprint = early,
                         AdditionalTags = useEntityKey ? null : CollectionTags(opts.Domain, TryGetRequestEntityKind(http))
                     },
@@ -525,7 +530,12 @@ internal sealed class DomainDataCacheService : IDomainDataCache
                         Key = key,
                         KeyIsPhysical = true,
                         PinnedOptions = opts.CoreOptions,
-                        OutcomeObserver = outcome => providerOutcome = outcome,
+                        OutcomeObserver = (outcome, fallback) =>
+                        {
+                            providerOutcome = outcome;
+                            if (fallback)
+                                CacheFactoryExecutionFeatureAccessor.GetOrCreate(http).UsedFallbackValue = true;
+                        },
                         // A collection endpoint stores a list here too. Its tags must match the Output Cache entry.
                         AdditionalTags = TryGetRequestPrimary(http) is null
                             ? CollectionTags(opts.Domain, TryGetRequestEntityKind(http))

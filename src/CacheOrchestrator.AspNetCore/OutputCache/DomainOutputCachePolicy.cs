@@ -707,6 +707,14 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
         {
             context.AllowCacheStorage = false;
         }
+        else if (http.Features.Get<CacheFactoryExecutionFeature>() is { UsedFallbackValue: true })
+        {
+            // Data Cache replaces a fallback after the next successful read. Output Cache would keep it for its whole TTL.
+            context.AllowCacheStorage = false;
+            ILogger<DomainOutputCachePolicy> logger = GetLogger(http);
+            if (logger.IsEnabled(LogLevel.Debug))
+                logger.LogDebug("OutputCache not stored, fail-safe value: [{Method}] {Path}", http.Request.Method, http.Request.Path);
+        }
         else
         {
             MergePendingFootprintTags(context, opts.Domain);

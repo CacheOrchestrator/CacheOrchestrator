@@ -79,6 +79,9 @@ internal sealed class CacheFactoryExecutionFeature
     public bool DataCacheObserved { get; set; }
     public bool DataOnlyCallbackRegistered { get; set; }
 
+    /// <summary>The request used a fail-safe value. It stays set when a later read is fresh.</summary>
+    public bool UsedFallbackValue { get; set; }
+
     // One serving outcome per response. Factory work wins over hits in either read order.
     public string ServedBy { get; private set; } = "direct";
 

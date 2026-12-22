@@ -126,7 +126,7 @@ public class DomainDataCacheServiceTests
             .Returns(callInfo =>
             {
                 captured = callInfo.ArgAt<CacheEntryRequest>(0);
-                captured.OutcomeObserver?.Invoke(DataCacheProviderOutcome.Cached);
+                captured.OutcomeObserver?.Invoke(DataCacheProviderOutcome.Cached, false);
                 return ValueTask.FromResult<string?>("ok");
             });
 
@@ -161,7 +161,7 @@ public class DomainDataCacheServiceTests
             {
                 CacheEntryRequest request = callInfo.ArgAt<CacheEntryRequest>(0);
                 Func<CancellationToken, ValueTask<FootprintCacheBox<string?>>> factory = callInfo.ArgAt<Func<CancellationToken, ValueTask<FootprintCacheBox<string?>>>>(1);
-                request.OutcomeObserver?.Invoke(DataCacheProviderOutcome.Materialized);
+                request.OutcomeObserver?.Invoke(DataCacheProviderOutcome.Materialized, false);
                 return factory(CancellationToken.None);
             });
 
@@ -298,7 +298,7 @@ public class DomainDataCacheServiceTests
             .Returns(callInfo =>
             {
                 CacheEntryRequest request = callInfo.ArgAt<CacheEntryRequest>(0);
-                request.OutcomeObserver?.Invoke(DataCacheProviderOutcome.Stale);
+                request.OutcomeObserver?.Invoke(DataCacheProviderOutcome.Stale, true);
                 return ValueTask.FromResult<string?>("stale-value");
             });
 
@@ -321,7 +321,7 @@ public class DomainDataCacheServiceTests
                 Arg.Any<CancellationToken>())
             .Returns(callInfo =>
             {
-                callInfo.ArgAt<CacheEntryRequest>(0).OutcomeObserver?.Invoke(DataCacheProviderOutcome.Cached);
+                callInfo.ArgAt<CacheEntryRequest>(0).OutcomeObserver?.Invoke(DataCacheProviderOutcome.Cached, false);
                 return ValueTask.FromResult<T?>(value);
             });
     }

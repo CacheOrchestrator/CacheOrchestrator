@@ -68,7 +68,7 @@ internal sealed class CacheOrchestratorService : ICacheOrchestrator
                     cancellationToken)
                 .ConfigureAwait(false);
             EnsureKnownOutcome(result.Outcome);
-            request.OutcomeObserver?.Invoke(result.Outcome);
+            request.OutcomeObserver?.Invoke(result.Outcome, result.IsFallback);
             activity?.SetTag("cache.result", OutcomeTag(result.Outcome));
             return result.Value;
         }
@@ -125,7 +125,7 @@ internal sealed class CacheOrchestratorService : ICacheOrchestrator
                     cancellationToken)
                 .ConfigureAwait(false);
             EnsureKnownOutcome(result.Outcome);
-            request.OutcomeObserver?.Invoke(result.Outcome);
+            request.OutcomeObserver?.Invoke(result.Outcome, result.IsFallback);
 
             FootprintCacheBox<T?> box = NormalizeBox(result.Value);
 
