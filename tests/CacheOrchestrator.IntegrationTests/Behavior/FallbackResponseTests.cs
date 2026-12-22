@@ -1,5 +1,9 @@
 using CacheOrchestrator.DataCache;
 using CacheOrchestrator.DependencyInjection;
+using CacheOrchestrator.Edge.Cloudflare;
+using CacheOrchestrator.Edge.DependencyInjection;
+using CacheOrchestrator.Edge.Invalidation;
+using CacheOrchestrator.Edge.Varnish;
 using CacheOrchestrator.Entity;
 using CacheOrchestrator.Invalidation;
 using CacheOrchestrator.OutputCache;
@@ -12,7 +16,7 @@ using Microsoft.Extensions.Logging;
 
 namespace CacheOrchestrator.IntegrationTests.Behavior;
 
-/// <summary>A fail-safe value protects the caller, but Output Cache must not keep it for its own TTL.</summary>
+/// <summary>A fail-safe value protects the caller, but Output Cache and Edge must not keep it for their own TTL.</summary>
 public sealed class FallbackResponseTests
 {
     private static CancellationToken Token => TestContext.Current.CancellationToken;
@@ -85,6 +89,34 @@ public sealed class FallbackResponseTests
         source.Release.SetResult();
     }
 
+    [Theory]
+    [InlineData("Cloudflare", "Cloudflare-CDN-Cache-Control", "no-store", "max-age=600")]
+    [InlineData("Varnish", "X-CacheOrchestrator-Edge-Cacheable", "0", "1")]
+    public async Task Edge_ReceivesTheFallbackAsNotCacheable(string provider, string header, string refused, string accepted)
+    {
+        var source = new Source();
+        await using WebApplication app = await StartAsync(source, dataTtl: 1, edge: provider);
+        using HttpClient client = app.GetTestClient();
+        (await EdgeAsync()).Should().Be(accepted);
+        await Task.Delay(1300, Token);
+        source.Fail = true;
+
+        (await EdgeAsync()).Should().Be(refused);
+        (await EdgeAsync()).Should().Be(refused, "later hits return the same fallback");
+
+        source.Fail = false;
+        await app.Services.GetRequiredService<ICacheOrchestratorInvalidator>().InvalidateDomainAsync("catalog", Token);
+        (await EdgeAsync()).Should().Be(accepted);
+
+        async Task<string> EdgeAsync()
+        {
+            using HttpResponseMessage response = await client.GetAsync("/entities/1", Token);
+            response.EnsureSuccessStatusCode();
+            response.Headers.CacheControl!.Public.Should().BeTrue("the browser policy does not change");
+            return response.Headers.GetValues(header).Single();
+        }
+    }
+
     private static async Task<Response> ReadAsync(HttpClient client, string path)
     {
         using HttpResponseMessage response = await client.GetAsync(path, Token);
@@ -94,7 +126,7 @@ public sealed class FallbackResponseTests
             response.Headers.GetValues("X-CacheOrchestrator").Single());
     }
 
-    private static async Task<WebApplication> StartAsync(Source source, int dataTtl, bool eager = false)
+    private static async Task<WebApplication> StartAsync(Source source, int dataTtl, bool eager = false, string? edge = null)
     {
         WebApplicationBuilder builder = WebApplication.CreateBuilder();
         builder.WebHost.UseTestServer();
@@ -110,6 +142,29 @@ public sealed class FallbackResponseTests
         });
         builder.Services.AddCacheOrchestratorAspNetCore(builder.Configuration);
         builder.Services.AddCacheOrchestratorFusionCache(builder.Configuration);
+        if (edge is not null)
+        {
+            builder.Configuration.AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["Cache:EdgeInstances:edge:Provider"] = edge,
+                ["Cache:EdgeInstances:edge:Cloudflare:ZoneId"] = "zone",
+                ["Cache:EdgeInstances:edge:Cloudflare:ApiToken"] = "token",
+                ["Cache:EdgeInstances:edge:Varnish:PurgeUrl"] = "http://localhost/purge",
+                ["Cache:Domains:catalog:Edge:Enabled"] = "true",
+                ["Cache:Domains:catalog:Edge:Instance"] = "edge",
+                ["Cache:Domains:catalog:Edge:TtlSeconds"] = "600",
+            });
+            // The test reads response headers only. No purge leaves the process.
+            builder.Services.AddSingleton<IEdgeInvalidationQueue, DiscardingQueue>();
+            builder.Services.AddCacheOrchestratorEdge(builder.Configuration, e =>
+            {
+                if (edge == "Varnish")
+                    e.AddVarnish();
+                else
+                    e.AddCloudflare();
+            });
+        }
+
         WebApplication app = builder.Build();
         app.UseCacheOrchestrator();
         app.MapGet("/items/{id}", (int id, HttpContext http, IDomainDataCache cache) =>
@@ -123,6 +178,11 @@ public sealed class FallbackResponseTests
             .CacheOutputWithDomain("catalog", resourceRouteKey: "id", entityKind: "items");
         await app.StartAsync(Token);
         return app;
+    }
+
+    private sealed class DiscardingQueue : IEdgeInvalidationQueue
+    {
+        public ValueTask EnqueueAsync(EdgeInvalidationJob job, CancellationToken cancellationToken) => ValueTask.CompletedTask;
     }
 
     private sealed record Response(string Value, string Header);

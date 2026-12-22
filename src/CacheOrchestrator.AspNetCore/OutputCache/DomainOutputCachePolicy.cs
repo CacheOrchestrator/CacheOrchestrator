@@ -707,7 +707,7 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
         {
             context.AllowCacheStorage = false;
         }
-        else if (http.Features.Get<CacheFactoryExecutionFeature>() is { UsedFallbackValue: true })
+        else if (UsedFallbackValue(http))
         {
             // Data Cache replaces a fallback after the next successful read. Output Cache would keep it for its whole TTL.
             context.AllowCacheStorage = false;
@@ -731,6 +731,9 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
         }
         return ValueTask.CompletedTask;
     }
+
+    private static bool UsedFallbackValue(HttpContext http) =>
+        http.Features.Get<CacheFactoryExecutionFeature>() is { UsedFallbackValue: true };
 
     private static void MergePendingFootprintTags(OutputCacheContext context, string domain)
     {
@@ -1001,10 +1004,15 @@ public sealed class DomainOutputCachePolicy : IOutputCachePolicy, IFilterMetadat
 
         // A shared edge key cannot be assumed to include a template selector.
         bool selectedByHeader = httpContext.GetEndpoint()?.Metadata.GetMetadata<DomainTemplateCompiler.HeaderSelection>() is not null;
+        // Edge would keep a fail-safe value for its own TTL, after the purge that made it obsolete.
+        bool sharedCacheEligible = client == ClientCacheClass.Public
+            && !(hit && missingSnapshot)
+            && !selectedByHeader
+            && !UsedFallbackValue(httpContext);
         await ContributeResponseAsync(
             httpContext,
             config,
-            client == ClientCacheClass.Public && !(hit && missingSnapshot) && !selectedByHeader,
+            sharedCacheEligible,
             output,
             httpContext.RequestAborted,
             storedResponseTags).ConfigureAwait(false);
