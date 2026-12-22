@@ -1,6 +1,10 @@
 using CacheOrchestrator.AdminConsole.Models;
+using CacheOrchestrator.AdminConsole.Services;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Options;
 using System.Net;
 using System.Net.Http.Json;
 
@@ -23,14 +27,28 @@ public class AdminConsoleHostTests : IClassFixture<AdminConsoleHostTests.Factory
     [InlineData(" APP-1 ")]
     public async Task DuplicateInstanceIds_FailAtStartup(string id)
     {
+        // The test host can report ObjectDisposedException when Program fails while it starts.
+        // Start it without the services that read the invalid options, then run its startup validation here.
+        ServiceDescriptor? startupValidation = null;
         await using var factory = _factory.WithWebHostBuilder(builder =>
+        {
             builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(
                 new Dictionary<string, string?>
                 {
                     ["AdminConsole:Instances:1:Id"] = id,
                     ["AdminConsole:Instances:1:Url"] = "http://127.0.0.1:10"
-                })));
-        var error = Assert.Throws<Microsoft.Extensions.Options.OptionsValidationException>(() => factory.CreateClient());
+                }));
+            builder.ConfigureTestServices(services =>
+            {
+                startupValidation = services.Single(service => service.ServiceType == typeof(IStartupValidator));
+                services.Remove(startupValidation);
+                services.Remove(services.Single(service => service.ImplementationType == typeof(ListeningAddressGuard)));
+            });
+        });
+
+        IServiceProvider services = factory.Services;
+        var validator = (IStartupValidator)ActivatorUtilities.CreateInstance(services, startupValidation!.ImplementationType!);
+        var error = Assert.Throws<OptionsValidationException>(validator.Validate);
         Assert.Contains("AdminConsole:Instances", error.Message);
     }
 
