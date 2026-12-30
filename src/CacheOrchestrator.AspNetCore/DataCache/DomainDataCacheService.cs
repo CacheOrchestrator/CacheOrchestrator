@@ -681,6 +681,16 @@ internal sealed class DomainDataCacheService : IDomainDataCache
         if (await TryBypassForIdentityAsync(http, opts, cancellationToken).ConfigureAwait(false))
             return null;
 
+        // URL keys hold no request body. Without a binding only GET and HEAD are identified by the URL,
+        // the same rule Output Cache applies. Entity keys name the resource and stay method-agnostic.
+        if (shape == DomainCacheKeyShape.Url
+            && !HttpMethods.IsGet(http.Request.Method) && !HttpMethods.IsHead(http.Request.Method)
+            && http.GetEndpoint()?.Metadata.GetMetadata<CacheIdentityEndpointMetadata>()
+                ?.TryGetBinding(http.Request.Method, out _) != true)
+        {
+            return null;
+        }
+
         WarnWhenHostsShareEntries(http, opts);
         string key = _keyGenerator.Generate(new DomainCacheKeyContext(opts, http, shape));
         return DomainAuthEvaluator.StrictIdentityChanged(http, opts) ? null : key;

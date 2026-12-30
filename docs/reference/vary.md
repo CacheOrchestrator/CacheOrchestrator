@@ -28,7 +28,7 @@ All under `Cache:Domains:{name}:` (and `DomainDefaults`).
 | `VaryByAcceptLanguage` | `false` | ✓ | ✓ | Locale. Stays off — most JSON APIs are language-agnostic; enabling fragments the cache. |
 | `AcceptLanguageNormalizationList` | `null` | normalize | normalize | Canonical spellings, e.g. `en`, `sl`, when you opt into language vary. Regional subtags and composite preferences remain distinct. |
 | `VaryByHeaders` | `null` | ✓ | ✓ | Case-insensitive names; sensitive values hashed. Never auto-fill. Configured non-secret names are advertised in response `Vary` even when the request omits the header. |
-| `VaryByQueryKeys` | `null` | ✓ | ✓ | `null` = all non-tracking; `[]` = none; non-empty = allowlist |
+| `VaryByQueryKeys` | `null` | ✓ | ✓ | `null` = all non-tracking; `[]` = none; non-empty = allowlist. The Admin settings patch rejects `null` for `varyByQueryKeys`: a runtime override cannot be unset, restart to return to the configured value |
 | `IgnoreQueryKeys` | `null` | ✓ | ✓ | Extra deny list on top of tracking prefixes |
 | `VaryByCookies` | `null` | ✓ | ✓ | Cookie **names** only; values always hashed. Opt-in only (CSRF / session risks). |
 | `EmitResponseVary` | **`true`** | ✓ | — | Emits HTTP response `Vary` for non-secret headers included in the key. Set `false` to omit the response header without changing server-side key material. |

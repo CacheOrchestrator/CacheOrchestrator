@@ -49,6 +49,49 @@ public class EntityResourceIdFormatterTests
             .DependsOn("times", DateTime.SpecifyKind(row.Id, DateTimeKind.Unspecified)).Footprint.DependsOn).ResourceId);
     }
 
+    [Fact]
+    public void ConvertedPk_AlsoFormatsTheStoredValue()
+    {
+        using ConvertedDbContext db = new(new DbContextOptionsBuilder<ConvertedDbContext>()
+            .UseSqlite("DataSource=:memory:").Options);
+
+        // A route value caches "5" and "2"; a typed id caches the model text. Both must be invalidated.
+        var typed = db.Entry(new TypedRow { Id = new TypedId(5) });
+        EntityResourceIdFormatter.TryFormat(typed).Should().Be(DomainName.NormalizeResourceId(new TypedId(5).ToString()));
+        EntityResourceIdFormatter.TryFormatProvider(typed).Should().Be("5");
+
+        var status = db.Entry(new EnumRow { Id = RowStatus.Closed });
+        EntityResourceIdFormatter.TryFormat(status).Should().Be(DomainName.NormalizeResourceId("Closed"));
+        EntityResourceIdFormatter.TryFormatProvider(status).Should().Be("2");
+
+        EntityResourceIdFormatter.TryFormatProvider(db.Entry(new GuidRow { Id = Guid.NewGuid() })).Should().BeNull();
+    }
+
+    public readonly record struct TypedId(int Value);
+
+    public enum RowStatus { Open = 1, Closed = 2 }
+
+    public sealed class TypedRow
+    {
+        public TypedId Id { get; set; }
+    }
+
+    public sealed class EnumRow
+    {
+        public RowStatus Id { get; set; }
+    }
+
+    private sealed class ConvertedDbContext(DbContextOptions<ConvertedDbContext> options) : DbContext(options)
+    {
+        protected override void OnModelCreating(ModelBuilder modelBuilder)
+        {
+            modelBuilder.Entity<TypedRow>().Property(row => row.Id)
+                .HasConversion(id => id.Value, value => new TypedId(value)).ValueGeneratedNever();
+            modelBuilder.Entity<EnumRow>().Property(row => row.Id).ValueGeneratedNever();
+            modelBuilder.Entity<GuidRow>();
+        }
+    }
+
     public sealed class TimeRow
     {
         public DateTime Id { get; set; }

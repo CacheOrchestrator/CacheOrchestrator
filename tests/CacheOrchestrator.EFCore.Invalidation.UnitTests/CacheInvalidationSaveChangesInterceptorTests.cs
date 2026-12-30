@@ -44,6 +44,22 @@ public class CacheInvalidationSaveChangesInterceptorTests
     }
 
     [Fact]
+    public async Task SaveChanges_ConvertedKey_InvalidatesModelAndStoredIds()
+    {
+        (TestDbContext db, ICacheOrchestratorInvalidator inv) = CreateHarness();
+
+        db.Tickets.Add(new Ticket { Id = new TicketId(5) });
+        await db.SaveChangesAsync(TestContext.Current.CancellationToken);
+
+        await inv.Received(1).InvalidateEntitiesAsync(
+            "store",
+            "tickets",
+            Arg.Is<IEnumerable<string>>(ids => ids.Count() == 2 && ids.Contains("5")
+                && ids.Contains(CacheOrchestrator.Configuration.DomainName.NormalizeResourceId(new TicketId(5).ToString()))),
+            Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
     public async Task SaveChanges_AddedIdentity_UsesPostSavePrimaryKey()
     {
         (TestDbContext db, ICacheOrchestratorInvalidator inv) = CreateHarness();
@@ -403,6 +419,14 @@ public class CacheInvalidationSaveChangesInterceptorTests
         public string Name { get; set; } = "";
     }
 
+    public readonly record struct TicketId(int Value);
+
+    [CacheEntity("store", "tickets")]
+    public sealed class Ticket
+    {
+        public TicketId Id { get; set; }
+    }
+
     [CacheEntity("store", "assets")]
     public sealed class Asset
     {
@@ -463,10 +487,13 @@ public class CacheInvalidationSaveChangesInterceptorTests
         public DbSet<Asset> Assets => Set<Asset>();
         public DbSet<OrderLine> Lines => Set<OrderLine>();
         public DbSet<Note> Notes => Set<Note>();
+        public DbSet<Ticket> Tickets => Set<Ticket>();
 
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             modelBuilder.Entity<OrderLine>().HasKey(l => new { l.OrderId, l.LineNo });
+            modelBuilder.Entity<Ticket>().Property(ticket => ticket.Id)
+                .HasConversion(id => id.Value, value => new TicketId(value)).ValueGeneratedNever();
         }
     }
 

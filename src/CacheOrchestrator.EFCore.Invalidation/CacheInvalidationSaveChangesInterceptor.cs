@@ -156,12 +156,11 @@ internal sealed class CacheInvalidationSaveChangesInterceptor : SaveChangesInter
             if (!_resolver.TryResolve(entry.Metadata, out EntityCacheMapping mapping))
                 continue;
 
-            string? capturedId = entry.State == EntityState.Deleted
-                ? EntityResourceIdFormatter.TryFormat(entry)
-                : null;
-
+            bool deleted = entry.State == EntityState.Deleted;
             pending ??= [];
-            pending.Add(new PendingChange(entry, mapping, entry.State, capturedId));
+            pending.Add(new PendingChange(entry, mapping, entry.State,
+                deleted ? EntityResourceIdFormatter.TryFormat(entry) : null,
+                deleted ? EntityResourceIdFormatter.TryFormatProvider(entry) : null));
         }
 
         if (pending is { Count: > 0 })
@@ -240,7 +239,14 @@ internal sealed class CacheInvalidationSaveChangesInterceptor : SaveChangesInter
                 groups[key] = group;
             }
 
-            if (group.Add(id)
+            string? providerId = change.State == EntityState.Deleted
+                ? change.ProviderIdAtCapture
+                : EntityResourceIdFormatter.TryFormatProvider(change.Entry);
+            bool added = group.Add(id);
+            if (providerId is not null)
+                added |= group.Add(providerId);
+
+            if (added
                 && opts.OnBulk != EfCoreOnBulk.Entities
                 && opts.BulkThreshold > 0
                 && group.Ids.Count >= opts.BulkThreshold)
@@ -267,12 +273,14 @@ internal sealed class CacheInvalidationSaveChangesInterceptor : SaveChangesInter
         EntityEntry entry,
         EntityCacheMapping mapping,
         EntityState state,
-        string? resourceIdAtCapture)
+        string? resourceIdAtCapture,
+        string? providerIdAtCapture)
     {
         public EntityEntry Entry { get; } = entry;
         public EntityCacheMapping Mapping { get; } = mapping;
         public EntityState State { get; } = state;
         public string? ResourceIdAtCapture { get; } = resourceIdAtCapture;
+        public string? ProviderIdAtCapture { get; } = providerIdAtCapture;
     }
 
     private sealed class PendingInvalidationGroup
