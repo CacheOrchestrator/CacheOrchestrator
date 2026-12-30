@@ -21,6 +21,7 @@ internal sealed class ConfigurationReloadGate(
     private IReloadedOptions[]? _parts;
     private IChangeToken? _evaluated;
     private bool _rejected;
+    private string? _loggedError;
 
     /// <summary>Returns the value for the current configuration, or the last valid one.</summary>
     public T Resolve<T>(ReloadedOptions<T> part) where T : class
@@ -66,6 +67,7 @@ internal sealed class ConfigurationReloadGate(
             foreach (IReloadedOptions part in _parts)
                 part.Accept();
             _rejected = false;
+            _loggedError = null;
             if (wasRejected)
                 Logger?.LogInformation("The cache configuration is valid again and has been applied.");
         }
@@ -73,9 +75,14 @@ internal sealed class ConfigurationReloadGate(
         {
             // Options validation, or a value that cannot be converted to its type.
             _rejected = true;
-            Logger?.LogError(
-                "The changed cache configuration is invalid and was not applied. The last valid configuration stays in use: {Error}",
-                ex.Message);
+            // One change can raise several reload tokens; the same mistake is reported once.
+            if (_loggedError != ex.Message)
+            {
+                _loggedError = ex.Message;
+                Logger?.LogError(
+                    "The changed cache configuration is invalid and was not applied. The last valid configuration stays in use: {Error}",
+                    ex.Message);
+            }
         }
         _evaluated = token;
     }
