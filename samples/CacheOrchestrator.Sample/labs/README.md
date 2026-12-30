@@ -319,11 +319,15 @@ docker compose -f samples/CacheOrchestrator.Sample/labs/compose/04-bus.yml up --
 |-----|--|
 | Playground A | http://localhost:5289 |
 | Playground B | http://localhost:5290 |
-| Admin Console | http://localhost:5188 (both instances listed) |
+| Admin Console | http://localhost:5188 (only **playground-a** listed — it reaches B through the bus) |
 
 ### In this stage
 
 Redis L2 + backplane handle **data / Fusion L1**. The **bus** carries **commands** (invalidate, Version, TTL patch) — critical for process-local state such as InMemory OC and runtime overlays. 
+
+The Admin Console is configured with **one** target, `playground-a`. With a single target that reports a usable bus, the Console sends each write once with `distribute: true` and the bus delivers it to B (**bus-distribute**). With two or more targets it calls each one directly instead (Stage **05**).
+
+What this costs: the Console does not know B. It shows no health, settings, or **Settings differ** for B, and when A is down it cannot write at all. Window statistics still include B, because Prometheus scrapes both instances.
 
 → [cluster-bus.md](../../../docs/reference/cluster-bus.md) · [deployment.md](../../../docs/reference/deployment.md)
 
@@ -335,9 +339,12 @@ Redis L2 + backplane handle **data / Fusion L1**. The **bus** carries **commands
 
 ### What to try
 
-1. Admin → Operations / distribution (bus capability)  
-2. Invalidate or Version with distribute → both A and B  
-3. Compare badges before/after; contrast Stage 03 (no bus)  
+1. Admin → Operations / distribution: mode **bus-distribute**, origin `playground-a`  
+2. Warm a route on B until **OC-HIT**, invalidate its domain in the Console → B is a miss, although the Console only called A  
+3. Set a Version or a TTL in the Console → both A and B show it  
+4. `PUT` a product on A → `GET` on B returns the new price (application writes use the bus too)  
+5. `docker compose … stop playground-b`, invalidate again → the Console reports **Applied locally; peer publish incomplete** and names `playground-b`  
+6. Contrast Stage 03 (no bus) and Stage 05 (bus present, Console calls both)  
 
 ### Limits
 
@@ -421,6 +428,8 @@ docker compose -f samples/CacheOrchestrator.Sample/labs/compose/05-dual-redis-bu
 
 Shared OC store ≠ bus: Redis OC shares **payloads**; the bus still distributes **commands** (Version/TTL overlays, Admin distribute, other process-local state). Two Redis instances in the lab so you **see** separate roles — production may use one Redis (keys/DBs) or two (isolation). Per-layer connection strings: `OutputCache:Redis` vs `DataCacheInstances:…:Redis`.
 
+The Admin Console lists **both** instances here, so it calls each one directly (**fan-out**) and shows health and settings for both. The bus still carries application writes and Admin API calls with `distribute: true`. Stage **04** shows the other mode, where the Console has one target and relies on the bus.
+
 Host/port vary is off in multi-instance labs (same note as Stage 03).
 
 → [deployment.md](../../../docs/reference/deployment.md) · [backends.md](../../../docs/reference/backends.md) · [cluster-bus.md](../../../docs/reference/cluster-bus.md)
@@ -435,7 +444,7 @@ Host/port vary is off in multi-instance labs (same note as Stage 03).
 1. Warm on A until **OC-HIT** → same route on B → **OC-HIT** from shared Redis  
 2. Invalidate; both nodes stay coherent  
 3. Getting started: `PUT` on A → `GET` on B → new price from shared SQLite after miss/factory  
-4. Admin distribute / bus for Version or domain invalidate  
+4. Version or domain invalidate in the Console → Operations shows **fan-out** to both instances  
 5. Optional: `redis-cli` on host **6380** (OC) vs **6381** (FC)  
 
 ### Limits

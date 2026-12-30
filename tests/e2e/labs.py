@@ -38,9 +38,11 @@ class Compose:
 
 
 class Lab(Compose):
-    def __init__(self, number, instances):
+    def __init__(self, number, instances, console_targets=None):
         super().__init__(next(LABS.glob(f"{number}-*.yml")))
         self.instances = instances
+        # Lab 04 gives the Console one target; it reaches the other instance through the bus.
+        self.console_targets = console_targets or instances
         self.a, self.b = Site("http://127.0.0.1:5289"), Site("http://127.0.0.1:5290")
         self.console = Site("http://127.0.0.1:5188")
 
@@ -58,7 +60,7 @@ class Lab(Compose):
         def healthy():
             shown = self.console.get("/api/instances").json
             sites = [self.a, self.b][:self.instances if self.instances > 1 else 1]
-            return (len(shown) == self.instances and all(i["status"] == "Healthy" for i in shown)
+            return (len(shown) == self.console_targets and all(i["status"] == "Healthy" for i in shown)
                     and all(s.get("/api/crud/products").status == 200 for s in sites))
         return wait_until(healthy, seconds, 0.5)
 
@@ -320,8 +322,12 @@ def bus_commands(lab):
         put(site, 80 if name == "A" else 81, CRUD)
         equal(f"a write on {name} is visible on both at once", [price(x, CRUD) for x in (a, b)], [80 if name == "A" else 81] * 2)
     d = c.get("/api/distribution").json
-    equal("the Console sees the bus and contacts both targets directly",
-          (d["recommendedMode"], [i["busEnabled"] for i in d["instances"]]), ("fan-out", [True, True]))
+    if lab.console_targets == 1:
+        equal("the Console has one target and writes through the bus",
+              (d["recommendedMode"], d["preferredBusOriginId"]), ("bus-distribute", "playground-a"))
+    else:
+        equal("the Console sees the bus and contacts both targets directly",
+              (d["recommendedMode"], [i["busEnabled"] for i in d["instances"]]), ("fan-out", [True, True]))
     loaded = b.get(CRUD).json["loadedAt"]
     equal("Console invalidation", (lab.invalidate(domain="product-crud").status,
           all(x.get(CRUD).json["loadedAt"] != loaded for x in (a, b))), (200, True))
@@ -373,13 +379,13 @@ def load_on_two(lab):
 
 
 def lab04():
-    with Lab("04", 2) as lab:
+    with Lab("04", 2, console_targets=1) as lab:
         equal("B: Output Cache miss, data from Redis", shared_layers(lab).path, "dc-hit")
         bus_commands(lab)
         settings_reach_both(lab)
         load_on_two(lab)
         instance_outage(lab)
-        console_pages(lab, 2)
+        console_pages(lab, 1)
         redis_outage(lab, ["redis"], [lab.a, lab.b])
 
 
