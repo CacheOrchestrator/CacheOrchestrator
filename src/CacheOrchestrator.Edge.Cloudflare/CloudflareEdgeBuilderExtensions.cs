@@ -22,7 +22,11 @@ public static class CloudflareEdgeBuilderExtensions
             ServiceDescriptor.Singleton<IValidateOptions<CloudflareEdgeConfiguration>>(
                 new CloudflareEdgeOptionsValidator(builder.Configuration.GetSection(builder.ConfigSection))));
         builder.Services.AddHttpClient(CloudflareEdgeProvider.HttpClientName, client =>
-            client.BaseAddress = new Uri("https://api.cloudflare.com/client/v4/"));
+        {
+            client.BaseAddress = new Uri("https://api.cloudflare.com/client/v4/");
+            // The default 100 s lets one stalled purge hold the delivery worker for minutes.
+            client.Timeout = TimeSpan.FromSeconds(10);
+        });
         builder.Services.TryAddEnumerable(
             ServiceDescriptor.Singleton<IEdgeResponseProvider, CloudflareEdgeProvider>());
         builder.Services.TryAddEnumerable(

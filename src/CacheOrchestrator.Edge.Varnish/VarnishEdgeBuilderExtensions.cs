@@ -21,7 +21,9 @@ public static class VarnishEdgeBuilderExtensions
         builder.Services.TryAddEnumerable(
             ServiceDescriptor.Singleton<IValidateOptions<VarnishEdgeConfiguration>>(
                 new VarnishEdgeOptionsValidator(builder.Configuration.GetSection(builder.ConfigSection))));
-        builder.Services.AddHttpClient(VarnishEdgeProvider.HttpClientName);
+        // The default 100 s lets one stalled purge hold the delivery worker for minutes.
+        builder.Services.AddHttpClient(VarnishEdgeProvider.HttpClientName, client =>
+            client.Timeout = TimeSpan.FromSeconds(10));
         builder.Services.TryAddEnumerable(
             ServiceDescriptor.Singleton<IEdgeResponseProvider, VarnishEdgeProvider>());
         builder.Services.TryAddEnumerable(

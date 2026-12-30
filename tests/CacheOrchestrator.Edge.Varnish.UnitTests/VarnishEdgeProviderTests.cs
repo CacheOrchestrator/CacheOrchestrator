@@ -41,6 +41,8 @@ public class VarnishEdgeProviderTests
             builder.Configuration,
             edge => edge.AddVarnish());
         using IHost host = builder.Build();
+        host.Services.GetRequiredService<IHttpClientFactory>().CreateClient(VarnishEdgeProvider.HttpClientName)
+            .Timeout.Should().Be(TimeSpan.FromSeconds(10));
 
         await host.StartAsync(TestContext.Current.CancellationToken);
         await host.StopAsync(TestContext.Current.CancellationToken);
