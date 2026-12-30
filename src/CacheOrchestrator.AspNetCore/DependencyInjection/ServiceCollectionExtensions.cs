@@ -85,6 +85,9 @@ public static class ServiceCollectionExtensions
         services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<CacheOrchestratorHttpOptions>>(
             new CacheOrchestratorHttpOptionsValidator(builder.GetRegisteredProviderNames())));
         RegisterAspNetCoreServices(services);
+        IConfigurationSection cacheSection = configuration.GetSection(configSection);
+        services.AddHostedService(sp => new ScheduledUpdateStartupDiagnostics(
+            cacheSection, sp.GetRequiredService<Microsoft.Extensions.Logging.ILogger<ScheduledUpdateStartupDiagnostics>>()));
         RegisterAdminServices(services, coreOptions.Admin, httpOptions.Admin);
 
         if (enableMvcConvention)

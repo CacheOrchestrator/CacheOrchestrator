@@ -84,7 +84,7 @@ The settings mean:
 | `Cacheability` | `Public`, `Private`, or `NoStore`; `NoStore` makes the schedule inapplicable |
 | `TtlSeconds` | Full client `max-age` and the length of the approach window |
 | `TtlMinSeconds` | Minimum client `max-age` near and after cutover |
-| `ScheduledUpdateUtc` | Planned cutover in UTC; omit it for a constant client TTL |
+| `ScheduledUpdateUtc` | Planned cutover in UTC; omit it for a constant client TTL. Write `Z` or an explicit offset: a value without one is read in the server's local time zone and logs a startup warning |
 | `MustRevalidateNearUpdate` | Add `must-revalidate` at the floor and during Hold |
 
 Configuration durations are integer seconds. When `TtlMinSeconds` is omitted at every level, the floor is `min(60, TtlSeconds)`. For example, a 30-second TTL defaults to a 30-second floor. Set `TtlMinSeconds` to `5` to let the schedule shorten that lifetime to five seconds near cutover.

@@ -41,6 +41,24 @@ public sealed class FusionCacheConfigurationValidatorTests
     }
 
     [Fact]
+    public void Validate_RejectsAnInstanceAddedAfterStartup()
+    {
+        IConfiguration configuration = new ConfigurationBuilder().Build();
+        FusionCacheConfigurationValidator validator = new(configuration, "Cache");
+        CacheOrchestratorOptions startup = new();
+        validator.Validate(null, startup).Succeeded.Should().BeTrue();
+
+        // FusionCache registers named instances once. An unknown name would make every invalidation throw.
+        CacheOrchestratorOptions reloaded = new();
+        reloaded.DataCacheInstances["reports"] = new CacheOrchestratorOptions.DataCacheInstanceOptions();
+        ValidateOptionsResult result = validator.Validate(null, reloaded);
+
+        result.Succeeded.Should().BeFalse();
+        result.Failures.Should().Contain(message => message.Contains("'reports'", StringComparison.Ordinal));
+        validator.Validate(null, startup).Succeeded.Should().BeTrue();
+    }
+
+    [Fact]
     public void Validate_AppliesInheritedTimeoutsAndTtls()
     {
         IConfiguration configuration = new ConfigurationBuilder()

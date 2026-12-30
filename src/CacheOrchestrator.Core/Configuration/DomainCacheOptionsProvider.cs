@@ -17,11 +17,13 @@ internal sealed class DomainCacheOptionsProvider : IDomainCacheOptionsProvider, 
     private readonly IDomainRuntimeOverrideStore _runtimeOverrides;
     private ConcurrentDictionary<string, CachedDomainOptions> _globalCache = new(StringComparer.Ordinal);
     private readonly IDisposable? _changeRegistration;
+    private readonly IServiceProvider? _services;
 
     public DomainCacheOptionsProvider(
         IOptionsMonitor<CacheOrchestratorOptions> optionsMonitor,
         ILogger<DomainCacheOptionsProvider> logger,
-        IDomainRuntimeOverrideStore? runtimeOverrides = null)
+        IDomainRuntimeOverrideStore? runtimeOverrides = null,
+        IServiceProvider? services = null)
     {
         ArgumentNullException.ThrowIfNull(optionsMonitor);
         ArgumentNullException.ThrowIfNull(logger);
@@ -29,6 +31,7 @@ internal sealed class DomainCacheOptionsProvider : IDomainCacheOptionsProvider, 
         _optionsMonitor = optionsMonitor;
         _logger = logger;
         _runtimeOverrides = runtimeOverrides ?? NullDomainRuntimeOverrideStore.Instance;
+        _services = services;
 
         _changeRegistration = _optionsMonitor.OnChange(_ =>
         {
@@ -37,7 +40,36 @@ internal sealed class DomainCacheOptionsProvider : IDomainCacheOptionsProvider, 
             _logger.LogInformation(
                 "Configuration changed: replaced Core domain snapshot generation ({Count} retired items).",
                 retired.Count);
+            PurgeReplacedVersions(retired);
         });
+    }
+
+    // A Version edited in configuration starts a new key generation, like an Admin version change.
+    // Without the purge the old entries stay until their TTL and return when the edit is reverted.
+    private void PurgeReplacedVersions(ConcurrentDictionary<string, CachedDomainOptions> retired)
+    {
+        foreach ((string domain, CachedDomainOptions previous) in retired)
+        {
+            if (previous.Options.Version == GetOrCreateDomainOptions(domain).Version)
+                continue;
+
+            // Resolved late: the coordinator depends on this provider.
+            if (_services?.GetService(typeof(DomainSettingsInvalidationCoordinator))
+                is not DomainSettingsInvalidationCoordinator coordinator)
+            {
+                return;
+            }
+
+            _logger.LogInformation(
+                "Configuration changed Version of domain '{Domain}': clearing the previous generation.", domain);
+            _ = coordinator.ApplyAsync(
+                new DomainSettingsInvalidationPlan(
+                    domain,
+                    previous.Options.DataCacheInstanceName,
+                    DomainSettingsInvalidationTargets.DataCache | DomainSettingsInvalidationTargets.OutputCache,
+                    observerCount: 0),
+                CancellationToken.None).AsTask();
+        }
     }
 
     private sealed class CachedDomainOptions

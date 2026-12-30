@@ -9,6 +9,7 @@ internal sealed class FusionCacheConfigurationValidator : IValidateOptions<Cache
 {
     private readonly IConfiguration? _configuration;
     private readonly string _configSection;
+    private HashSet<string>? _startupInstances;
 
     public FusionCacheConfigurationValidator(IConfiguration? configuration, string configSection)
     {
@@ -18,6 +19,19 @@ internal sealed class FusionCacheConfigurationValidator : IValidateOptions<Cache
 
     public ValidateOptionsResult Validate(string? name, CacheOrchestratorOptions options)
     {
+        // Named FusionCache instances are registered once, at startup. A reload that adds one would make
+        // every invalidation and every read of its domains throw, so the reload is rejected instead.
+        HashSet<string> startup = Interlocked.CompareExchange(
+            ref _startupInstances, new(options.DataCacheInstances.Keys, StringComparer.Ordinal), null)
+            ?? _startupInstances;
+        string[] added = [.. options.DataCacheInstances.Keys.Where(instance => !startup.Contains(instance))];
+        if (added.Length > 0)
+        {
+            return ValidateOptionsResult.Fail(
+                $"DataCacheInstances '{string.Join("', '", added)}' cannot be added while the application runs. " +
+                "FusionCache instances are registered at startup; restart to use a new instance.");
+        }
+
         // AddCacheOrchestratorFusionCache intentionally supports provider-only registration
         // without IConfiguration. There are no bound Fusion settings to validate in that mode.
         if (_configuration is null)
