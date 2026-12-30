@@ -314,6 +314,12 @@ Set `DataCache:RespectNoStore` to `false` on domains where a request header must
 
 A `ScheduledUpdateUtc` without `Z` or an offset, such as `2030-12-01T03:00:00`, is read in the server's local time zone. Write `2030-12-01T03:00:00Z`. The host logs a warning at startup for a value without one. See [Client Cache Schedule](client-cache-schedule.md).
 
+### Why does FusionCache warn about value tuples?
+
+`System.Text.Json` does not write the members of a value tuple such as `(int Total, List<Product> Items)`, because they are fields ([dotnet/runtime#70352](https://github.com/dotnet/runtime/issues/70352)). With a second level (Redis) such a value comes back empty. FusionCache detects this and logs the warning once per instance; it is a limit of the serializer, not a fault in FusionCache or in your configuration.
+
+Do not return a value tuple from a Data Cache factory. Use a `record` or a class instead. If nothing in the application caches tuples, the warning can be ignored.
+
 ### How do I remove a runtime `varyByQueryKeys` override?
 
 Restart the instance. A runtime override replaces the configured list until then, and the Admin patch rejects `null` because `null` would mean "vary by every query key", not "use configuration again". Send `[]` to ignore every query key. See [Vary](../reference/vary.md).
