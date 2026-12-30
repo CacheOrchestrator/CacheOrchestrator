@@ -195,12 +195,6 @@ export function factoryShareOf(o) {
   return o.factoryShare != null ? o.factoryShare : null;
 }
 
-/** @param {{ impact?: { factoryAvoidance?: number|null }|null }|null|undefined} row */
-export function factoryAvoidanceOf(row) {
-  const v = row?.impact?.factoryAvoidance;
-  return v == null ? null : v;
-}
-
 /**
  * Human label for benefit/candidate bands.
  * INSUFFICIENT_DATA → "low sample"; UNKNOWN (benefit) uses the same muted/dashed style.
@@ -318,13 +312,6 @@ export function pipelinePanelHtml(p) {
         </tbody>
       </table>
     </div>`;
-}
-
-/** Min–max–mean share cell when an entity is split across instances. */
-export function spreadCell(s) {
-  if (!s || s.sampleCount < 1) return "—";
-  if (s.sampleCount === 1) return pct(s.mean);
-  return `${pct(s.min)}–${pct(s.max)} <span class="muted">μ ${pct(s.mean)}</span>`;
 }
 
 /**

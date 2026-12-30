@@ -471,40 +471,6 @@ export function formatMetricsProvider(status) {
 }
 
 /**
- * Status banner shared with Overview embed.
- * @param {{ status: string, provider?: string, host?: string, latencyMs?: number, error?: string }} status
- */
-export function metricsStatusBanner(status) {
-  if (!status) return "";
-  if (status.status === "Connected") {
-    const lat = status.latencyMs != null ? ` · probe ${Math.round(status.latencyMs)} ms` : "";
-    return `<div class="banner metrics-banner ok">
-      <span><span class="badge ok">Connected</span>
-        ${esc(status.provider || "Prometheus")}${status.host ? ` · <code>${esc(status.host)}</code>` : ""}${lat}
-      </span>
-      <span class="banner-actions"><button type="button" class="secondary" data-es-refresh>Refresh</button></span>
-    </div>`;
-  }
-  if (status.status === "Disconnected") {
-    return `<div class="banner err metrics-banner">
-      <span><span class="badge warn">Disconnected</span>
-        ${esc(status.provider || "Prometheus")}${status.host ? ` · <code>${esc(status.host)}</code>` : ""}
-        · not connected${status.error ? ` — ${esc(status.error)}` : ""}
-      </span>
-      <span class="banner-actions"><button type="button" class="secondary" data-es-refresh>Retry</button></span>
-    </div>`;
-  }
-  if (status.status === "NotConfigured") {
-    return `<div class="banner warn metrics-banner">
-      <span><span class="badge muted">Not configured</span>
-        Time series require <code>AdminConsole:Metrics</code> (Enabled, Provider, BaseUrl).
-      </span>
-    </div>`;
-  }
-  return "";
-}
-
-/**
  * Load time-series charts into a detail-page mount.
  * @param {string} mountId element id
  * @param {{ scope: "domain"|"instance"|"endpoint", domain?: string, instanceId?: string, route?: string, range?: string }} opts

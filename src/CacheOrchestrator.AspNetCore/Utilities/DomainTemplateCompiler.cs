@@ -1,5 +1,4 @@
 ﻿using Microsoft.AspNetCore.Http;
-using System.Buffers;
 using System.Collections.Concurrent;
 using System.Text;
 
@@ -223,80 +222,70 @@ public static class DomainTemplateCompiler
             return _ => s;
         }
 
-        // Pooled StringBuilder via an object pool.
-        StringBuilderPool pool = StringBuilderPool.Shared;
-
         // Resolve custom providers to a dictionary (if provided).
         IReadOnlyDictionary<string, Func<HttpContext, string?>> custom = customProviders ?? EmptyCustom;
 
         return http =>
         {
-            StringBuilder sb = pool.Get();
-            try
+            StringBuilder sb = new(64);
+            foreach (Segment seg in plan.Segments)
             {
-                foreach (Segment seg in plan.Segments)
+                switch (seg.Kind)
                 {
-                    switch (seg.Kind)
-                    {
-                        case SegKind.Literal:
-                            sb.Append(seg.Text);
-                            break;
+                    case SegKind.Literal:
+                        sb.Append(seg.Text);
+                        break;
 
-                        case SegKind.Host:
-                            // Host without port; for host:port use http.Request.Host.Value
-                            string host = http.Request.Host.Host;
-                            if (!string.IsNullOrEmpty(host))
-                            {
-                                sb.Append(host);
-                            }
-                            break;
+                    case SegKind.Host:
+                        // Host without port; for host:port use http.Request.Host.Value
+                        string host = http.Request.Host.Host;
+                        if (!string.IsNullOrEmpty(host))
+                        {
+                            sb.Append(host);
+                        }
+                        break;
 
-                        case SegKind.Route:
-                            if (http.Request.RouteValues.TryGetValue(seg.Text, out object? rv) && rv is not null)
-                            {
-                                sb.Append(rv.ToString());
-                            }
-                            break;
+                    case SegKind.Route:
+                        if (http.Request.RouteValues.TryGetValue(seg.Text, out object? rv) && rv is not null)
+                        {
+                            sb.Append(rv.ToString());
+                        }
+                        break;
 
-                        case SegKind.Header:
-                            Microsoft.Extensions.Primitives.StringValues hv = http.Request.Headers[seg.Text];
-                            if (!StringValuesIsNullOrEmpty(hv))
-                            {
-                                sb.Append(hv.ToString());
-                            }
-                            break;
+                    case SegKind.Header:
+                        Microsoft.Extensions.Primitives.StringValues hv = http.Request.Headers[seg.Text];
+                        if (!StringValuesIsNullOrEmpty(hv))
+                        {
+                            sb.Append(hv.ToString());
+                        }
+                        break;
 
-                        case SegKind.Query:
-                            Microsoft.Extensions.Primitives.StringValues qv = http.Request.Query[seg.Text];
-                            if (!StringValuesIsNullOrEmpty(qv))
-                            {
-                                sb.Append(qv.ToString());
-                            }
-                            break;
+                    case SegKind.Query:
+                        Microsoft.Extensions.Primitives.StringValues qv = http.Request.Query[seg.Text];
+                        if (!StringValuesIsNullOrEmpty(qv))
+                        {
+                            sb.Append(qv.ToString());
+                        }
+                        break;
 
-                        case SegKind.Custom:
-                            if (custom.TryGetValue(seg.Text, out Func<HttpContext, string?>? prov))
+                    case SegKind.Custom:
+                        if (custom.TryGetValue(seg.Text, out Func<HttpContext, string?>? prov))
+                        {
+                            string? val = prov(http);
+                            if (!string.IsNullOrEmpty(val))
                             {
-                                string? val = prov(http);
-                                if (!string.IsNullOrEmpty(val))
-                                {
-                                    sb.Append(val);
-                                }
+                                sb.Append(val);
                             }
-                            // Unknown custom key: append nothing (by design).
-                            break;
-                        default:
-                            break;
-                    }
+                        }
+                        // Unknown custom key: append nothing (by design).
+                        break;
+                    default:
+                        break;
                 }
+            }
 
-                // Single allocation for the final result
-                return sb.ToString();
-            }
-            finally
-            {
-                pool.Return(sb);
-            }
+            // Single allocation for the final result
+            return sb.ToString();
         };
     }
 
@@ -308,65 +297,4 @@ public static class DomainTemplateCompiler
 
     private static readonly IReadOnlyDictionary<string, Func<HttpContext, string?>> EmptyCustom
         = new Dictionary<string, Func<HttpContext, string?>>();
-}
-
-/// <summary>
-/// Minimal, fast <see cref="StringBuilder"/> pool backed by <see cref="ArrayPool{T}"/>.
-/// Intended to reduce allocations in hot paths.
-/// </summary>
-internal sealed class StringBuilderPool
-{
-    /// <summary>
-    /// Shared instance tuned for typical web workloads.
-    /// </summary>
-    public static readonly StringBuilderPool Shared =
-        new(initialCapacity: 64, maxCapacity: 4096, poolSize: Environment.ProcessorCount * 2);
-
-    private readonly ArrayPool<char> _charPool = ArrayPool<char>.Shared;
-    private readonly ConcurrentBag<StringBuilder> _bag = [];
-    private readonly int _initialCapacity;
-    private readonly int _maxCapacity;
-    private readonly int _poolSize;
-
-    /// <summary>
-    /// Creates a new pool.
-    /// </summary>
-    public StringBuilderPool(int initialCapacity, int maxCapacity, int poolSize)
-    {
-        _initialCapacity = initialCapacity;
-        _maxCapacity = maxCapacity;
-        _poolSize = Math.Max(4, poolSize);
-    }
-
-    /// <summary>
-    /// Gets a <see cref="StringBuilder"/> from the pool.
-    /// </summary>
-    public StringBuilder Get()
-    {
-        if (_bag.TryTake(out StringBuilder? sb))
-        {
-            return sb;
-        }
-
-        // New StringBuilder (benefits from .NET internal pooling of its char[] via ArrayPool)
-        return new StringBuilder(_initialCapacity);
-    }
-
-    /// <summary>
-    /// Returns a <see cref="StringBuilder"/> to the pool. Builders above <c>_maxCapacity</c> are dropped.
-    /// </summary>
-    public void Return(StringBuilder sb)
-    {
-        if (sb.Capacity > _maxCapacity)
-        {
-            // Too large – let GC collect it.
-            return;
-        }
-
-        sb.Clear();
-        if (_bag.Count < _poolSize)
-        {
-            _bag.Add(sb);
-        }
-    }
 }

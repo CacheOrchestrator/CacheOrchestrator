@@ -57,24 +57,6 @@ public static class AdminStatsMath
         return factoryRuns;
     }
 
-    /// <summary>Layer hit rate: hits / (hits + misses); null when no layer traffic.</summary>
-    public static double? LayerHitRate(long hits, long misses)
-    {
-        long n = hits + misses;
-        return n <= 0 ? null : (double)hits / n;
-    }
-
-    /// <summary>Layer miss rate: misses / (hits + misses).</summary>
-    public static double? LayerMissRate(long hits, long misses)
-    {
-        long n = hits + misses;
-        return n <= 0 ? null : (double)misses / n;
-    }
-
-    /// <summary>Share of total requests: count / requests; null when requests is 0.</summary>
-    public static double? Share(long count, long requests) =>
-        requests <= 0 ? null : (double)count / requests;
-
     public static AdminLayerDto BuildOutputCache(
         long hits,
         long misses,

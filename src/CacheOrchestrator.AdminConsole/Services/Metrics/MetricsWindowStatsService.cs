@@ -527,22 +527,6 @@ public sealed class MetricsWindowStatsService
         }
     }
 
-    private static void AccumulateInv(
-        Dictionary<string, LayerBucket> map,
-        IReadOnlyList<PrometheusInstantSample> samples)
-    {
-        foreach (PrometheusInstantSample s in samples)
-        {
-            string key = Label(s.Metric, "domain");
-            if (key.Length == 0)
-                continue;
-            long n = ToCount(s.Value);
-            if (n == 0)
-                continue;
-            GetOrAdd(map, key).Invalidations += n;
-        }
-    }
-
     private static void AccumulateInvByInstance(
         Dictionary<string, Dictionary<string, LayerBucket>> map,
         IReadOnlyList<PrometheusInstantSample> samples)
@@ -779,14 +763,6 @@ public sealed class MetricsWindowStatsService
     }
 
     private static long ToCount(double? v) => PrometheusSampleHelpers.ToCount(v);
-
-    private static IReadOnlyList<string> ParseCsv(string? csv)
-    {
-        // SPA may send domains=__none__ for "explicitly empty" multi-select.
-        if (string.Equals(csv, "__none__", StringComparison.Ordinal))
-            return [];
-        return PrometheusSampleHelpers.ParseCsv(csv);
-    }
 
     /// <summary>
     /// One minute up to a day, then range / 1,440 so a long range costs about 1,440 points per series
