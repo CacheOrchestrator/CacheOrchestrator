@@ -105,6 +105,47 @@ public class DefaultClusterCommandHandlerTests
     }
 
     [Fact]
+    public async Task ApplyLocalAsync_OlderMutation_DoesNotReplaceALaterOne()
+    {
+        // Instances apply commands in arrival order. Without this, two concurrent writers end on different values.
+        DomainRuntimeOverrideStore store = new();
+        DefaultClusterCommandHandler sut = new(_invalidator, store, _instanceId, _options, _dedupe,
+            NullLogger<DefaultClusterCommandHandler>.Instance, order: new ClusterCommandFactory(_instanceId, _options));
+        DateTimeOffset now = DateTimeOffset.UtcNow;
+        CancellationToken cancellationToken = TestContext.Current.CancellationToken;
+
+        VersionBumpCommand Version(string version, DateTimeOffset at, string origin = "remote-2") => new()
+        {
+            CommandId = Guid.NewGuid(), OriginInstanceId = origin, Namespace = "app1",
+            TimestampUtc = at, Domain = "catalog", Version = version
+        };
+        SettingsPatchCommand Patch(DateTimeOffset at, params (string Id, object Value)[] settings) => new()
+        {
+            CommandId = Guid.NewGuid(), OriginInstanceId = "remote-2", Namespace = "app1", TimestampUtc = at,
+            Domain = "catalog", ApplyImmediately = true,
+            Settings = settings.ToDictionary(x => x.Id, x => System.Text.Json.JsonSerializer.SerializeToElement(x.Value))
+        };
+
+        (await sut.ApplyLocalAsync(Version("v3", now), cancellationToken)).Status.Should().Be(ClusterCommandStatus.Applied);
+        ClusterCommandResult late = await sut.ApplyLocalAsync(Version("v2", now.AddSeconds(-1)), cancellationToken);
+        late.Succeeded.Should().BeTrue();
+        late.LocalMutationApplied.Should().BeTrue();
+        store.Get("catalog")!.Version.Should().Be("v3");
+
+        // The origin ID breaks a tie the same way on every instance.
+        await sut.ApplyLocalAsync(Version("v-b", now.AddSeconds(1), "remote-b"), cancellationToken);
+        await sut.ApplyLocalAsync(Version("v-a", now.AddSeconds(1), "remote-a"), cancellationToken);
+        store.Get("catalog")!.Version.Should().Be("v-b");
+
+        // Settings are ordered one by one: the older patch still delivers the setting nobody replaced.
+        await sut.ApplyLocalAsync(Patch(now, ("dataCache.ttlSeconds", 60)), cancellationToken);
+        await sut.ApplyLocalAsync(
+            Patch(now.AddSeconds(-1), ("dataCache.ttlSeconds", 30), ("dataCache.enabled", false)), cancellationToken);
+        store.Get("catalog")!.DataCacheTtl.Should().Be(TimeSpan.FromSeconds(60));
+        store.Get("catalog")!.DataCacheEnabled.Should().BeFalse();
+    }
+
+    [Fact]
     public async Task ApplyLocalAsync_DuplicateCommandId_IsIgnored()
     {
         var id = Guid.NewGuid();

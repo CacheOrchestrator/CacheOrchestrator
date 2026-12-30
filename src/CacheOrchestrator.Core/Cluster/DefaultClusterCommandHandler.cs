@@ -21,6 +21,7 @@ internal sealed class DefaultClusterCommandHandler : IClusterCommandHandler
     private readonly ILogger<DefaultClusterCommandHandler> _logger;
     private readonly DomainSettingCatalog _catalog;
     private readonly DomainSettingsInvalidationCoordinator? _settingsInvalidation;
+    private readonly ClusterCommandFactory? _order;
 
     public DefaultClusterCommandHandler(
         ICacheOrchestratorInvalidator invalidator,
@@ -31,7 +32,8 @@ internal sealed class DefaultClusterCommandHandler : IClusterCommandHandler
         ILogger<DefaultClusterCommandHandler> logger,
         IEnumerable<IDomainSettingsPatchContributor>? settingsContributors = null,
         DomainSettingsInvalidationCoordinator? settingsInvalidation = null,
-        DomainSettingCatalog? catalog = null)
+        DomainSettingCatalog? catalog = null,
+        ClusterCommandFactory? order = null)
     {
         ArgumentNullException.ThrowIfNull(invalidator);
         ArgumentNullException.ThrowIfNull(overrides);
@@ -49,6 +51,14 @@ internal sealed class DefaultClusterCommandHandler : IClusterCommandHandler
         _logger = logger;
         _settingsInvalidation = settingsInvalidation;
         _catalog = catalog ?? DomainSettingCatalog.Core;
+        _order = order;
+    }
+
+    // The receipt must read as applied: this instance already holds a later mutation of the same target.
+    private ClusterCommandResult Superseded(ClusterCommand command)
+    {
+        _logger.LogDebug("Ignoring cluster command {CommandId}: a later mutation was already applied.", command.CommandId);
+        return new(ClusterCommandStatus.AlreadyApplied, "already-applied", localMutationApplied: true);
     }
 
     /// <inheritdoc />
@@ -97,24 +107,56 @@ internal sealed class DefaultClusterCommandHandler : IClusterCommandHandler
                 case VersionBumpCommand version:
                     ArgumentException.ThrowIfNullOrWhiteSpace(version.Domain);
                     ArgumentException.ThrowIfNullOrWhiteSpace(version.Version);
-                    if (_settingsInvalidation is null)
+                    DomainSettingsInvalidationPlan? previous = null;
+                    lock (_order?.MutationGate ?? this)
                     {
-                        _overrides.SetVersion(version.Domain, version.Version);
-                        return new(ClusterCommandStatus.Applied, localMutationApplied: true);
+                        if (_order?.TryAdvance(
+                                ClusterCommandFactory.VersionKey(DomainName.Normalize(version.Domain)),
+                                version.TimestampUtc, version.OriginInstanceId) == false)
+                        {
+                            return Superseded(version);
+                        }
+
+                        if (_settingsInvalidation is null)
+                            _overrides.SetVersion(version.Domain, version.Version);
+                        else
+                            previous = _settingsInvalidation.ApplyVersion(version.Domain, version.Version, _overrides);
                     }
-                    DomainSettingsInvalidationPlan previous =
-                        _settingsInvalidation.ApplyVersion(version.Domain, version.Version, _overrides);
+                    if (previous is null)
+                        return new(ClusterCommandStatus.Applied, localMutationApplied: true);
                     execution.Resume = token => FinishPurgeAsync(previous, "version-invalidation-incomplete", token);
                     return await execution.Resume(cancellationToken).ConfigureAwait(false);
                 case SettingsPatchCommand settings:
                     ArgumentException.ThrowIfNullOrWhiteSpace(settings.Domain);
-                    if (_settingsInvalidation is null)
+                    DomainSettingsInvalidationPlan? plan = null;
+                    lock (_order?.MutationGate ?? this)
                     {
-                        DomainSettingsPatchApplicator.Apply(settings.Domain, settings.Settings, _overrides, _settingsContributors, _catalog);
-                        return new(ClusterCommandStatus.Applied, localMutationApplied: true);
+                        // Settings are ordered one by one: two patches of different settings must both land.
+                        IReadOnlyDictionary<string, System.Text.Json.JsonElement> current = settings.Settings;
+                        if (_order is not null)
+                        {
+                            string domain = DomainName.Normalize(settings.Domain);
+                            current = settings.Settings
+                                .Where(setting => _order.TryAdvance(
+                                    ClusterCommandFactory.SettingKey(domain, setting.Key),
+                                    settings.TimestampUtc, settings.OriginInstanceId))
+                                .ToDictionary(setting => setting.Key, setting => setting.Value);
+                            if (current.Count == 0 && settings.Settings.Count > 0)
+                                return Superseded(settings);
+                        }
+
+                        if (_settingsInvalidation is null)
+                        {
+                            DomainSettingsPatchApplicator.Apply(settings.Domain, current, _overrides, _settingsContributors, _catalog);
+                        }
+                        else
+                        {
+                            plan = _settingsInvalidation.ApplyPatch(
+                                settings.Domain, current, _overrides, _settingsContributors, settings.ApplyImmediately);
+                        }
                     }
-                    DomainSettingsInvalidationPlan plan = _settingsInvalidation.ApplyPatch(
-                        settings.Domain, settings.Settings, _overrides, _settingsContributors, settings.ApplyImmediately);
+                    if (plan is null)
+                        return new(ClusterCommandStatus.Applied, localMutationApplied: true);
                     // Retry only unfinished purges. Never reapply an older patch over a newer mutation.
                     execution.Resume = token => FinishPurgeAsync(plan, "settings-invalidation-incomplete", token);
                     return await execution.Resume(cancellationToken).ConfigureAwait(false);

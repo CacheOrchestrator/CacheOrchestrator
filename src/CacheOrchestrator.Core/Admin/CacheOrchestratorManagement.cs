@@ -380,14 +380,19 @@ internal sealed class CacheOrchestratorManagement : ICacheOrchestratorManagement
         string version;
         AdminDomainConfigDto effective;
         DomainSettingsInvalidationPlan? previousGeneration = null;
+        DateTimeOffset stamp;
         // Capture the result of this operation before another writer can replace its stamp.
         lock (_versionGate)
         {
             version = string.IsNullOrWhiteSpace(requested) ? $"rt-{Guid.NewGuid():N}" : requested.Trim();
-            if (_settingsInvalidation is null)
-                _overrides.SetVersion(normalizedDomain, version);
-            else
-                previousGeneration = _settingsInvalidation.ApplyVersion(normalizedDomain, version, _overrides);
+            lock (_commands.MutationGate)
+            {
+                stamp = _commands.StampLocal([ClusterCommandFactory.VersionKey(normalizedDomain)]);
+                if (_settingsInvalidation is null)
+                    _overrides.SetVersion(normalizedDomain, version);
+                else
+                    previousGeneration = _settingsInvalidation.ApplyVersion(normalizedDomain, version, _overrides);
+            }
             effective = _domainConfig.GetDomainConfig(normalizedDomain);
         }
 
@@ -420,7 +425,7 @@ internal sealed class CacheOrchestratorManagement : ICacheOrchestratorManagement
         if (request?.Distribute == true && _bus.IsEnabled)
         {
             clusterPublish = await PublishMutationAsync(
-                    _commands.CreateVersionBump(normalizedDomain, version),
+                    _commands.CreateVersionBump(normalizedDomain, version, stamp),
                     nameof(VersionBumpCommand),
                     normalizedDomain,
                     cancellationToken)
@@ -448,22 +453,30 @@ internal sealed class CacheOrchestratorManagement : ICacheOrchestratorManagement
 
         string normalizedDomain = DomainName.Normalize(domain);
         IReadOnlyList<string> localErrors = [];
-        if (_settingsInvalidation is not null)
+        DomainSettingsInvalidationPlan? plan = null;
+        DateTimeOffset stamp;
+        lock (_commands.MutationGate)
         {
-            DomainSettingsInvalidationPlan plan = _settingsInvalidation.ApplyPatch(
-                normalizedDomain, request.Settings, _overrides, _settingsContributors, request.ApplyImmediately);
-            localErrors = await _settingsInvalidation.ApplyAsync(plan, cancellationToken).ConfigureAwait(false);
+            stamp = _commands.StampLocal(
+                request.Settings.Keys.Select(id => ClusterCommandFactory.SettingKey(normalizedDomain, id)));
+            if (_settingsInvalidation is not null)
+            {
+                plan = _settingsInvalidation.ApplyPatch(
+                    normalizedDomain, request.Settings, _overrides, _settingsContributors, request.ApplyImmediately);
+            }
+            else
+            {
+                DomainSettingsPatchApplicator.Apply(normalizedDomain, request.Settings, _overrides, _settingsContributors, _catalog);
+            }
         }
-        else
-        {
-            DomainSettingsPatchApplicator.Apply(normalizedDomain, request.Settings, _overrides, _settingsContributors, _catalog);
-        }
+        if (plan is not null)
+            localErrors = await _settingsInvalidation!.ApplyAsync(plan, cancellationToken).ConfigureAwait(false);
 
         ClusterPublishResult? clusterPublish = null;
         if (request.Distribute && _bus.IsEnabled)
         {
             clusterPublish = await PublishMutationAsync(
-                    _commands.CreateSettingsPatch(normalizedDomain, request.Settings, request.ApplyImmediately),
+                    _commands.CreateSettingsPatch(normalizedDomain, request.Settings, request.ApplyImmediately, stamp),
                     nameof(SettingsPatchCommand),
                     normalizedDomain,
                     cancellationToken)

@@ -1,3 +1,7 @@
+using System.Diagnostics.CodeAnalysis;
+using Microsoft.Extensions.ServiceDiscovery;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Configuration;
 using CacheOrchestrator.Cluster;
 using CacheOrchestrator.HttpBus;
 using CacheOrchestrator.Invalidation;
@@ -317,6 +321,103 @@ public class HttpClusterCommandBusTests
         uri.ToString().Should().Be("http://10.0.0.1:8080/cache-admin/local/cluster/apply");
     }
 
+    [Fact]
+    public async Task PublishAsync_ListedPeerWithThisInstanceId_IsAFailure()
+    {
+        IClusterMembership membership = Substitute.For<IClusterMembership>();
+        membership.GetPeersAsync(Arg.Any<CancellationToken>()).Returns(
+            [new ClusterPeer("b", new Uri("http://127.0.0.1:5002"))]);
+        var bus = CreateBus(membership, "a", true,
+            new RecordingHandler([], HttpStatusCode.OK, """{"applied":false,"reason":"origin-is-self"}"""));
+
+        var result = await bus.PublishAsync(CreateCommand("a"), TestContext.Current.CancellationToken);
+
+        // The peer evicted nothing: two hosts share Cache:InstanceId.
+        result.AllSucceeded.Should().BeFalse();
+        result.Failures.Single().Error.Should().Contain("same InstanceId");
+    }
+
+    [Theory]
+    [InlineData(1, true)]
+    [InlineData(2, false)]
+    public async Task PublishAsync_DiscoveredSet_AllowsOneSelfReply(int endpoints, bool expected)
+    {
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<IConfiguration>(new ConfigurationBuilder().Build());
+        services.AddSingleton<IServiceEndpointProviderFactory>(new FixedEndpoints(endpoints));
+        services.AddServiceDiscovery();
+        await using var provider = services.BuildServiceProvider();
+        var options = provider.GetRequiredService<IOptionsMonitor<HttpBusOptions>>();
+        options.CurrentValue.Cluster.Bus.ServiceDiscovery.ServiceName = "http://svc";
+        var membership = new ServiceDiscoveryClusterMembership(
+            provider.GetRequiredService<ServiceEndpointResolver>(), options,
+            NullLogger<ServiceDiscoveryClusterMembership>.Instance);
+        var bus = CreateBus(membership, "a", true,
+            new RecordingHandler([], HttpStatusCode.OK, """{"applied":false,"reason":"origin-is-self"}"""));
+
+        var result = await bus.PublishAsync(CreateCommand("a"), TestContext.Current.CancellationToken);
+
+        // A discovered set contains this instance once. A second self reply is another host with our ID.
+        result.Peers.Should().HaveCount(endpoints);
+        result.AllSucceeded.Should().Be(expected);
+    }
+
+    private sealed class FixedEndpoints(int count) : IServiceEndpointProviderFactory
+    {
+        public bool TryCreateProvider(ServiceEndpointQuery query, [NotNullWhen(true)] out IServiceEndpointProvider? provider)
+        {
+            provider = new Provider(count);
+            return true;
+        }
+
+        private sealed class Provider(int count) : IServiceEndpointProvider
+        {
+            public ValueTask PopulateAsync(IServiceEndpointBuilder builder, CancellationToken cancellationToken)
+            {
+                for (int i = 0; i < count; i++)
+                    builder.Endpoints.Add(ServiceEndpoint.Create(new IPEndPoint(IPAddress.Loopback, 5001 + i)));
+                return ValueTask.CompletedTask;
+            }
+
+            public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+        }
+    }
+
+    [Fact]
+    public async Task PublishAsync_UnreachablePeer_IsSkippedUntilThePauseEnds()
+    {
+        IClusterMembership membership = Substitute.For<IClusterMembership>();
+        membership.GetPeersAsync(Arg.Any<CancellationToken>()).Returns(
+            [new ClusterPeer("b", new Uri("http://127.0.0.1:5002"))]);
+        List<HttpRequestMessage> seen = [];
+        var bus = CreateBus(membership, "a", true, new RefusingHandler(seen));
+
+        (await bus.PublishAsync(CreateCommand("a"), TestContext.Current.CancellationToken)).AllSucceeded.Should().BeFalse();
+        var skipped = await bus.PublishAsync(CreateCommand("a"), TestContext.Current.CancellationToken);
+
+        // One dead peer costs one attempt, not one per command.
+        skipped.AllSucceeded.Should().BeFalse();
+        skipped.Failures.Single().Error.Should().Contain("skipped");
+        seen.Should().HaveCount(1);
+
+        // Once the pause has ended the peer is called again.
+        var retrying = CreateBus(membership, "a", true, new RefusingHandler(seen));
+        retrying.UnreachablePeerSkip = TimeSpan.Zero;
+        await retrying.PublishAsync(CreateCommand("a"), TestContext.Current.CancellationToken);
+        await retrying.PublishAsync(CreateCommand("a"), TestContext.Current.CancellationToken);
+        seen.Should().HaveCount(3);
+    }
+
+    private sealed class RefusingHandler(List<HttpRequestMessage> seen) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            seen.Add(request);
+            throw new HttpRequestException("connection refused");
+        }
+    }
+
     private static HttpClusterCommandBus CreateBus(
         IClusterMembership membership,
         string instanceId,
@@ -386,14 +487,14 @@ public class HttpClusterCommandBusTests
     [InlineData("""{"status":"Applied","applied":true,"succeeded":true,"commandId":"00000000-0000-0000-0000-000000000000"}""", false)]
     [InlineData("""{"status":"Applied","applied":true,"succeeded":true,"commandType":"Other"}""", false)]
     [InlineData("""{"status":"AlreadyApplied","applied":false,"succeeded":true}""", true)]
-    [InlineData("""{"applied":false,"reason":"origin-is-self"}""", true)]
+    [InlineData("""{"applied":false,"reason":"origin-is-self"}""", false)]
     [InlineData("""{"status":"Applied","applied":true,"succeeded":true,"CommandId":"00000000-0000-0000-0000-000000000000"}""", false)]
     [InlineData("""{"status":"Applied","applied":true,"succeeded":true,"errors":["failure"]}""", false)]
     [InlineData("""{"status":"Applied","applied":true,"succeeded":true,"invalidation":{"succeeded":false}}""", false)]
     [InlineData("""{"status":"Applied","applied":true,"succeeded":true,"invalidation":{"outputSucceeded":false}}""", false)]
     [InlineData("""{"status":"Applied","applied":true,"succeeded":true,"invalidation":{"parts":[{"isSkipped":true}]}}""", false)]
     [InlineData("""{"status":"AlreadyApplied","succeeded":true,"reason":"already-applied"}""", true)]
-    [InlineData("""{"reason":"origin-is-self"}""", true)]
+    [InlineData("""{"reason":"origin-is-self"}""", false)]
     [InlineData("""{"status":"Applied","applied":true,"succeeded":false,"Succeeded":true}""", false)]
     [InlineData("""{"status":"Applied","applied":true,"Succeeded":true,"succeeded":false}""", false)]
     [InlineData("""{"status":"Failed","Status":"Applied","applied":true,"succeeded":true}""", false)]
