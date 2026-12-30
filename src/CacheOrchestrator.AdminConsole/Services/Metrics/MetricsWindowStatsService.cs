@@ -72,6 +72,10 @@ public sealed class MetricsWindowStatsService
     {
         DateTimeOffset now = _time.GetUtcNow();
         var window = MetricsWindow.Resolve(range, from, to, now);
+        // Charts need the step grid; totals do not. With the snapped end, a long range (large step)
+        // would leave out the most recent minutes.
+        if (!window.IsAbsolute)
+            window = window with { Start = now - (window.End - window.Start), End = now };
         string statsWindow = window.IsAbsolute
             ? $"Metrics store · {window.Start:u} → {window.End:u}"
             : $"Metrics store · last {window.RangeLabel}";

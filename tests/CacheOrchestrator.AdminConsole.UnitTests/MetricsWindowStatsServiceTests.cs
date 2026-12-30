@@ -34,6 +34,21 @@ public class MetricsWindowStatsServiceTests
         MetricsWindowStatsService.PeakStep(range).Should().Be(expected);
 
     [Fact]
+    public async Task GetAsync_RelativeRange_EndsNowAndNotOnTheStepGrid()
+    {
+        // A 7-day range has a step of several minutes; its totals must still include the last minutes.
+        DateTimeOffset now = new(2030, 1, 1, 11, 18, 37, TimeSpan.Zero);
+        ScriptedMetricsClient client = new() { Probe = new MetricsProbeResult { Succeeded = true, LatencyMs = 1 } };
+        MetricsWindowStatsService sut = CreateSut(
+            new() { Enabled = true, BaseUrl = "http://localhost:9090" }, client, time: new TestMutableTimeProvider(now));
+
+        WindowStatsDto result = await sut.GetAsync("7d", null, null, cancellationToken: TestContext.Current.CancellationToken);
+
+        result.ToUtc.Should().Be(now);
+        result.FromUtc.Should().Be(now.AddDays(-7));
+    }
+
+    [Fact]
     public async Task GetAsync_RepeatedWithinThreeSeconds_DoesNotQueryAgain()
     {
         int queries = 0;
@@ -267,7 +282,8 @@ public class MetricsWindowStatsServiceTests
     private static MetricsWindowStatsService CreateSut(
         MetricsStoreOptions metrics,
         ScriptedMetricsClient client,
-        IReadOnlyList<AdminDomainConfigDto>? domains = null)
+        IReadOnlyList<AdminDomainConfigDto>? domains = null,
+        TimeProvider? time = null)
     {
         AdminConsoleOptions opts = new()
         {
@@ -283,7 +299,7 @@ public class MetricsWindowStatsServiceTests
         FakeFanOutLocalClient local = new(domains ?? []);
         InstanceReachabilityCache reachability = new(options, TimeProvider.System);
         AdminFanOutService fanOut = new(local, options, reachability, TimeProvider.System);
-        return new MetricsWindowStatsService(client, status, hints, fanOut, TimeProvider.System);
+        return new MetricsWindowStatsService(client, status, hints, fanOut, time ?? TimeProvider.System);
     }
 
     private static PrometheusInstantSample Sample(double value, params (string Key, string Value)[] labels) =>
