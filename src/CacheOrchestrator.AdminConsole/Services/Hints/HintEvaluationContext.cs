@@ -50,24 +50,14 @@ public sealed class HintEvaluationContext
         if (parts.Length == 1)
             return current;
 
-        // Special computed roots
+        // "now" has no members.
         if (parts[0].Equals("now", StringComparison.OrdinalIgnoreCase))
-            return ResolveNow(parts.AsSpan(1));
+            return null;
 
         for (int i = 1; i < parts.Length && current is not null; i++)
             current = ResolveMember(current, parts[i]);
 
         return current;
-    }
-
-    private static object? ResolveNow(ReadOnlySpan<string> rest)
-    {
-        if (rest.Length == 0)
-            return null;
-        // now.utc is the DateTimeOffset itself
-        if (rest[0].Equals("utc", StringComparison.OrdinalIgnoreCase) && rest.Length == 1)
-            return null; // caller passes NowUtc via path "now" only — use holdAgeHours on config instead
-        return null;
     }
 
     private static object? ResolveMember(object target, string name)
@@ -132,23 +122,12 @@ public sealed class HintEvaluationContext
                 return config.ClientTtlSeconds > 0
                     && config.ClientTtlMinSeconds >= config.ClientTtlSeconds;
             }
-            // Fusion hard/soft comparison is owned by the Fusion package; Core Admin DTO no longer carries HardTtl.
-            if (name.Equals("dataCacheHardLtSoft", StringComparison.OrdinalIgnoreCase)
-                || name.Equals("fusionHardLtSoft", StringComparison.OrdinalIgnoreCase))
-            {
-                return false;
-            }
         }
 
         if (target is AdminDataCacheLayerDto dataCache)
         {
             if (name.Equals("factoryFailureRate", StringComparison.OrdinalIgnoreCase))
                 return dataCache.FactoryRuns > 0 ? (double)dataCache.FactoryFailures / dataCache.FactoryRuns : null;
-        }
-
-        if (target is AdminShareSpreadDto spread)
-        {
-            // domain.instanceSpread.outputCacheHitShare → nested; stdev via .stdev
         }
 
         System.Reflection.PropertyInfo? prop = target.GetType()

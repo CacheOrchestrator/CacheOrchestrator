@@ -232,4 +232,55 @@ public class HintRuleCompilerTests
 
         rule.Evaluate(ctx).Should().ContainSingle(h => h.Code == "any-not");
     }
+
+    [Theory]
+    [InlineData("config.hardTtlSeconds")]
+    [InlineData("config.fusionHardLtSoft")]
+    public void Compile_PathThatNeverHadAValue_IsRejected(string path)
+    {
+        // These paths were always empty or false, so a rule on them could never fire.
+        string json = $$"""
+            { "rules": [ { "code": "x", "severity": "Info", "scope": "domain",
+              "when": { "path": "{{path}}", "op": ">=", "value": 1 }, "message": "x" } ] }
+            """;
+
+        _compiler.CompileFile("t.json", json).Success.Should().BeFalse();
+    }
+
+    [Fact]
+    public void Compile_UppercaseOperator_Evaluates()
+    {
+        // The compiler accepts operators in any case, so the evaluator must see one form.
+        const string json = """
+            {
+              "rules": [
+                {
+                  "code": "upper",
+                  "severity": "Info",
+                  "scope": "domain",
+                  "when": { "path": "domain.requests", "op": "GTE", "value": 1 },
+                  "message": "matched"
+                }
+              ]
+            }
+            """;
+        HintRuleCompileBatchResult compiled = _compiler.CompileFile("upper.json", json);
+        compiled.Success.Should().BeTrue(string.Join("; ", compiled.Errors.Select(e => e.Message)));
+
+        var ctx = new HintEvaluationContext
+        {
+            NowUtc = DateTimeOffset.UtcNow,
+            Domain = new AdminDomainStatsDto
+            {
+                Name = "maps",
+                Version = "1",
+                Requests = 1,
+                OutputCache = new AdminLayerDto(),
+                DataCache = new AdminDataCacheLayerDto(),
+                Pipeline = new AdminPipelineDto(),
+            },
+        };
+
+        compiled.Rules[0].Evaluate(ctx).Should().ContainSingle(h => h.Code == "upper");
+    }
 }

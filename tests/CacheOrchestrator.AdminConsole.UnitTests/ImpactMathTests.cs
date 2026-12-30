@@ -6,7 +6,7 @@ namespace CacheOrchestrator.AdminConsole.UnitTests;
 public class ImpactMathTests
 {
     [Fact]
-    public void LowTrafficCheapFactory_IsPoorCandidate()
+    public void LowTraffic_IsInsufficientData()
     {
         // 1 request, no factory runs, one historical duration sample of 1 ms
         CacheImpactKpiDto kpi = ImpactMath.Compute(

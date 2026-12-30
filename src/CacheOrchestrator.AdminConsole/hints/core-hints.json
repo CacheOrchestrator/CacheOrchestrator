@@ -311,20 +311,6 @@
       "message": "Factory share differs across instances (stdev {endpoint.instanceSpread.factoryShare.stdev:p1})."
     },
     {
-      "code": "impact-poor-candidate",
-      "severity": "Info",
-      "category": "Impact",
-      "scope": "domain",
-      "description": "Low traffic and low factory cost — limited value from caching this domain.",
-      "when": {
-        "all": [
-          { "path": "domain.impact.lowRequestSample", "op": "==", "value": false },
-          { "path": "domain.impact.candidate", "op": "==", "value": "POOR" }
-        ]
-      },
-      "message": "Cache impact looks limited (candidate POOR): low request volume and cheap factory. Avoidance {domain.impact.factoryAvoidance:p0}; avg factory {domain.impact.avgFactoryDurationMs} ms."
-    },
-    {
       "code": "impact-at-risk",
       "severity": "Warning",
       "category": "Impact",
@@ -351,20 +337,6 @@
         ]
       },
       "message": "Strong cache impact: avoidance {domain.impact.factoryAvoidance:p0}, est. factory time saved {domain.impact.estFactoryTimeSavedMs} ms (lifetime)."
-    },
-    {
-      "code": "endpoint-impact-poor-candidate",
-      "severity": "Info",
-      "category": "Impact",
-      "scope": "endpoint",
-      "description": "Endpoint is a poor cache candidate (low traffic × low cost).",
-      "when": {
-        "all": [
-          { "path": "endpoint.impact.lowRequestSample", "op": "==", "value": false },
-          { "path": "endpoint.impact.candidate", "op": "==", "value": "POOR" }
-        ]
-      },
-      "message": "Route impact limited (candidate POOR). Avoidance {endpoint.impact.factoryAvoidance:p0}."
     }
   ]
 }

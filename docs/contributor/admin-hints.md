@@ -114,8 +114,7 @@ Shipped in `core-hints.json` (domain and/or endpoint scope as applicable):
 | Codes | Theme |
 |-------|--------|
 | `high-factory-share`, `critical-factory-share` | Factory share (API: `factoryShare`) |
-| `impact-poor-candidate`, `impact-at-risk`, `impact-strong` | Domain impact (`domain.impact.*`) |
-| `endpoint-impact-poor-candidate` | Endpoint impact (`endpoint.impact.*`) |
+| `impact-at-risk`, `impact-strong` | Domain impact (`domain.impact.*`) |
 | `elevated-stale` | Fail-safe stale share |
 | `factory-failures`, `critical-factory-failures` | Factory error rate |
 | `frequent-invalidations` | Invalidation vs traffic |
@@ -135,7 +134,7 @@ Exact thresholds, messages, and `badge` labels: open **`core-hints.json`** or Se
 |--------|------|---------|
 | GET | `/api/hints/rules` | Catalog, load status, known paths |
 | POST | `/api/hints/reload` | Reload packs without restart |
-| PUT | `/api/hints/rules/{code}/enabled` | `{ "enabled": true/false }` |
+| PUT | `/api/hints/rules/{code}/enabled` | `{ "enabled": true/false }`. `404` for a code no loaded rule has; `409` when enabling a code listed in `DisabledCodes` |
 
 ---
 

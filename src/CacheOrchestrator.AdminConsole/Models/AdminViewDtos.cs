@@ -412,7 +412,7 @@ public sealed class CacheImpactKpiDto
 
     /// <summary>
     /// Cache-candidate / worthiness:
-    /// <c>STRONG</c>, <c>VOLUME</c>, <c>LIMITED</c>, <c>POOR</c>, <c>NEEDS_TUNING</c>, <c>INSUFFICIENT_DATA</c>.
+    /// <c>STRONG</c>, <c>VOLUME</c>, <c>LIMITED</c>, <c>NEEDS_TUNING</c>, <c>INSUFFICIENT_DATA</c>.
     /// </summary>
     public required string Candidate { get; init; }
 

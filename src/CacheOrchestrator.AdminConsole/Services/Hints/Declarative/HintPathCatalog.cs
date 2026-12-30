@@ -63,8 +63,6 @@ public static class HintPathCatalog
         "endpoint.instanceSpread.factoryShare.sampleCount",
         "config.outputCacheTtlSeconds",
         "config.dataCacheTtlSeconds",
-        "config.hardTtlSeconds",
-        "config.failSafeSeconds",
         "config.clientTtlSeconds",
         "config.clientTtlMinSeconds",
         "config.schedulePhase",
@@ -74,8 +72,6 @@ public static class HintPathCatalog
         "config.holdAgeHours",
         "config.clientTtlOverOutputRatio",
         "config.clientTtlCannotRamp",
-        "config.fusionHardLtSoft",
-        "config.dataCacheHardLtSoft",
         "config.dataCacheInstanceName",
     };
 

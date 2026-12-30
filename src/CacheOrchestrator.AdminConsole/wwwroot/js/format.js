@@ -118,8 +118,6 @@ export const METRIC_TITLES = {
   schedule: "Schedule - Client Cache Schedule (adjusts browser/CDN max-age toward a planned cutover).",
   outputTtl: "Output TTL - Output Cache TTL for this domain.",
   softTtl: "Data soft TTL - Preferred freshness window for the data cache.",
-  hardTtl: "Data hard TTL - Absolute maximum age for the data cache (when the provider supports it).",
-  failSafe: "Fail-safe - Window that may serve stale data if the factory fails (provider-dependent).",
   clientTtl: "Client TTL / min - Client Cache-Control max-age (browser/CDN), separate from server TTLs.",
   schedulePhase: "Schedule phase - Client Cache Schedule phase currently applied for this domain.",
   dcInstance: "DC instance - data cache named instance used by this domain.",

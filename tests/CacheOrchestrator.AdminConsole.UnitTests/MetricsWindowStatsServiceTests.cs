@@ -26,6 +26,38 @@ public class MetricsWindowStatsServiceTests
         result.NoData.Should().BeTrue();
     }
 
+    [Theory]
+    [InlineData("3600s", "60s")]
+    [InlineData("86400s", "60s")]
+    [InlineData("604800s", "420s")]
+    public void PeakStep_GrowsWithTheRange(string range, string expected) =>
+        MetricsWindowStatsService.PeakStep(range).Should().Be(expected);
+
+    [Fact]
+    public async Task GetAsync_RepeatedWithinThreeSeconds_DoesNotQueryAgain()
+    {
+        int queries = 0;
+        ScriptedMetricsClient client = new()
+        {
+            Probe = new MetricsProbeResult { Succeeded = true, LatencyMs = 1 },
+            InstantHandler = _ =>
+            {
+                Interlocked.Increment(ref queries);
+                return [];
+            }
+        };
+        MetricsWindowStatsService sut = CreateSut(new() { Enabled = true, BaseUrl = "http://localhost:9090" }, client);
+
+        await sut.GetAsync("1h", null, null, cancellationToken: TestContext.Current.CancellationToken);
+        int first = queries;
+        await sut.GetAsync("1h", null, null, cancellationToken: TestContext.Current.CancellationToken);
+        queries.Should().Be(first);
+        await sut.GetAsync("6h", null, null, cancellationToken: TestContext.Current.CancellationToken);
+
+        first.Should().BeGreaterThan(0);
+        queries.Should().Be(first * 2, "another range is another request");
+    }
+
     [Fact]
     public async Task GetAsync_Connected_MergesDomainAndEndpointWindowCounts()
     {

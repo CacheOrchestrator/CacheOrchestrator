@@ -1,9 +1,11 @@
 using CacheOrchestrator.Admin;
 using CacheOrchestrator.AdminConsole.Models;
+using CacheOrchestrator.AdminConsole.Options;
 using CacheOrchestrator.AdminConsole.Services;
 using CacheOrchestrator.AdminConsole.Services.Hints;
 using CacheOrchestrator.AdminConsole.Services.Hints.Declarative;
 using CacheOrchestrator.AdminConsole.Services.Metrics;
+using Microsoft.Extensions.Options;
 
 namespace CacheOrchestrator.AdminConsole.Endpoints;
 
@@ -192,10 +194,29 @@ public static class AdminConsoleApiExtensions
             string code,
             HintRuleEnableRequest body,
             IHintRuleDisableStore disable,
+            HintEngine engine,
+            IOptionsMonitor<AdminConsoleOptions> options,
             CancellationToken cancellationToken) =>
         {
             if (string.IsNullOrWhiteSpace(code))
                 return Results.BadRequest(new { error = "code is required." });
+            code = code.Trim();
+            // An unknown code would only grow the overrides file.
+            if (!engine.GetCatalog().Any(rule =>
+                    string.Equals(rule.Code, code, StringComparison.OrdinalIgnoreCase)
+                    || rule.EmittedCodes.Contains(code, StringComparer.OrdinalIgnoreCase)))
+            {
+                return Results.NotFound(new { error = $"Unknown hint rule '{code}'." });
+            }
+            // The overrides file cannot enable a code that configuration disables.
+            if (body.Enabled && options.CurrentValue.Hints.DisabledCodes.Any(disabled =>
+                    string.Equals(disabled?.Trim(), code, StringComparison.OrdinalIgnoreCase)))
+            {
+                return Results.Conflict(new
+                {
+                    error = $"Hint rule '{code}' is disabled by AdminConsole:Hints:DisabledCodes. Remove it there to enable the rule."
+                });
+            }
             await disable.SetEnabledAsync(code, body.Enabled, cancellationToken).ConfigureAwait(false);
             return Results.Ok(new { code, enabled = body.Enabled });
         });

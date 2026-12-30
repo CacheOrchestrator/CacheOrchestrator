@@ -53,6 +53,55 @@ public class AdminConsoleHostTests : IClassFixture<AdminConsoleHostTests.Factory
     }
 
     [Fact]
+    public async Task InstanceUrlWithoutScheme_FailsAtStartup()
+    {
+        ServiceDescriptor? startupValidation = null;
+        await using var factory = _factory.WithWebHostBuilder(builder =>
+        {
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(
+                new Dictionary<string, string?>
+                {
+                    ["AdminConsole:Instances:1:Id"] = "app-2",
+                    ["AdminConsole:Instances:1:Url"] = "app-2:8080"
+                }));
+            builder.ConfigureTestServices(services =>
+            {
+                startupValidation = services.Single(service => service.ServiceType == typeof(IStartupValidator));
+                services.Remove(startupValidation);
+                services.Remove(services.Single(service => service.ImplementationType == typeof(ListeningAddressGuard)));
+            });
+        });
+
+        var validator = (IStartupValidator)ActivatorUtilities.CreateInstance(
+            factory.Services, startupValidation!.ImplementationType!);
+        var error = Assert.Throws<OptionsValidationException>(validator.Validate);
+        Assert.Contains("absolute http or https", error.Message);
+    }
+
+    [Fact]
+    public async Task HintToggle_RejectsUnknownAndConfigurationDisabledCodes()
+    {
+        string state = Path.Combine(Path.GetTempPath(), "co-admin-toggle-" + Guid.NewGuid().ToString("N") + ".json");
+        await using var factory = _factory.WithWebHostBuilder(builder =>
+            builder.ConfigureAppConfiguration((_, config) => config.AddInMemoryCollection(
+                new Dictionary<string, string?>
+                {
+                    ["AdminConsole:Hints:DisabledCodes:0"] = "high-factory-share",
+                    ["AdminConsole:Hints:DisabledStatePath"] = state
+                })));
+        HttpClient client = factory.CreateClient();
+        Task<HttpResponseMessage> Put(string code, bool enabled) => client.PutAsJsonAsync(
+            $"/api/hints/rules/{code}/enabled", new { enabled }, TestContext.Current.CancellationToken);
+
+        (await Put("no-such-rule", false)).StatusCode.Should().Be(HttpStatusCode.NotFound);
+        File.Exists(state).Should().BeFalse("an unknown code must not be saved");
+        // "ok" here would be false: the rule stays off until configuration changes.
+        (await Put("high-factory-share", true)).StatusCode.Should().Be(HttpStatusCode.Conflict);
+        (await Put("critical-factory-share", false)).StatusCode.Should().Be(HttpStatusCode.OK);
+        File.Delete(state);
+    }
+
+    [Fact]
     public async Task Health_ReturnsOk()
     {
         HttpClient client = _factory.CreateClient();

@@ -29,9 +29,6 @@ public static class ImpactMath
     /// <summary>Avg result size (bytes) above this is "high" cost.</summary>
     public const double HighSizeBytes = 100 * 1024;
 
-    /// <summary>Absolute request count treated as very low traffic (lifetime proxy without a time window).</summary>
-    public const long VeryLowRequestCount = 20;
-
     /// <summary>Absolute request count treated as high traffic (lifetime proxy).</summary>
     public const long HighRequestCount = 1000;
 
@@ -224,21 +221,14 @@ public static class ImpactMath
         if (factoryShare is double fs && fs >= 0.25)
             return "NEEDS_TUNING";
 
-        bool veryLowTraffic = requests < VeryLowRequestCount;
         bool highTraffic = requests >= HighRequestCount;
         bool lowCost = costLevel is "LOW" or "UNKNOWN";
         bool highCost = costLevel == "HIGH";
 
-        if (veryLowTraffic && lowCost)
-            return "POOR";
-        if (veryLowTraffic && highCost)
-            return "LIMITED";
         if (highTraffic && highCost)
             return "STRONG";
         if (highTraffic && lowCost)
             return "VOLUME";
-        if (highCost)
-            return "LIMITED";
         return "LIMITED";
     }
 }

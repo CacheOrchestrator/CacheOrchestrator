@@ -10,7 +10,8 @@ import {
   setMetricsCapability,
 } from "./time-range.js";
 
-// Only show a single version when every responding instance agrees.
+// Only show a single version when every responding instance agrees. The first answer supplies the
+// settings shown as effective, so differences in the main settings are reported next to it.
 export function domainVersions(fan) {
   const snapshots = (fan.results || []).filter(r => r.succeeded && r.domainVersions);
   const versions = new Map();
@@ -18,11 +19,17 @@ export function domainVersions(fan) {
     const rows = snapshots.map(r => [r.instanceId, Object.hasOwn(r.domainVersions, domain.name)
       ? r.domainVersions[domain.name] : null]);
     const drift = new Set(rows.map(([, version]) => version)).size > 1;
+    const settings = snapshots
+      .filter(r => r.domainSettings && Object.hasOwn(r.domainSettings, domain.name))
+      .map(r => [r.instanceId, r.domainSettings[domain.name]]);
+    const settingsDrift = new Set(settings.map(([, text]) => text)).size > 1
+      ? settings.map(([id, text]) => id + ": " + text).join(" | ") : undefined;
     versions.set(domain.name, drift ? {
       version: "Version mismatch",
       versionDrift: rows.map(([id, version]) => id + " = " + (version || "missing")).join(", "),
       versionIsRuntimeOverride: false,
-    } : { version: domain.version, versionIsRuntimeOverride: domain.versionIsRuntimeOverride });
+      settingsDrift,
+    } : { version: domain.version, versionIsRuntimeOverride: domain.versionIsRuntimeOverride, settingsDrift });
   }
   return versions;
 }

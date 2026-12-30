@@ -507,6 +507,8 @@ public class AdminFanOutServiceTests
                 Name = "catalog",
                 Version = "other",
                 DataCacheInstanceName = "default",
+                DataCacheEnabled = true,
+                DataCacheTtlSeconds = 300,
                 LastInvalidationUtc = DateTimeOffset.UnixEpoch.AddHours(2),
             },
             new AdminDomainConfigDto
@@ -529,6 +531,9 @@ public class AdminFanOutServiceTests
         result.Data.Should().NotBeNull();
         result.Data.Select(d => d.Name).Should().BeEquivalentTo(["catalog", "maps"]);
         result.Results.Select(r => r.DomainVersions!["catalog"]).Should().BeEquivalentTo(["1", "other"]);
+        // The page shows the first answer as effective, so a patch that reached one instance must stay visible.
+        result.Results.Select(r => r.DomainSettings!["catalog"]).Distinct().Should().HaveCount(2);
+        result.Results[1].DomainSettings!["catalog"].Should().Contain("Data 300 s");
         result.Data[0].LastInvalidationUtc.Should().Be(DateTimeOffset.UnixEpoch.AddHours(2), "the latest instance wins");
     }
 
