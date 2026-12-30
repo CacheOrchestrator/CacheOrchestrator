@@ -145,7 +145,9 @@ When the HTTP bus is enabled, Admin API mutation bodies accept **`distribute`** 
 
 With **`distribute: true`**, Admin API applies the change on the origin first, then publishes to peers. If **only peer delivery fails**, the HTTP response is **409 Conflict** with `localApplied: true` and `peerFailures[]` (cluster may already be inconsistent — no automatic rollback).
 
-Configure a unique `Id` for each entry in `AdminConsole:Instances`. The Console rejects duplicates at startup after trimming whitespace and comparing IDs without regard to case.
+Configure a unique `Id` for each entry in `AdminConsole:Instances`. The Console rejects duplicates at startup after trimming whitespace and comparing IDs without regard to case. Each `Url` must be an absolute `http` or `https` address; `app-2:8080` without a scheme stops the Console at startup.
+
+The Console shows the domain settings of the first instance that answers. When another instance reports a different Output Cache, Data Cache or Client Cache TTL, Data Cache instance or schedule, the domain list and the domain page show **Settings differ** with the values of each instance, next to the existing **Version mismatch**.
 
 **Admin Console App** probes `GET …/cluster/info` on each configured instance (`GET /api/distribution`):
 
@@ -392,7 +394,7 @@ Section: `AdminConsole` → `AdminConsoleOptions`.
 | `DownReprobeSeconds` | Reads skip unreachable instances for this many seconds (5–300, default 15), then probe them again. Writes always contact every instance. |
 | `AdminApiPathPrefix` | Path on each instance (must match `RoutePrefix`) |
 | `Instances[].id` | Stable UI / filter id |
-| `Instances[].url` | **Base URL only** (scheme + host + port) — no `/cache-admin/...` path |
+| `Instances[].url` | **Base URL only** (scheme + host + port) — no `/cache-admin/...` path. Must start with `http://` or `https://` |
 | `Metrics` | Optional Prometheus-compatible store for the **Metrics** page (see below) |
 | `Hints` | Declarative rule packs + disable list ([admin-hints.md](../contributor/admin-hints.md), operator guide [Admin hints/README](../../src/CacheOrchestrator.AdminConsole/hints/README.md)) |
 
@@ -432,7 +434,7 @@ When **not configured**, statistics and charts are unavailable (UI shows Metrics
 
 | Admin Console App API | Role |
 |-------------|------|
-| `GET /api/stats/window` | Domain/endpoint counters + shares + impact + hints for the selected window (`range` and/or `from`/`to`, optional `domains`) |
+| `GET /api/stats/window` | Domain/endpoint counters + shares + impact + hints for the selected window (`range` and/or `from`/`to`, optional `domains`). A connected result is reused for the same request for 3 seconds. The peak request rate uses a one-minute rate up to a 24-hour range; for a longer range it is the highest average over range / 1,440 (7 minutes for 7 days) |
 
 | `GET /api/metrics/series` | Chart panels (`range`, `from`/`to`, `panels`, `domains`, `instances`, `routes`) |
 | `GET /api/metrics/summary` | Rates and shares across all domains for the displayed window. Custom windows use the snapped duration in seconds. |

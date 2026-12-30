@@ -28,6 +28,7 @@ public class AtomicSettingsHttpTests
     [InlineData("fusionCache.factorySoftTimeoutSeconds", "5")]
     [InlineData("fusionCache.factoryHardTimeoutSeconds", "0")]
     [InlineData("clientCache.ttlMinSeconds", "51")]
+    [InlineData("varyByQueryKeys", "null")]
     public async Task InvalidFinalSection_Returns400_AndLeavesEveryStoreAndSnapshotUnchanged(string key, string json)
     {
         await using WebApplication app = await StartAsync();

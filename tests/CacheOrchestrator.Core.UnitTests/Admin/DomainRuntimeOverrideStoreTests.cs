@@ -1,5 +1,7 @@
 using CacheOrchestrator.Admin;
 using CacheOrchestrator.Configuration;
+using CacheOrchestrator.Orchestration;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
@@ -135,6 +137,46 @@ public class DomainRuntimeOverrideStoreTests
             new TestOptionsMonitor(options),
             NullLogger<DomainCacheOptionsProvider>.Instance,
             store);
+    }
+
+    [Fact]
+    public async Task ConfigurationReload_WithNewVersion_ClearsThePreviousGeneration()
+    {
+        CacheOrchestratorOptions Options(string version) => new()
+        {
+            Domains = { ["catalog"] = new() { Version = version }, ["other"] = new() { Version = "1" } }
+        };
+        TestOptionsMonitor monitor = new(Options("v1"));
+        IDataCacheProvider dataCache =
+            Substitute.For<IDataCacheProvider>();
+        IHttpCacheInvalidationSink outputCache = Substitute.For<IHttpCacheInvalidationSink>();
+        ServiceCollection services = new();
+        ServiceProvider? provider = null;
+        using DomainCacheOptionsProvider sut = new(
+            monitor, NullLogger<DomainCacheOptionsProvider>.Instance, services: new LateServices(() => provider!));
+        Microsoft.Extensions.DependencyInjection.ServiceCollectionServiceExtensions.AddSingleton(services,
+            new DomainSettingsInvalidationCoordinator([], dataCache, sut, outputCache, [],
+                NullLogger<DomainSettingsInvalidationCoordinator>.Instance));
+        provider = Microsoft.Extensions.DependencyInjection.ServiceCollectionContainerBuilderExtensions
+            .BuildServiceProvider(services);
+        sut.GetOrCreateDomainOptions("catalog");
+        sut.GetOrCreateDomainOptions("other");
+
+        monitor.TriggerChange(Options("v2"));
+
+        // Otherwise v1 entries stay until their TTL and are served again when the edit is reverted.
+        await outputCache.Received(1).EvictByTagAsync(CacheTags.Domain("catalog"), Arg.Any<CancellationToken>());
+        await dataCache.Received(1).InvalidateAsync(
+            Arg.Is<DataCacheInvalidationRequest>(request =>
+                request.InstanceName == "default" && request.Tags.Single() == CacheTags.Domain("catalog")),
+            Arg.Any<CancellationToken>());
+        await outputCache.DidNotReceive().EvictByTagAsync(CacheTags.Domain("other"), Arg.Any<CancellationToken>());
+        await provider.DisposeAsync();
+    }
+
+    private sealed class LateServices(Func<IServiceProvider> services) : IServiceProvider
+    {
+        public object? GetService(Type serviceType) => services().GetService(serviceType);
     }
 
     private sealed class TestOptionsMonitor : IOptionsMonitor<CacheOrchestratorOptions>

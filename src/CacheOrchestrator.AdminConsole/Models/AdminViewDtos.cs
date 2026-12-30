@@ -232,27 +232,6 @@ public sealed class AdminInstanceSpreadDto
     public AdminShareSpreadDto? DataCacheHitRate { get; init; }
 }
 
-/// <summary>Full live stats payload from one instance.</summary>
-public sealed class AdminLiveStatsSnapshot
-{
-    /// <summary>Instance identifier.</summary>
-    public required string InstanceId { get; init; }
-
-    /// <summary>UTC collection time.</summary>
-    public DateTimeOffset CollectedAtUtc { get; init; }
-
-    /// <summary>Per-domain aggregates (may include nested endpoints).</summary>
-    public required IReadOnlyList<AdminDomainStatsDto> Domains { get; init; }
-
-    /// <summary>Endpoints without a known domain.</summary>
-    public required IReadOnlyList<AdminEndpointStatsDto> UnassignedEndpoints { get; init; }
-
-    /// <summary>
-    /// Flat endpoint list (all domains + unassigned) for EP-first consumers.
-    /// </summary>
-    public IReadOnlyList<AdminEndpointStatsDto> Endpoints { get; init; } = [];
-}
-
 /// <summary>Domain-level live stats.</summary>
 public sealed class AdminDomainStatsDto
 {
@@ -412,7 +391,7 @@ public sealed class CacheImpactKpiDto
 
     /// <summary>
     /// Cache-candidate / worthiness:
-    /// <c>STRONG</c>, <c>VOLUME</c>, <c>LIMITED</c>, <c>POOR</c>, <c>NEEDS_TUNING</c>, <c>INSUFFICIENT_DATA</c>.
+    /// <c>STRONG</c>, <c>VOLUME</c>, <c>LIMITED</c>, <c>NEEDS_TUNING</c>, <c>INSUFFICIENT_DATA</c>.
     /// </summary>
     public required string Candidate { get; init; }
 

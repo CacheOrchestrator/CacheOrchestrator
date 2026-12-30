@@ -3,6 +3,7 @@ using CacheOrchestrator.Diagnostics;
 using CacheOrchestrator.Invalidation;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using System.Collections.Concurrent;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -30,6 +31,13 @@ internal sealed class HttpClusterCommandBus : IClusterCommandBus
     private readonly IInstanceIdProvider _instanceId;
     private readonly IOptionsMonitor<HttpBusOptions> _options;
     private readonly ILogger<HttpClusterCommandBus> _logger;
+
+    // A peer that timed out or refused the connection. It is reported as failed without a call until the
+    // time passes, so one dead peer costs one timeout, not one per command. Keyed by base URL.
+    private readonly ConcurrentDictionary<string, long> _unreachableUntil = new(StringComparer.Ordinal);
+
+    /// <summary>How long an unreachable peer is skipped.</summary>
+    internal TimeSpan UnreachablePeerSkip { get; set; } = TimeSpan.FromSeconds(5);
 
     /// <summary>
     /// Initializes a new instance of the <see cref="HttpClusterCommandBus"/> class.
@@ -114,18 +122,43 @@ internal sealed class HttpClusterCommandBus : IClusterCommandBus
         HttpClient client = _httpClientFactory.CreateClient(HttpClientName);
 
         using SemaphoreSlim gate = new(parallelism, parallelism);
-        var tasks = new Task<ClusterPeerPublishOutcome>[targets.Count];
+        var tasks = new Task<(ClusterPeerPublishOutcome Outcome, bool OriginIsSelf)>[targets.Count];
         for (int i = 0; i < targets.Count; i++)
         {
             ClusterPeer peer = targets[i];
             tasks[i] = PublishToPeerAsync(client, peer, routePrefix, apiKey, command, timeoutMs, gate, cancellationToken);
         }
 
-        ClusterPeerPublishOutcome[] outcomes = await Task.WhenAll(tasks).ConfigureAwait(false);
+        (ClusterPeerPublishOutcome Outcome, bool OriginIsSelf)[] results = await Task.WhenAll(tasks).ConfigureAwait(false);
+
+        // "origin-is-self" means the peer evicted nothing. A listed peer is never this instance, and a
+        // discovered set holds this instance once, so anything beyond that is another host with our ID.
+        int selfReplies = results.Count(static result => result.OriginIsSelf);
+        bool duplicateId = selfReplies > (syntheticIds ? 1 : 0);
+        var outcomes = new ClusterPeerPublishOutcome[results.Length];
+        for (int i = 0; i < results.Length; i++)
+        {
+            outcomes[i] = results[i].Outcome;
+            if (!duplicateId || !results[i].OriginIsSelf)
+                continue;
+
+            CacheOrchestratorMetrics.RecordClusterPublishFailure("duplicate_instance_id");
+            _logger.LogWarning(
+                "Cluster bus peer {PeerId} reports the same InstanceId '{InstanceId}' as this instance and ignored command {CommandId}. " +
+                "Cache:InstanceId must be unique per instance.",
+                outcomes[i].PeerId, selfId, command.CommandId);
+            outcomes[i] = new ClusterPeerPublishOutcome
+            {
+                PeerId = outcomes[i].PeerId,
+                Succeeded = false,
+                Error = $"Peer has the same InstanceId '{selfId}'; the command was not applied."
+            };
+        }
+
         return new ClusterPublishResult(outcomes);
     }
 
-    private async Task<ClusterPeerPublishOutcome> PublishToPeerAsync(
+    private async Task<(ClusterPeerPublishOutcome Outcome, bool OriginIsSelf)> PublishToPeerAsync(
         HttpClient client,
         ClusterPeer peer,
         string routePrefix,
@@ -135,6 +168,23 @@ internal sealed class HttpClusterCommandBus : IClusterCommandBus
         SemaphoreSlim gate,
         CancellationToken cancellationToken)
     {
+        string peerKey = peer.BaseUrl.AbsoluteUri;
+        if (_unreachableUntil.TryGetValue(peerKey, out long until))
+        {
+            if (Environment.TickCount64 < until)
+            {
+                CacheOrchestratorMetrics.RecordClusterPublishFailure("unreachable_skipped");
+                return (new ClusterPeerPublishOutcome
+                {
+                    PeerId = peer.Id,
+                    Succeeded = false,
+                    Error = "Peer was unreachable moments ago; delivery skipped."
+                }, false);
+            }
+
+            _unreachableUntil.TryRemove(peerKey, out _);
+        }
+
         await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
@@ -160,7 +210,7 @@ internal sealed class HttpClusterCommandBus : IClusterCommandBus
                 if (receipt is null || !receipt.Confirms(command))
                 {
                     CacheOrchestratorMetrics.RecordClusterPublishFailure("invalid_receipt");
-                    return new ClusterPeerPublishOutcome { PeerId = peer.Id, Succeeded = false, Error = "Invalid cluster acknowledgement." };
+                    return (new ClusterPeerPublishOutcome { PeerId = peer.Id, Succeeded = false, Error = "Invalid cluster acknowledgement." }, false);
                 }
                 if (receipt.ObserverWarningCount is > 0)
                 {
@@ -168,7 +218,7 @@ internal sealed class HttpClusterCommandBus : IClusterCommandBus
                         "Peer {PeerId} confirmed invalidation {CommandId} with {ObserverWarningCount} observer warnings",
                         peer.Id, command.CommandId, receipt.ObserverWarningCount);
                 }
-                return new ClusterPeerPublishOutcome { PeerId = peer.Id, Succeeded = true };
+                return (new ClusterPeerPublishOutcome { PeerId = peer.Id, Succeeded = true }, receipt.IsOriginIsSelf);
             }
 
             CacheOrchestratorMetrics.RecordClusterPublishFailure("http_status");
@@ -178,7 +228,7 @@ internal sealed class HttpClusterCommandBus : IClusterCommandBus
                 peer.Id,
                 (int)response.StatusCode,
                 command.CommandId);
-            return new ClusterPeerPublishOutcome { PeerId = peer.Id, Succeeded = false, Error = error };
+            return (new ClusterPeerPublishOutcome { PeerId = peer.Id, Succeeded = false, Error = error }, false);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
@@ -189,7 +239,8 @@ internal sealed class HttpClusterCommandBus : IClusterCommandBus
                 peer.Id,
                 command.CommandId,
                 timeoutMs);
-            return new ClusterPeerPublishOutcome { PeerId = peer.Id, Succeeded = false, Error = error };
+            MarkUnreachable(peerKey);
+            return (new ClusterPeerPublishOutcome { PeerId = peer.Id, Succeeded = false, Error = error }, false);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -203,12 +254,30 @@ internal sealed class HttpClusterCommandBus : IClusterCommandBus
                 "Cluster bus peer {PeerId} failed for command {CommandId}",
                 peer.Id,
                 command.CommandId);
-            return new ClusterPeerPublishOutcome { PeerId = peer.Id, Succeeded = false, Error = ex.Message };
+            if (ex is HttpRequestException)
+                MarkUnreachable(peerKey);
+            return (new ClusterPeerPublishOutcome { PeerId = peer.Id, Succeeded = false, Error = ex.Message }, false);
         }
         finally
         {
             gate.Release();
         }
+    }
+
+    private void MarkUnreachable(string peerKey)
+    {
+        long now = Environment.TickCount64;
+        // Discovered addresses change over time; drop the ones whose pause has ended.
+        if (_unreachableUntil.Count >= 256)
+        {
+            foreach ((string key, long until) in _unreachableUntil)
+            {
+                if (until <= now)
+                    _unreachableUntil.TryRemove(key, out _);
+            }
+        }
+
+        _unreachableUntil[peerKey] = now + (long)UnreachablePeerSkip.TotalMilliseconds;
     }
 
     // Check before case-insensitive binding can overwrite a negative acknowledgement.
@@ -277,6 +346,9 @@ internal sealed class HttpClusterCommandBus : IClusterCommandBus
         string? Status, bool? Applied, bool? Succeeded, string? Reason, Guid? CommandId, string? CommandType,
         bool? LocalMutationApplied, string[]? Errors, InvalidationReceipt? Invalidation, int? ObserverWarningCount)
     {
+        /// <summary>The receiver has the origin's instance ID and applied nothing.</summary>
+        public bool IsOriginIsSelf => Status is null && Applied != true && Succeeded is null && Reason == "origin-is-self";
+
         public bool Confirms(ClusterCommand command)
         {
             if ((CommandId.HasValue && CommandId != command.CommandId)
@@ -297,7 +369,7 @@ internal sealed class HttpClusterCommandBus : IClusterCommandBus
 
             // Older hosts could omit applied=false when suppressing default values.
             if (Status is null && Applied != true && Succeeded is null)
-                return Reason == "origin-is-self" && LocalMutationApplied != true && Invalidation is null;
+                return IsOriginIsSelf && LocalMutationApplied != true && Invalidation is null;
 
             if (command is not InvalidateCommand && LocalMutationApplied == false)
                 return false;

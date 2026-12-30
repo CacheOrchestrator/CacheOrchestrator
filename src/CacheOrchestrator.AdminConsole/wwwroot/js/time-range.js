@@ -168,11 +168,6 @@ export function getDisplayLabel() {
   return WINDOW_SHORTCUTS.find((s) => s.id === id)?.label || `Last ${id}`;
 }
 
-export function getBadgeText() {
-  if (state.range === CUSTOM_RANGE_ID && state.fromUtc && state.toUtc) return "Custom";
-  return normalizeRange(state.range || "1h");
-}
-
 function formatAbsoluteLabel(fromIso, toIso) {
   try {
     const f = new Date(fromIso);
@@ -250,12 +245,6 @@ function notify() {
   for (const fn of listeners) {
     try { fn(getTimeRange()); } catch { /* ignore */ }
   }
-}
-
-export function timeRangeOptionsHtml() {
-  const cur = getSelectValue();
-  return WINDOW_SHORTCUTS.map((s) =>
-    `<option value="${s.id}"${cur === s.id ? " selected" : ""}>${s.label}</option>`).join("");
 }
 
 // —— Grafana-style picker ——

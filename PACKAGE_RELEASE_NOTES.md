@@ -1,9 +1,9 @@
-CacheOrchestrator 3.2.0
+CacheOrchestrator 3.2.1
 
-Cached lists stay current after EF Core saves. ETags identify the stored response, so clients no longer receive 304 for changed content. A read that runs during a write no longer leaves the old value in the server caches. Output Cache and Edge no longer store responses built from a fail-safe value. Invalidation results tell which instances were covered. Responses with many Edge tags allocate far less memory.
+A POST endpoint without a cache identity no longer receives another request's Data Cache entry. EF Core invalidation finds entities whose key uses a value converter. A cluster command that a peer did not apply is reported as a failure, and an unreachable peer no longer slows every write. A configuration reload that changes a domain Version clears the previous generation. Cloudflare and Varnish purge calls time out after 10 seconds. The host warns at startup about three risky setups.
 
-Upgrade all CacheOrchestrator packages together. Both server caches start cold. The Data Cache key no longer contains the request host, so applications that select a tenant by host must set DataCache.VaryOnPublicAddress first. CacheOrchestrator.Redis and CacheOrchestrator.FusionCache.Redis now use StackExchange.Redis 3. An Admin Console in a container needs AdminConsole__AllowUnauthenticated=true.
+Upgrade all CacheOrchestrator packages together. The public API and the configuration keys are unchanged, and the server caches stay warm. An endpoint that caches data for POST, PUT or DELETE through the request URL needs a cache identity for that method; without one its factory now runs on every request.
 
-[Upgrade guide](https://github.com/CacheOrchestrator/CacheOrchestrator/blob/v3.2.0/docs/guide/upgrading-to-3.md#moving-from-31-to-32)
+[Known limitations](https://github.com/CacheOrchestrator/CacheOrchestrator/blob/v3.2.1/docs/guide/faq.md#known-limitations)
 
-[Full release notes](https://github.com/CacheOrchestrator/CacheOrchestrator/releases/tag/v3.2.0)
+[Full release notes](https://github.com/CacheOrchestrator/CacheOrchestrator/releases/tag/v3.2.1)

@@ -147,7 +147,7 @@ builder.Services.AddCacheOrchestratorEfCoreInvalidation(builder.Configuration, o
 
 The HTTP / library cache path must use the **same** domain and `entityKind` as the mapping — see [EF invalidation in a web app](../how-to/composition.md#scenario-7).
 
-Primary keys: stringify each PK part with invariant culture (`byte[]` uses lowercase hexadecimal), percent-encode each composite part independently, then join parts with `:`. The resulting resource id stays opaque; GUIDs use canonical lowercase `D` format. A route `resourceRouteKey` must produce the same string. Entity kinds use `DomainName.NormalizeEntityKind` and remain restricted normalized schema names.
+Primary keys: stringify each PK part with invariant culture (`byte[]` uses lowercase hexadecimal), percent-encode each composite part independently, then join parts with `:`. The resulting resource id stays opaque; GUIDs use canonical lowercase `D` format. A route `resourceRouteKey` must produce the same string. When a key part has a value converter (a strongly-typed id such as `ProductId(5)`, or an enum), SaveChanges invalidates **both** the model text and the stored value (`5`), so entries cached from a route value and entries tagged with the typed id are both cleared. Each such entity therefore counts twice toward `BulkThreshold`. Entity kinds use `DomainName.NormalizeEntityKind` and remain restricted normalized schema names.
 
 TPH: Fluent `CacheInvalidate` and `Map<T>` match the **exact** `ClrType` — map each concrete type (a base-type Fluent/`Map` entry does not cover derived types). **`[CacheEntity]` is inherited** (`Inherited = true`); an attribute on the base type **does** apply to derived CLR types.
 

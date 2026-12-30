@@ -270,7 +270,7 @@ public sealed partial class HintRuleCompiler
             return null;
         }
 
-        string op = opEl.GetString()!.Trim();
+        string op = opEl.GetString()!.Trim().ToLowerInvariant();
         if (!Ops.Contains(op))
         {
             errors.Add(Err(file, path + ".op",

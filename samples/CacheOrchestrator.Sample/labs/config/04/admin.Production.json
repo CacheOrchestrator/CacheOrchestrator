@@ -4,8 +4,7 @@
     "Parallelism": 8,
     "AdminApiPathPrefix": "/cache-admin/local",
     "Instances": [
-      { "id": "playground-a", "url": "http://playground-a:8080" },
-      { "id": "playground-b", "url": "http://playground-b:8080" }
+      { "id": "playground-a", "url": "http://playground-a:8080" }
     ],
     "Metrics": {
       "Enabled": true,

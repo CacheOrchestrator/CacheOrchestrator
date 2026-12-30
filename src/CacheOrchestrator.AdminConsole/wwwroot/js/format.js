@@ -118,8 +118,6 @@ export const METRIC_TITLES = {
   schedule: "Schedule - Client Cache Schedule (adjusts browser/CDN max-age toward a planned cutover).",
   outputTtl: "Output TTL - Output Cache TTL for this domain.",
   softTtl: "Data soft TTL - Preferred freshness window for the data cache.",
-  hardTtl: "Data hard TTL - Absolute maximum age for the data cache (when the provider supports it).",
-  failSafe: "Fail-safe - Window that may serve stale data if the factory fails (provider-dependent).",
   clientTtl: "Client TTL / min - Client Cache-Control max-age (browser/CDN), separate from server TTLs.",
   schedulePhase: "Schedule phase - Client Cache Schedule phase currently applied for this domain.",
   dcInstance: "DC instance - data cache named instance used by this domain.",
@@ -195,12 +193,6 @@ export function staleShareHtml(fc, opts = {}) {
 export function factoryShareOf(o) {
   if (!o) return null;
   return o.factoryShare != null ? o.factoryShare : null;
-}
-
-/** @param {{ impact?: { factoryAvoidance?: number|null }|null }|null|undefined} row */
-export function factoryAvoidanceOf(row) {
-  const v = row?.impact?.factoryAvoidance;
-  return v == null ? null : v;
 }
 
 /**
@@ -320,13 +312,6 @@ export function pipelinePanelHtml(p) {
         </tbody>
       </table>
     </div>`;
-}
-
-/** Min–max–mean share cell when an entity is split across instances. */
-export function spreadCell(s) {
-  if (!s || s.sampleCount < 1) return "—";
-  if (s.sampleCount === 1) return pct(s.mean);
-  return `${pct(s.min)}–${pct(s.max)} <span class="muted">μ ${pct(s.mean)}</span>`;
 }
 
 /**

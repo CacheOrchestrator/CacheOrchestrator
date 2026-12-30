@@ -26,6 +26,53 @@ public class MetricsWindowStatsServiceTests
         result.NoData.Should().BeTrue();
     }
 
+    [Theory]
+    [InlineData("3600s", "60s")]
+    [InlineData("86400s", "60s")]
+    [InlineData("604800s", "420s")]
+    public void PeakStep_GrowsWithTheRange(string range, string expected) =>
+        MetricsWindowStatsService.PeakStep(range).Should().Be(expected);
+
+    [Fact]
+    public async Task GetAsync_RelativeRange_EndsNowAndNotOnTheStepGrid()
+    {
+        // A 7-day range has a step of several minutes; its totals must still include the last minutes.
+        DateTimeOffset now = new(2030, 1, 1, 11, 18, 37, TimeSpan.Zero);
+        ScriptedMetricsClient client = new() { Probe = new MetricsProbeResult { Succeeded = true, LatencyMs = 1 } };
+        MetricsWindowStatsService sut = CreateSut(
+            new() { Enabled = true, BaseUrl = "http://localhost:9090" }, client, time: new TestMutableTimeProvider(now));
+
+        WindowStatsDto result = await sut.GetAsync("7d", null, null, cancellationToken: TestContext.Current.CancellationToken);
+
+        result.ToUtc.Should().Be(now);
+        result.FromUtc.Should().Be(now.AddDays(-7));
+    }
+
+    [Fact]
+    public async Task GetAsync_RepeatedWithinThreeSeconds_DoesNotQueryAgain()
+    {
+        int queries = 0;
+        ScriptedMetricsClient client = new()
+        {
+            Probe = new MetricsProbeResult { Succeeded = true, LatencyMs = 1 },
+            InstantHandler = _ =>
+            {
+                Interlocked.Increment(ref queries);
+                return [];
+            }
+        };
+        MetricsWindowStatsService sut = CreateSut(new() { Enabled = true, BaseUrl = "http://localhost:9090" }, client);
+
+        await sut.GetAsync("1h", null, null, cancellationToken: TestContext.Current.CancellationToken);
+        int first = queries;
+        await sut.GetAsync("1h", null, null, cancellationToken: TestContext.Current.CancellationToken);
+        queries.Should().Be(first);
+        await sut.GetAsync("6h", null, null, cancellationToken: TestContext.Current.CancellationToken);
+
+        first.Should().BeGreaterThan(0);
+        queries.Should().Be(first * 2, "another range is another request");
+    }
+
     [Fact]
     public async Task GetAsync_Connected_MergesDomainAndEndpointWindowCounts()
     {
@@ -235,7 +282,8 @@ public class MetricsWindowStatsServiceTests
     private static MetricsWindowStatsService CreateSut(
         MetricsStoreOptions metrics,
         ScriptedMetricsClient client,
-        IReadOnlyList<AdminDomainConfigDto>? domains = null)
+        IReadOnlyList<AdminDomainConfigDto>? domains = null,
+        TimeProvider? time = null)
     {
         AdminConsoleOptions opts = new()
         {
@@ -251,7 +299,7 @@ public class MetricsWindowStatsServiceTests
         FakeFanOutLocalClient local = new(domains ?? []);
         InstanceReachabilityCache reachability = new(options, TimeProvider.System);
         AdminFanOutService fanOut = new(local, options, reachability, TimeProvider.System);
-        return new MetricsWindowStatsService(client, status, hints, fanOut, TimeProvider.System);
+        return new MetricsWindowStatsService(client, status, hints, fanOut, time ?? TimeProvider.System);
     }
 
     private static PrometheusInstantSample Sample(double value, params (string Key, string Value)[] labels) =>

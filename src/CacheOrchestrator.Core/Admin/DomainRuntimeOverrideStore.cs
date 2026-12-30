@@ -105,9 +105,6 @@ internal sealed class DomainRuntimeOverrideStore : IDomainRuntimeOverrideStore
     public IReadOnlyCollection<string> GetOverriddenDomains() =>
         [.. _map.Where(static pair => Volatile.Read(ref pair.Value.State).Sections.Count != 0).Select(static pair => pair.Key)];
 
-    internal static DomainRuntimeOverride FromPatch(DomainSettingsPatch patch, string? version, int stamp) =>
-        Merge(new DomainRuntimeOverride { Stamp = stamp, Version = version }, patch, stamp);
-
     internal static DomainRuntimeOverride Merge(DomainRuntimeOverride existing, DomainSettingsPatch patch, int stamp) =>
         new()
         {

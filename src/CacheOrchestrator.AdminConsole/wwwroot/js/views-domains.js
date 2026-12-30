@@ -244,14 +244,13 @@ export function domainDetailHeadHtml(name, domain, cfg) {
       ${hasConfig ? `
       <div class="detail-block">
         <h3>Effective config <span class="badge" title="Current - Values not part of the selected time range">current</span></h3>
+        ${domain.settingsDrift ? `<p class="status-Down">Settings differ between instances · ${esc(domain.settingsDrift)}</p>` : ""}
         <div class="kv">
           <span${tipAttr("version")}>Version</span>${currentValueHtml(esc(ver))}${verRt ? " *" : ""}
           ${cfg ? `
           <span${tipAttr("lastInvalidation")}>Last invalidation</span>${currentValueHtml(esc(cfg.lastInvalidationUtc ? new Date(cfg.lastInvalidationUtc).toLocaleString() : "—"))}
           <span${tipAttr("outputTtl")}>Output TTL</span>${currentValueHtml(fmtUnit(cfg.outputCacheTtlSeconds, "s"))}
           <span${tipAttr("softTtl")}>Data soft TTL</span>${currentValueHtml(fmtUnit(cfg.dataCacheTtlSeconds, "s"))}
-          <span${tipAttr("hardTtl")}>Data hard TTL</span>${currentValueHtml(fmtUnit(cfg.hardTtlSeconds, "s"))}
-          <span${tipAttr("failSafe")}>Fail-safe</span>${currentValueHtml(fmtUnit(cfg.failSafeSeconds, "s"))}
           <span${tipAttr("clientTtl")}>Client TTL / min</span>${currentValueHtml(clientTtl)}
           <span${tipAttr("schedulePhase")}>Schedule phase</span>${currentValueHtml(esc(cfg.schedulePhase || "—"))}
           <span${tipAttr("dcInstance")}>DC instance</span>${currentValueHtml(esc(cfg.dataCacheInstanceName || "—"))}

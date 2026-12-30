@@ -92,22 +92,6 @@ internal static class LiveHintProjector
             Pipeline = new AdminPipelineDto(),
         };
 
-    /// <summary>Cluster pipeline panel from live share KPIs.</summary>
-    public static AdminPipelineDto ToClusterPipeline(LiveClusterDto cluster)
-    {
-        long requests = EstimateRequests(cluster.RequestRate ?? 0);
-        var e = new LiveEntityRateDto
-        {
-            Name = "(cluster)",
-            RequestRate = cluster.RequestRate ?? 0,
-            OutputCacheHitShare = cluster.OutputCacheHitShare,
-            DataCacheHitShare = cluster.DataCacheHitShare,
-            FactoryShare = cluster.FactoryShare,
-            FactoryFailShare = cluster.FactoryFailShare,
-        };
-        return BuildLayers(requests, e).Pipeline;
-    }
-
     public static long EstimateRequests(double requestRate) =>
         Math.Max(0, (long)Math.Round(Math.Max(0, requestRate) * LookbackSeconds));
 

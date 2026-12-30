@@ -37,7 +37,7 @@ In Docker, keep **`core-hints.json` in the image** (do not mount over all of `/a
 
 ## Why customize
 
-Default rules cover common factory-share (also known as origin), **impact** (poor candidate / at-risk / strong), factory failure, schedule, and TTL problems. Teams often need:
+Default rules cover common factory-share (also known as origin), **impact** (at-risk / strong), factory failure, schedule, and TTL problems. Teams often need:
 
 - Stricter or looser thresholds  
 - Environment-specific codes (e.g. “staging factory share is OK until 40%”)  
@@ -241,7 +241,6 @@ The compiler rejects unknown paths. Common ones:
 | `config.hasSchedule` | Computed |
 | `config.holdAgeHours` | Hours since `ScheduledUpdateUtc` |
 | `config.clientTtlCannotRamp` | Client min ≥ max |
-| `config.fusionHardLtSoft` | Soft TTL &gt; hard TTL |
 
 Full list: Admin **Settings → Known paths**, or `GET /api/hints/rules` → `knownPaths`.
 
@@ -257,7 +256,7 @@ Full list: Admin **Settings → Known paths**, or `GET /api/hints/rules` → `kn
 | Reload files | **Reload** without process restart |
 | Catalog API | `GET /api/hints/rules` |
 | Reload API | `POST /api/hints/reload` |
-| Toggle API | `PUT /api/hints/rules/{code}/enabled` body `{ "enabled": true }` |
+| Toggle API | `PUT /api/hints/rules/{code}/enabled` body `{ "enabled": true }`. Returns `404` for an unknown code and `409` when the code is disabled by `DisabledCodes` (remove it there first) |
 
 ---
 

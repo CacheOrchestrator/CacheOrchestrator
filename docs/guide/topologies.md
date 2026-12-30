@@ -105,6 +105,8 @@ Use `CacheOrchestrator.Redis` and register `AddRedisBackend()`. Redis availabili
 
 The HTTP bus is not required for ordinary Fusion tag invalidation in this topology. It may still be useful for distributing runtime Version, TTL, and settings overlays.
 
+One window stays open without the bus. Each instance remembers only the evictions it ran itself, so a response that instance B is still preparing while instance A invalidates its tags can be written to the shared Output Cache after the eviction and served until its TTL. The host logs a warning at startup when Output Cache is shared and the bus is off. Add `CacheOrchestrator.HttpBus` to close the window: every instance then sees the eviction and drops the late response.
+
 ## Topology 3: local Output Cache, shared Data Cache
 
 ```text
@@ -214,7 +216,7 @@ Each FusionCache instance receives its own keyed distributed-cache registration 
 
 Set a stable root `Cache:Namespace` when applications share infrastructure. CacheOrchestrator derives Output Cache and Data Cache namespaces from it unless a provider-specific namespace overrides them.
 
-Two applications using the same Redis connection and the same namespace can collide even when their domain names look different. Treat the namespace as part of deployment identity.
+Two applications using the same Redis connection and the same namespace can collide even when their domain names look different. Treat the namespace as part of deployment identity. The host logs a warning at startup when a shared store is used with the default `app-cache`.
 
 ## Learn the layouts in the topology labs
 

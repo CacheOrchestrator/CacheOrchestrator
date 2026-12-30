@@ -37,8 +37,8 @@ public class FusionCacheMultiInstanceTests
         IDomainDataCache cache = provider.GetRequiredService<IDomainDataCache>();
         ICacheOrchestratorInvalidator invalidator = provider.GetRequiredService<ICacheOrchestratorInvalidator>();
 
-        DefaultHttpContext productsHttp = new();
-        DefaultHttpContext usersHttp = new();
+        DefaultHttpContext productsHttp = new() { Request = { Method = "GET" } };
+        DefaultHttpContext usersHttp = new() { Request = { Method = "GET" } };
 
         // 1. Populate both caches
         int productsCalls = 0;

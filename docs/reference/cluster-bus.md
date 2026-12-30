@@ -133,7 +133,7 @@ Root identity and bus options live under **`Cache`**:
 |----------|---------|-------------|
 | `Enabled` | `false` | Master switch; when false, `IClusterCommandBus.IsEnabled` is false (no peer calls) |
 | `Membership` | `Null` | `Null` · `Static` · `ServiceDiscovery` |
-| `PeerTimeoutMs` | `2000` | Per-peer HTTP timeout |
+| `PeerTimeoutMs` | `2000` | Per-peer HTTP timeout. After a timeout or a connection failure the peer is not called for 5 seconds; commands in that pause report it as failed at once (`unreachable_skipped`), so one dead peer costs one timeout, not one per command |
 | `MaxParallelism` | `32` | Max concurrent peer deliveries |
 | `DedupeWindowSeconds` | `330` | Receive-side `CommandId` window. Larger values retain more completed results in memory. Must cover at least `CommandMaxAgeSeconds + ClockSkewSeconds` |
 | `ApiKey` | empty | Auth for receive endpoints; falls back to `Cache:Admin:ApiKey`; required when the bus is enabled unless `AllowUnauthenticated` is true |
@@ -151,6 +151,8 @@ After a configuration reload, a change to the discovery query, default scheme or
 
 Single process identity for Admin, bus anti-echo, and diagnostics.  
 When empty, the machine name is used. Process identity lives at `Cache:InstanceId`.
+
+`InstanceId` **must be unique per instance**. A receiver that sees its own ID as the origin answers `origin-is-self` and evicts nothing, so two hosts with one ID (the same `appsettings.json` on both, or two processes on one machine without an explicit ID) would never invalidate each other. The publisher reports such a peer as failed (`Peer has the same InstanceId …`, metric reason `duplicate_instance_id`). With ServiceDiscovery one `origin-is-self` reply is expected (the set contains the publisher); a second one is reported as a failure for those peers.
 
 ### `Cache:Namespace`
 
@@ -274,6 +276,8 @@ The receiver returns **400** for rejected commands and **503** for incomplete lo
 When local Data Cache and Output Cache eviction succeeds but an after-observer fails, the v1 receiver includes an optional positive `observerWarningCount` on the receipt. The sender logs the count and accepts a matching successful eviction. Explicit errors, failed layers and mismatched targets still fail delivery. Duplicates retain the warning without rerunning observers. An older receiver may still put observer failures in `invalidation.errors`, which the sender treats as an incomplete acknowledgement. Upgrade receivers first and provide independent recovery for required observer work.
 
 Concurrent deliveries of the same command share the in-flight execution. Running work does not expire while it is executing. Failed or canceled work can be retried with the same immutable command and ID; successful outcomes are retained for the deduplication window measured from completion. A canceled duplicate waiter does not cancel the owner. For settings, the receiver retains the original purge plan and resumes only unfinished layers, preserving any newer runtime mutation. This state is process-local and bounded by the window; it is not a durable delivery log, a distributed transaction or an ordering guarantee across restarts.
+
+Version and settings commands are ordered by `timestampUtc`, with `originInstanceId` breaking a tie, so concurrent writers on different instances converge on one value. A receiver that already applied a later mutation of the same domain version, or of the same setting, acknowledges the older command as `AlreadyApplied` without applying it. Settings are ordered one by one: an older patch still delivers the settings that no later patch replaced. A local write is stamped later than every mutation the instance has applied. The order is kept in memory per instance, and instances older than 3.2.1 still apply in arrival order.
 
 The bus performs one delivery attempt per peer and reports peer errors in `ClusterPublishResult` and `publish_failures`. It does not automatically retry failures. Callers that retry must retain the original command ID and payload and remain within the timestamp freshness window. Caller cancellation propagates; a peer timeout is a failed peer outcome. Admin distribution returns **409** for incomplete peer delivery after local mutation. A local Version observer or settings purge failure takes precedence and returns **503** with the published result, local errors and any peer outcomes. Repair the failed backend and explicitly invalidate the affected domain if retrying through a new Admin request.
 

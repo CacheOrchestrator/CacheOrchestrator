@@ -134,11 +134,6 @@ internal sealed class InMemoryAdminStatsCollector : IAdminStatsCollector
         };
     }
 
-    /// <inheritdoc />
-
-    /// <summary>Exposes endpoint→domain hints recorded at runtime (for snapshot assembly).</summary>
-    internal IReadOnlyDictionary<string, string?> EndpointDomainHints => _endpointConfiguredDomain;
-
     private AdminCounterSet GetDomain(string domain) =>
         _domains.GetOrAdd(DomainName.Normalize(domain), static _ => new AdminCounterSet());
 

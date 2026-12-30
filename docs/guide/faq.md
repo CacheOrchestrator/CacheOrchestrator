@@ -13,6 +13,7 @@ These are short answers to common mistakes and boundary questions. Follow the li
 - [Admin and multi-instance operations](#admin-and-multi-instance-operations)
 - [Output Cache methods and identity](#output-cache-methods-and-identity)
 - [Product boundaries](#product-boundaries)
+- [Known limitations](#known-limitations)
 
 ## Hits, misses, and domain resolution
 
@@ -301,4 +302,24 @@ No. It resolves connection options and uses Redis as a backend. Provisioning, ac
 
 No. Application code should depend on public interfaces such as `IDomainDataCache`, `ICacheOrchestrator`, and `ICacheOrchestratorInvalidator`, then obtain implementations through dependency injection.
 
+## Known limitations
 
+### Can a client switch the server caches off?
+
+Yes. A request with `Cache-Control: no-store` skips Output Cache and, by default, Data Cache, so every such request runs the factory. A request with an `Authorization` header does the same under the default [authentication bypass](domain-profiles.md). A client that sends either header in a loop reaches your data source each time.
+
+Set `DataCache:RespectNoStore` to `false` on domains where a request header must not bypass Data Cache, and rate-limit public endpoints in front of the application. A later version will keep the lookup and skip only the storage for request `no-store`.
+
+### Why is my schedule off by my server's UTC offset?
+
+A `ScheduledUpdateUtc` without `Z` or an offset, such as `2030-12-01T03:00:00`, is read in the server's local time zone. Write `2030-12-01T03:00:00Z`. The host logs a warning at startup for a value without one. See [Client Cache Schedule](client-cache-schedule.md).
+
+### Why does FusionCache warn about value tuples?
+
+`System.Text.Json` does not write the members of a value tuple such as `(int Total, List<Product> Items)`, because they are fields ([dotnet/runtime#70352](https://github.com/dotnet/runtime/issues/70352)). With a second level (Redis) such a value comes back empty. FusionCache detects this and logs the warning once per instance; it is a limit of the serializer, not a fault in FusionCache or in your configuration.
+
+Do not return a value tuple from a Data Cache factory. Use a `record` or a class instead. If nothing in the application caches tuples, the warning can be ignored.
+
+### How do I remove a runtime `varyByQueryKeys` override?
+
+Restart the instance. A runtime override replaces the configured list until then, and the Admin patch rejects `null` because `null` would mean "vary by every query key", not "use configuration again". Send `[]` to ignore every query key. See [Vary](../reference/vary.md).

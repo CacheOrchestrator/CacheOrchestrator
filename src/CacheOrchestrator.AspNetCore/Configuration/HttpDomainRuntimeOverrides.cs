@@ -137,7 +137,13 @@ internal sealed class HttpDomainSettingsPatchContributor : IDomainSettingsPatchC
                 "acceptNormalizationList" => patch with { AcceptNormalizationList = ReadArray(value, id, 16) },
                 "acceptLanguageNormalizationList" => patch with { AcceptLanguageNormalizationList = ReadArray(value, id, 16) },
                 "varyByHeaders" => patch with { VaryByHeaders = ReadArray(value, id, 8) },
-                "varyByQueryKeys" => patch with { VaryByQueryKeys = ReadArray(value, id, 32) },
+                // null would become [], which means "ignore every query key"; an override cannot be unset.
+                "varyByQueryKeys" => patch with
+                {
+                    VaryByQueryKeys = value.ValueKind == JsonValueKind.Null
+                        ? throw new ArgumentException($"Setting '{id}' cannot be null. Send [] to ignore every query key.", id)
+                        : ReadArray(value, id, 32)
+                },
                 "ignoreQueryKeys" => patch with { IgnoreQueryKeys = ReadArray(value, id, 32) },
                 "varyByCookies" => patch with { VaryByCookies = ReadArray(value, id, 8) },
                 "varyByAuthClaims" => patch with { VaryByAuthClaims = ReadArray(value, id, 16) },

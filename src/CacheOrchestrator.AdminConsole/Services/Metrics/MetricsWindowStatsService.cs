@@ -35,9 +35,15 @@ public sealed class MetricsWindowStatsService
         _time = time;
     }
 
+    // Shorter than the 5 s page refresh: each tab still gets fresh samples, tabs that refresh together share one load.
+    private static readonly TimeSpan CacheFor = TimeSpan.FromSeconds(3);
+    private CachedStats? _last;
+
+    private sealed record CachedStats(string Key, DateTimeOffset At, WindowStatsDto Stats);
+
     /// <summary>
     /// Loads window aggregates. Never throws for “not configured”; returns status envelope.
-    /// Not cached: tables must stay aligned with fresh Prom samples (charts use query_range separately).
+    /// The last connected result is reused for the same request for three seconds.
     /// </summary>
     public async Task<WindowStatsDto> GetAsync(
         string? range,
@@ -46,8 +52,30 @@ public sealed class MetricsWindowStatsService
         string? domainsCsv = null,
         CancellationToken cancellationToken = default)
     {
+        string key = string.Join('\n', range, from, to, domainsCsv);
+        CachedStats? last = _last;
+        if (last is not null && last.Key == key && _time.GetUtcNow() - last.At < CacheFor)
+            return last.Stats;
+
+        WindowStatsDto stats = await LoadAsync(range, from, to, domainsCsv, cancellationToken).ConfigureAwait(false);
+        if (stats.Status == MetricsStoreStatusCodes.Connected)
+            _last = new(key, _time.GetUtcNow(), stats);
+        return stats;
+    }
+
+    private async Task<WindowStatsDto> LoadAsync(
+        string? range,
+        string? from,
+        string? to,
+        string? domainsCsv,
+        CancellationToken cancellationToken)
+    {
         DateTimeOffset now = _time.GetUtcNow();
         var window = MetricsWindow.Resolve(range, from, to, now);
+        // Charts need the step grid; totals do not. With the snapped end, a long range (large step)
+        // would leave out the most recent minutes.
+        if (!window.IsAbsolute)
+            window = window with { Start = now - (window.End - window.Start), End = now };
         string statsWindow = window.IsAbsolute
             ? $"Metrics store · {window.Start:u} → {window.End:u}"
             : $"Metrics store · last {window.RangeLabel}";
@@ -127,11 +155,12 @@ public sealed class MetricsWindowStatsService
             Task<IReadOnlyList<PrometheusInstantSample>> facCntRouteInstTask = QueryAsync(
                 WindowCountBy("route,instance_id", MetricsPanelCatalog.FactoryDurationCount, rw, domainFilter),
                 window.End, cancellationToken);
-            // Peak 1m OC rate inside the selected Range (load in-window, not Range average).
+            // Peak OC rate inside the selected Range (load in-window, not Range average).
+            string peakStep = PeakStep(rw);
             string peakDomQl =
-                $"max_over_time(sum by (domain) (rate({MetricsPanelCatalog.OcRequests}{BuildDomainSelector(domainFilter)}[1m]))[{rw}:1m])";
+                $"max_over_time(sum by (domain) (rate({MetricsPanelCatalog.OcRequests}{BuildDomainSelector(domainFilter)}[{peakStep}]))[{rw}:{peakStep}])";
             string peakRouteQl =
-                $"max_over_time(sum by (route) (rate({MetricsPanelCatalog.OcRequests}{BuildDomainSelector(domainFilter)}[1m]))[{rw}:1m])";
+                $"max_over_time(sum by (route) (rate({MetricsPanelCatalog.OcRequests}{BuildDomainSelector(domainFilter)}[{peakStep}]))[{rw}:{peakStep}])";
             Task<IReadOnlyList<PrometheusInstantSample>> peakDomTask =
                 QueryAsync(peakDomQl, window.End, cancellationToken);
             Task<IReadOnlyList<PrometheusInstantSample>> peakRouteTask =
@@ -502,22 +531,6 @@ public sealed class MetricsWindowStatsService
         }
     }
 
-    private static void AccumulateInv(
-        Dictionary<string, LayerBucket> map,
-        IReadOnlyList<PrometheusInstantSample> samples)
-    {
-        foreach (PrometheusInstantSample s in samples)
-        {
-            string key = Label(s.Metric, "domain");
-            if (key.Length == 0)
-                continue;
-            long n = ToCount(s.Value);
-            if (n == 0)
-                continue;
-            GetOrAdd(map, key).Invalidations += n;
-        }
-    }
-
     private static void AccumulateInvByInstance(
         Dictionary<string, Dictionary<string, LayerBucket>> map,
         IReadOnlyList<PrometheusInstantSample> samples)
@@ -755,13 +768,12 @@ public sealed class MetricsWindowStatsService
 
     private static long ToCount(double? v) => PrometheusSampleHelpers.ToCount(v);
 
-    private static IReadOnlyList<string> ParseCsv(string? csv)
-    {
-        // SPA may send domains=__none__ for "explicitly empty" multi-select.
-        if (string.Equals(csv, "__none__", StringComparison.Ordinal))
-            return [];
-        return PrometheusSampleHelpers.ParseCsv(csv);
-    }
+    /// <summary>
+    /// One minute up to a day, then range / 1,440 so a long range costs about 1,440 points per series
+    /// (7 days at one minute would be 10,080). The rate window grows with the step so no sample is skipped.
+    /// </summary>
+    internal static string PeakStep(string promRange) =>
+        $"{Math.Max(60, (MetricsRange.ParseStepSeconds(promRange) + 1439) / 1440)}s";
 
     private static WindowStatsDto Empty(
         string status,

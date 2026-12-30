@@ -94,9 +94,17 @@ public sealed class InstanceCallOutcome<T>
             DomainVersions = Succeeded && Value is IReadOnlyList<AdminDomainConfigDto> domains
                 ? domains.GroupBy(d => d.Name, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.First().Version, StringComparer.Ordinal)
                 : null,
+            DomainSettings = Succeeded && Value is IReadOnlyList<AdminDomainConfigDto> settings
+                ? settings.GroupBy(d => d.Name, StringComparer.Ordinal).ToDictionary(g => g.Key, g => Describe(g.First()), StringComparer.Ordinal)
+                : null,
             LocalApplied = LocalApplied,
             StatusCode = StatusCode,
             Error = Error,
             LatencyMs = LatencyMs
         };
+
+    // Schedule phase and last invalidation are left out: they differ between healthy instances.
+    private static string Describe(AdminDomainConfigDto d) => string.Create(
+        System.Globalization.CultureInfo.InvariantCulture,
+        $"Output {(d.OutputCacheEnabled ? d.OutputCacheTtlSeconds + " s" : "off")}, Data {(d.DataCacheEnabled ? d.DataCacheTtlSeconds + " s" : "off")} ({d.DataCacheInstanceName}), Client {d.ClientTtlSeconds}/{d.ClientTtlMinSeconds} s, Schedule {d.ScheduledUpdateUtc?.UtcDateTime.ToString("u") ?? "none"}");
 }

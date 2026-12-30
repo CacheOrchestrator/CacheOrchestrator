@@ -190,6 +190,13 @@ public sealed class InstanceCallResultDto
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public IReadOnlyDictionary<string, string>? DomainVersions { get; init; }
 
+    /// <summary>
+    /// The main settings this instance uses for each domain, as short text. The Console compares the
+    /// text between instances to show a patch or configuration that did not reach every instance.
+    /// </summary>
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyDictionary<string, string>? DomainSettings { get; init; }
+
     /// <summary>Call duration in milliseconds.</summary>
     public double LatencyMs { get; init; }
 }

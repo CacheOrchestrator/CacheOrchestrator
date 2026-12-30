@@ -56,7 +56,7 @@ Contract   → reusable named extractor (DI); instance stored on endpoint metada
 4. Oversized body under content-hash → **do not cache** (no silent truncation); logged at **Warning**. Default limit: **65_536** bytes. Named-contract `null` material stays **Debug**.
 5. Named contracts are resolved onto endpoint metadata at host start (and lazily if needed) — **not** looked up by name on each request. An unknown contract name stops host startup.
 6. **Duplicates** fail early: Roslyn analyzer **COIDENTITY001** on attributes; `InvalidOperationException` on fluent registration. Not first/last wins.
-7. Create / webhook / mutating POSTs: keep the domain if you need Data Cache or Client Cache headers, but **omit** identity helpers so those methods stay uncached for Output Cache.
+7. Create / webhook / mutating POSTs: keep the domain if you need Client Cache headers or tags, but **omit** identity helpers so those methods stay uncached. Without a binding, a method other than `GET` / `HEAD` is cached by neither Output Cache nor URL-keyed Data Cache (`GetOrSetAsync` runs the factory), because the URL key holds no request body. Bind `CacheIdentities.Url` when the URL alone identifies the read. Entity keys (`GetOrSetEntityAsync`) name the resource and stay method-agnostic.
 
 Domain vary toggles are configured separately — [vary.md](vary.md).
 

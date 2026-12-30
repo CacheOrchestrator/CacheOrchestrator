@@ -22,6 +22,11 @@ builder.Services
         .GroupBy(i => i.Id.Trim(), StringComparer.OrdinalIgnoreCase)
         .Any(group => group.Count() > 1),
         "AdminConsole:Instances must have unique IDs after trimming, ignoring case.")
+    // A Url without a scheme throws an uncaught exception on every fan-out request.
+    .Validate(o => o.Instances.All(i => string.IsNullOrWhiteSpace(i.Url)
+        || (Uri.TryCreate(i.Url, UriKind.Absolute, out Uri? url)
+            && (url.Scheme == Uri.UriSchemeHttp || url.Scheme == Uri.UriSchemeHttps))),
+        "AdminConsole:Instances: every Url must be an absolute http or https address, for example http://app-2:8080.")
     .Validate(o => o.RequestTimeoutMs is > 0 and <= 120_000, "AdminConsole:RequestTimeoutMs must be 1–120000.")
     .Validate(o => o.Parallelism is > 0 and <= 64, "AdminConsole:Parallelism must be 1–64.")
     .Validate(o => o.DownReprobeSeconds is >= 5 and <= 300, "AdminConsole:DownReprobeSeconds must be 5–300.")

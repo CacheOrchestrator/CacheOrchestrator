@@ -272,8 +272,9 @@ public static class DemoEndpoints
             }
 
             // Multi-instance labs: bind mounts may not raise FileSystemWatcher — apply this write now.
-            // Reload only: new Version/TTL/client headers apply on the next request via options snapshot.
-            // Do not invalidate here — purge is a separate playground action (Invalidate domain / entity).
+            // Reload only: new TTL/client headers apply on the next request via options snapshot.
+            // A changed Version clears that domain's previous generation; any other purge is a separate
+            // playground action (Invalidate domain / entity).
             if (config is IConfigurationRoot root)
                 root.Reload();
 

@@ -51,6 +51,7 @@ public class DomainDataCacheServiceTests
     public async Task GetOrSetAsync_WithDomainOverload_WhenConfigMissing_EnsuresDomain()
     {
         var http = new DefaultHttpContext();
+        http.Request.Method = "GET";
         DomainHttpCacheOptions cfg = CreateConfig(domain: "reports");
         _domainConfig.GetDomainOptions(http).Returns((DomainHttpCacheOptions?)null);
         _domainConfig.EnsureDomainOptions(http, "reports").Returns(cfg);
@@ -113,6 +114,7 @@ public class DomainDataCacheServiceTests
     public async Task GetOrSetAsync_WhenEnabled_DelegatesToOrchestratorWithPhysicalKey()
     {
         var http = new DefaultHttpContext();
+        http.Request.Method = "GET";
         DomainHttpCacheOptions cfg = CreateConfig();
         _domainConfig.GetDomainOptions(http).Returns(cfg);
         StubKey(cfg, http, DomainCacheKeyShape.Url, "co3.2:products:abc:u:hash");
@@ -287,6 +289,7 @@ public class DomainDataCacheServiceTests
     public async Task GetOrSetAsync_WhenProviderReturnsStale_ReportsStaleEvenWithoutSynchronousFactoryFailure()
     {
         var http = new DefaultHttpContext();
+        http.Request.Method = "GET";
         DomainHttpCacheOptions cfg = CreateConfig();
         _domainConfig.GetDomainOptions(http).Returns(cfg);
         StubKey(cfg, http, DomainCacheKeyShape.Url, "co3.2:products:abc:u:key");
@@ -310,6 +313,32 @@ public class DomainDataCacheServiceTests
         result.Should().Be("stale-value");
         http.Features.Get<ICacheOrchestratorFeature>()!.Disposition!.Data
             .Should().Be(DataCacheResult.Stale);
+    }
+
+    [Theory]
+    [InlineData(false, 0)]
+    [InlineData(true, 1)]
+    public async Task GetOrSetAsync_Post_IsCachedByUrlOnlyWithIdentityBinding(bool bound, int cachedCalls)
+    {
+        var http = new DefaultHttpContext();
+        http.Request.Method = "POST";
+        DomainHttpCacheOptions cfg = CreateConfig();
+        _domainConfig.GetDomainOptions(http).Returns(cfg);
+        StubKey(cfg, http, DomainCacheKeyShape.Url, "key");
+        StubOrchestratorGetOrCreate("cached");
+        if (bound)
+        {
+            CacheOrchestrator.Identity.CacheIdentityEndpointMetadata identity = new();
+            identity.AddBinding("POST", CacheOrchestrator.Identity.CacheIdentityBinding.CreateUrl(), "test");
+            identity.MarkResolved();
+            http.SetEndpoint(new Endpoint(_ => Task.CompletedTask, new EndpointMetadataCollection(identity), "post"));
+        }
+
+        string result = await _sut.GetOrSetAsync(http, _ => Task.FromResult("fresh"), TestContext.Current.CancellationToken);
+
+        // The key has no request body: an unbound POST must run the factory, never share an entry.
+        result.Should().Be(bound ? "cached" : "fresh");
+        _keyGenerator.Received(cachedCalls).Generate(Arg.Any<DomainCacheKeyContext>());
     }
 
     private void StubOrchestratorGetOrCreate<T>(T value)

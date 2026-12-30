@@ -61,13 +61,13 @@ For “which package do I need?”, start with [packages](../guide/packages.md),
 
 | Property | Owner | Type | Default | Description |
 |----------|-------|------|---------|-------------|
-| `Namespace` | `CacheOrchestrator.Core` + consuming adapters | string | `app-cache` | Global key prefix; isolates multi-app shared stores **and** cluster command isolation |
+| `Namespace` | `CacheOrchestrator.Core` + consuming adapters | string | `app-cache` | Global key prefix; isolates multi-app shared stores **and** cluster command isolation. Set your own value with a shared store: the default with a non-`InMemory` provider logs a startup warning |
 | `InstanceId` | `CacheOrchestrator.Core` | string | machine name | Stable process id (management, cluster anti-echo, diagnostics) |
 | `EmitDiagnosticsHeaders` | `CacheOrchestrator.AspNetCore` | bool | `false` | Enable the client-visible [`X-CacheOrchestrator` header](observability.md#controlling-emission) on domain responses. Metrics, tracing and logs are independent. |
 | `Metrics` | `CacheOrchestrator.AspNetCore` | object | see below | HTTP meter label options (OpenTelemetry / Prometheus) |
 | `Distributed` | `CacheOrchestrator.Core` / Data Cache provider | object | soft 1s / hard 2s / circuit 5s | L2 resilience for **non-InMemory** Data Cache providers (Fusion Redis, …) |
 | `OutputCache` | `CacheOrchestrator.AspNetCore` | object | Provider `InMemory` | Output Cache provider + optional namespace |
-| `DataCacheInstances` | `CacheOrchestrator.Core` / Data Cache provider | map | `default` instance `InMemory` | Named Data Cache engines (Fusion L1±L2; Hybrid supports only `default`) |
+| `DataCacheInstances` | `CacheOrchestrator.Core` / Data Cache provider | map | `default` instance `InMemory` | Named Data Cache engines (Fusion L1±L2; Hybrid supports only `default`). Instances are created at startup: a reload that adds a FusionCache instance is ignored as invalid, restart to add one |
 | `EdgeInstances` | `CacheOrchestrator.Edge` + provider packages | map | empty | Named tag-native edge providers |
 | `EdgeQueue` | `CacheOrchestrator.Edge` | object | see below | In-memory purge batching and retry policy |
 | `DomainDefaults` | `CacheOrchestrator.Core` + feature packages | object | — | Fallbacks for every domain; each package binds its owned nested settings |
@@ -215,7 +215,7 @@ The Admin settings PATCH accepts `applyImmediately: true` for the optional actio
 | Domain setting(s) | Default behavior after change | With Admin `applyImmediately: true` |
 |-------------------|-------------------------------|------------------------------------|
 | `RequireAllAuthClaims` | New OC/DC generation and Edge domain purge on configuration reload | Configuration only |
-| `Version` | New OC/DC generation; enabled Edge domain purged | Same; the flag is not needed |
+| `Version` | New OC/DC generation; the previous OC/DC generation of domains already in use is cleared, as with an Admin version change, so it cannot return when the edit is reverted; enabled Edge domain purged | Same; the flag is not needed |
 | `AuthBypassMode`, `VaryOutputCacheByUser`, `TreatAuthorizationAsAuthSignal`, `AuthVaryIncludeAuthorizationHash`, `VaryByAuthClaims` | New OC/DC key-policy generation; stricter bypass also takes effect on new requests | Same; Edge is additionally purged where the change is an Edge safety rule |
 | `VaryByAccept`, `AcceptNormalizationList`, `VaryByAcceptLanguage`, `AcceptLanguageNormalizationList`, `VaryByHeaders`, `VaryByQueryKeys`, `IgnoreQueryKeys`, `VaryByCookies` | New OC/DC key-policy generation. Edge is automatically purged for changed header or cookie dimensions (`VaryByAccept`, `VaryByAcceptLanguage`, `VaryByHeaders`, `VaryByCookies`) | Same |
 | `EmitResponseVary` | `false → true` automatically purges enabled Edge; other changes affect new responses | Same |
